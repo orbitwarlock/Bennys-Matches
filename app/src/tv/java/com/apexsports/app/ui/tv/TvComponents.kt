@@ -1,0 +1,766 @@
+package com.apexsports.app.ui.tv
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.apexsports.app.core.QrCodeEncoder
+import com.apexsports.app.domain.model.Game
+import com.apexsports.app.domain.model.League
+import com.apexsports.app.ui.components.BennysBrandIcon
+import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.TabularTextStyles
+import com.apexsports.app.ui.theme.parseHexColor
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/**
+ * Low-overhead TV section routes matching the 3 reference screenshots.
+ */
+sealed class TvDestination(val id: String, val label: String) {
+    data object Home : TvDestination("home", "Home")
+    data object LiveNow : TvDestination("live", "Live Now")
+    data object Upcoming : TvDestination("upcoming", "Upcoming")
+    data object MyTeams : TvDestination("my_teams", "My Teams")
+    data object FindGame : TvDestination("find", "Find a Game")
+    data object Replays : TvDestination("replays", "Replays")
+    data object AllLeagues : TvDestination("all_leagues", "All Leagues")
+    data class LeagueView(val league: League) : TvDestination("league_${league.id}", league.label)
+    data object LiveTv : TvDestination("live_tv", "Live TV")
+    data object Multiview : TvDestination("multiview", "Multiview")
+    data object Settings : TvDestination("settings", "Settings")
+}
+
+/**
+ * Zero-blur, GPU-cheap gradient backdrop respecting ALL mobile themes while evoking
+ * the sleek steel-blue / atmospheric depth of the TV reference screenshots.
+ */
+@Composable
+fun TvBackdrop(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val base = ApexColors.TrueBlack
+    val card = ApexColors.CardSurface
+    val accent = ApexColors.AccentBlue
+    val brush = remember(base, card, accent) {
+        Brush.linearGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.22f).blendOver(card),
+                base.copy(alpha = 0.92f).blendOver(card),
+                base
+            )
+        )
+    }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(brush)
+    ) {
+        content()
+    }
+}
+
+private fun Color.blendOver(bg: Color): Color {
+    val a = this.alpha
+    return Color(
+        red = this.red * a + bg.red * (1f - a),
+        green = this.green * a + bg.green * (1f - a),
+        blue = this.blue * a + bg.blue * (1f - a),
+        alpha = 1f
+    )
+}
+
+/**
+ * Single-focus-stop D-pad clickable modifier for Android TV.
+ * Compose's `.clickable(...)` is natively focusable and fires `onClick` EXACTLY ONCE on
+ * DPAD_CENTER / Enter / NumPadEnter / tap â€” eliminating the previous double-focus-stop
+ * and double-click bugs caused by stacking manual `.onKeyEvent` + `.focusable()`.
+ */
+@Composable
+fun Modifier.tvFocusableClick(
+    onClick: () -> Unit,
+    onFocusedChange: (Boolean) -> Unit = {}
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    return this
+        .onFocusChanged { onFocusedChange(it.isFocused) }
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+}
+
+/**
+ * Persistent left navigation sidebar matching all 3 reference screenshots.
+ */
+@Composable
+fun TvSidebar(
+    active: TvDestination,
+    pinnedLeagues: List<League>,
+    liveCountsByLeague: Map<League, Int> = emptyMap(),
+    onSelect: (TvDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(196.dp)
+            .fillMaxHeight()
+            .background(ApexColors.TrueBlack.copy(alpha = 0.72f))
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        // Branding header: Option 17 icon + Benny's Matches
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+        ) {
+            BennysBrandIcon(size = 28.dp)
+            Text(
+                text = "Benny's",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = ApexColors.TextPrimary,
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Single unified scrollable LazyColumn so the ENTIRE left sidebar scrolls up & down
+        // (Multiview, Live TV & Settings scroll too instead of staying pinned over leagues!)
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            item(key = "nav_home") {
+                TvNavPill("Home", Icons.Rounded.Home, active == TvDestination.Home) { onSelect(TvDestination.Home) }
+            }
+            item(key = "nav_live") {
+                TvNavPill("Live Now", null, active == TvDestination.LiveNow, showLiveDot = true) { onSelect(TvDestination.LiveNow) }
+            }
+            item(key = "nav_up") {
+                TvNavPill("Upcoming", Icons.Rounded.AccessTime, active == TvDestination.Upcoming) { onSelect(TvDestination.Upcoming) }
+            }
+            item(key = "nav_myteams") {
+                TvNavPill("My Teams", Icons.Rounded.Star, active == TvDestination.MyTeams) { onSelect(TvDestination.MyTeams) }
+            }
+            item(key = "nav_find") {
+                TvNavPill("Find a Game", Icons.Rounded.Search, active == TvDestination.FindGame) { onSelect(TvDestination.FindGame) }
+            }
+            item(key = "nav_replays") {
+                TvNavPill("Replays", Icons.Rounded.History, active == TvDestination.Replays) { onSelect(TvDestination.Replays) }
+            }
+            item(key = "nav_alllg") {
+                TvNavPill("All Leagues", Icons.Rounded.GridView, active == TvDestination.AllLeagues) { onSelect(TvDestination.AllLeagues) }
+            }
+            items(pinnedLeagues, key = { "nav_lg_${it.id}" }) { league ->
+                val isSelected = active == TvDestination.LeagueView(league)
+                val hasLive = (liveCountsByLeague[league] ?: 0) > 0
+                TvNavPill(
+                    label = league.label,
+                    icon = null,
+                    selected = isSelected,
+                    leagueLogoUrl = league.cdnLogoUrl,
+                    badgeText = league.label.take(3).uppercase(),
+                    showLivePill = hasLive
+                ) { onSelect(TvDestination.LeagueView(league)) }
+            }
+            item(key = "nav_div") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                        .height(1.dp)
+                        .background(ApexColors.HairlineBorder.copy(alpha = 0.5f))
+                )
+            }
+            item(key = "nav_multiview") {
+                TvNavPill("Multiview", Icons.Rounded.GridView, active == TvDestination.Multiview) { onSelect(TvDestination.Multiview) }
+            }
+            item(key = "nav_livetv") {
+                TvNavPill("Live TV", Icons.Rounded.LiveTv, active == TvDestination.LiveTv) { onSelect(TvDestination.LiveTv) }
+            }
+            item(key = "nav_settings") {
+                TvNavPill("Settings", Icons.Rounded.Settings, active == TvDestination.Settings) { onSelect(TvDestination.Settings) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvNavPill(
+    label: String,
+    icon: ImageVector?,
+    selected: Boolean,
+    showLiveDot: Boolean = false,
+    leagueLogoUrl: String? = null,
+    badgeText: String? = null,
+    showLivePill: Boolean = false,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> ApexColors.TextPrimary
+        selected -> ApexColors.SecondarySurface.copy(alpha = 0.95f)
+        else -> ApexColors.CardSurface.copy(alpha = 0.58f)
+    }
+    val fg = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(
+                width = if (selected && !focused) 1.dp else 0.dp,
+                color = if (selected && !focused) ApexColors.TextPrimary.copy(alpha = 0.35f) else Color.Transparent,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when {
+            showLiveDot -> Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (focused) ApexColors.LiveRed else ApexColors.TextPrimary)
+            )
+            !leagueLogoUrl.isNullOrBlank() -> TvSmallLogo(logoUrl = leagueLogoUrl, size = 20.dp)
+            icon != null -> Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+            badgeText != null -> Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (focused) ApexColors.TrueBlack.copy(alpha = 0.14f) else ApexColors.TrueBlack.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badgeText.take(2),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = fg
+                )
+            }
+        }
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (showLivePill) {
+            Text(
+                text = "LIVE",
+                fontSize = 8.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.4.sp,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFE53935))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Pure-Kotlin scannable QR Code card rendered cleanly on Canvas (zero extra deps!).
+ */
+@Composable
+fun TvQrCodeCard(
+    data: String,
+    size: Dp = 148.dp,
+    modifier: Modifier = Modifier
+) {
+    val matrix = remember(data) { runCatching { QrCodeEncoder.encode(data) }.getOrNull() }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White)
+            .padding(10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (matrix != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val count = matrix.size
+                val cell = this.size.width / count
+                for (y in 0 until count) {
+                    val row = matrix[y]
+                    for (x in 0 until count) {
+                        if (row[x]) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(x * cell, y * cell),
+                                size = Size(cell + 0.4f, cell + 0.4f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact top header strip matching the 3 screenshots.
+ */
+@Composable
+fun TvTopBar(
+    title: String,
+    icon: ImageVector? = null,
+    lastUpdatedMillis: Long?,
+    onRefresh: (() -> Unit)?,
+    onOpenLiveTv: () -> Unit,
+    onOpenPlayer: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    var nowLabel by remember {
+        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_CLOCK_FMT))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_CLOCK_FMT)
+        }
+    }
+    val updatedLabel = remember(lastUpdatedMillis, nowLabel) {
+        lastUpdatedMillis?.let {
+            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(TV_CLOCK_FMT)
+        } ?: nowLabel
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (icon != null) {
+                Icon(icon, null, tint = ApexColors.TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+            }
+            Text(
+                text = title,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = ApexColors.TextPrimary,
+                maxLines = 1
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Updated $updatedLabel",
+                fontSize = 11.sp,
+                color = ApexColors.TextSecondary
+            )
+            if (onRefresh != null) {
+                TvTopActionChip("â†»", onClick = onRefresh)
+            }
+            TvTopActionChip("Live TV", onClick = onOpenLiveTv)
+            if (onOpenPlayer != null) {
+                TvTopActionChip("â–· Player", onClick = onOpenPlayer)
+            }
+            Text(
+                text = nowLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ApexColors.TextPrimary.copy(alpha = 0.9f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvTopActionChip(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Text(
+        text = label,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) ApexColors.TextPrimary else Color.Transparent)
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
+}
+
+/**
+ * Low-memory TV Game Card matching screenshot #3 (Home / Live Now / My Teams).
+ * Uses Coil downsampling (64x64px) so dozens of logos stay tiny in RAM on Onn 4K boxes.
+ */
+@Composable
+fun TvGameCard(
+    game: Game,
+    isFavorite: Boolean,
+    hideScores: Boolean,
+    hasMatchedChannel: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val cardSurface = ApexColors.CardSurface
+    val cardGradient = remember(game.awayTeam.colorHex, game.homeTeam.colorHex, cardSurface) {
+        val awayTint = parseHexColor(game.awayTeam.colorHex, cardSurface)
+        val homeTint = parseHexColor(game.homeTeam.colorHex, cardSurface)
+        Brush.horizontalGradient(
+            colors = listOf(
+                awayTint.copy(alpha = 0.34f),
+                cardSurface.copy(alpha = 0.5f),
+                homeTint.copy(alpha = 0.32f)
+            )
+        )
+    }
+    val shape = remember { RoundedCornerShape(14.dp) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(cardSurface.copy(alpha = 0.85f))
+            .background(cardGradient)
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.7f),
+                shape = shape
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 14.dp, vertical = 11.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TvTeamLine(
+                logoUrl = game.awayTeam.logoUrl,
+                name = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
+                isFavorite = isFavorite,
+                score = if (game.isUpcoming) null else if (hideScores) "â€¢â€¢" else game.awayTeam.score
+            )
+            TvTeamLine(
+                logoUrl = game.homeTeam.logoUrl,
+                name = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
+                isFavorite = false,
+                score = if (game.isUpcoming) null else if (hideScores) "â€¢â€¢" else game.homeTeam.score
+            )
+            Spacer(modifier = Modifier.height(1.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (game.isLive) {
+                        // Static dot on TV avoids running 20-30 concurrent infinite GPU animations on Onn 4K boxes
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(ApexColors.LiveRed)
+                        )
+                    }
+                    Text(
+                        text = when {
+                            game.isLive -> game.shortDetail.ifBlank { "Live" }
+                            game.isFinal -> game.shortDetail.ifBlank { "Final" }
+                            else -> game.formattedLocalStartTime()
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (game.isLive) ApexColors.LiveRed else ApexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            when {
+                                focused && hasMatchedChannel -> ApexColors.TextPrimary
+                                hasMatchedChannel -> ApexColors.TrueBlack.copy(alpha = 0.45f)
+                                else -> Color.Transparent
+                            }
+                        )
+                        .border(
+                            0.75.dp,
+                            if (hasMatchedChannel) ApexColors.TextPrimary.copy(alpha = 0.45f) else ApexColors.HairlineBorder,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = if (focused && hasMatchedChannel) ApexColors.TrueBlack else ApexColors.TextPrimary,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = if (hasMatchedChannel) "Watch" else "Details",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (focused && hasMatchedChannel) ApexColors.TrueBlack else ApexColors.TextPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvTeamLine(
+    logoUrl: String?,
+    name: String,
+    isFavorite: Boolean,
+    score: String?
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvSmallLogo(logoUrl = logoUrl, size = 22.dp)
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = name,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = ApexColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (isFavorite) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(Icons.Rounded.Star, null, tint = ApexColors.WarningAmber, modifier = Modifier.size(12.dp))
+            }
+        }
+        if (score != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(modifier = Modifier.widthIn(min = 32.dp), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    text = score,
+                    style = TabularTextStyles.scoreLarge,
+                    fontSize = 17.sp,
+                    color = ApexColors.TextPrimary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Downsampled 64x64 logo loader â€” keeps RAM usage minimal on low-end TV boxes.
+ */
+@Composable
+fun TvSmallLogo(logoUrl: String?, size: Dp = 24.dp) {
+    val context = LocalContext.current
+    if (logoUrl.isNullOrBlank()) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(ApexColors.SecondarySurface.copy(alpha = 0.7f))
+        )
+    } else {
+        val request = remember(logoUrl, context) {
+            ImageRequest.Builder(context)
+                .data(logoUrl)
+                .size(48, 48)
+                .precision(Precision.INEXACT)
+                .allowRgb565(true)
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(size)
+        )
+    }
+}
+
+/**
+ * Clean stacked Settings row matching screenshot #2 (solid white fill when D-pad focused!).
+ */
+@Composable
+fun TvSettingsRow(
+    title: String,
+    subtitle: String? = null,
+    trailing: String? = null,
+    icon: ImageVector? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) ApexColors.TextPrimary else ApexColors.CardSurface.copy(alpha = 0.72f)
+    val primary = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+    val secondary = if (focused) ApexColors.TrueBlack.copy(alpha = 0.7f) else ApexColors.TextSecondary
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(
+                1.dp,
+                if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.5f),
+                RoundedCornerShape(12.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = primary, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (!trailing.isNullOrBlank()) {
+            Text(
+                text = trailing,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = secondary,
+                modifier = Modifier.padding(end = 8.dp)
+            )
+        }
+        Text("â€º", fontSize = 20.sp, fontWeight = FontWeight.Light, color = secondary)
+    }
+}
+
+/**
+ * Non-focusable read-only key/value row so D-pad navigation skips cleanly over informational stats.
+ */
+@Composable
+fun TvInfoRow(
+    title: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(ApexColors.CardSurface.copy(alpha = 0.52f))
+            .border(1.dp, ApexColors.HairlineBorder.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = ApexColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = ApexColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private val TV_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")

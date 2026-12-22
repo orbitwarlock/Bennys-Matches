@@ -1,0 +1,470 @@
+package com.apexsports.app.ui.tv
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.apexsports.app.core.AppContainer
+import com.apexsports.app.domain.model.Game
+import com.apexsports.app.domain.model.IptvChannel
+import com.apexsports.app.domain.model.League
+import com.apexsports.app.domain.model.ReplayEventGroup
+import com.apexsports.app.domain.model.SpoilerSettings
+import com.apexsports.app.ui.scores.ScoresViewModel
+import com.apexsports.app.ui.theme.ApexColors
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.time.format.DateTimeFormatter
+
+/**
+ * 10-foot Android TV Home / Live Now / Upcoming / My Teams / Find a Game / Replays / All Leagues
+ * screen matching reference screenshot #3.
+ *
+ * Uses chunked 3-column rows inside a single LazyColumn (zero nested grids) for rock-solid
+ * 60fps D-pad scrolling on low-RAM Onn 4K TV boxes.
+ */
+@Composable
+fun TvHomeScreen(
+    destination: TvDestination,
+    scoresViewModel: ScoresViewModel,
+    container: AppContainer,
+    onSelectDestination: (TvDestination) -> Unit,
+    onOpenGame: (Game) -> Unit,
+    onWatchChannel: (IptvChannel, List<IptvChannel>, String, Boolean) -> Unit,
+    onOpenLiveTv: () -> Unit,
+    onOpenPlayer: (() -> Unit)?
+) {
+    val state by scoresViewModel.uiState.collectAsStateWithLifecycle()
+    val spoilers by container.settingsRepository.spoilerSettings.collectAsStateWithLifecycle(SpoilerSettings())
+
+    LaunchedEffect(destination) {
+        when (destination) {
+            TvDestination.Home -> {
+                scoresViewModel.setSearchActive(false)
+                scoresViewModel.selectLeague(League.ALL)
+            }
+            TvDestination.Upcoming -> {
+                scoresViewModel.setSearchActive(false)
+                scoresViewModel.selectLeague(League.ALL)
+            }
+            TvDestination.LiveNow -> {
+                scoresViewModel.setSearchActive(false)
+                scoresViewModel.showLiveOnly()
+            }
+            TvDestination.MyTeams -> {
+                scoresViewModel.setSearchActive(false)
+                scoresViewModel.showFavoritesOnly()
+            }
+            TvDestination.FindGame -> {
+                scoresViewModel.setSearchActive(true)
+            }
+            is TvDestination.LeagueView -> {
+                scoresViewModel.setSearchActive(false)
+                scoresViewModel.selectLeague(destination.league)
+            }
+            else -> Unit
+        }
+    }
+
+    val titleIcon = when (destination) {
+        TvDestination.Home -> Icons.Rounded.Home
+        TvDestination.Upcoming -> Icons.Rounded.AccessTime
+        TvDestination.MyTeams -> Icons.Rounded.Star
+        TvDestination.FindGame -> Icons.Rounded.Search
+        TvDestination.Replays -> Icons.Rounded.History
+        TvDestination.AllLeagues -> Icons.Rounded.GridView
+        else -> null
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TvTopBar(
+            title = destination.label,
+            icon = titleIcon,
+            lastUpdatedMillis = state.lastUpdatedEpochMillis,
+            onRefresh = { scoresViewModel.refresh(showPullIndicator = true) },
+            onOpenLiveTv = onOpenLiveTv,
+            onOpenPlayer = onOpenPlayer
+        )
+
+        when (destination) {
+            TvDestination.Replays -> {
+                TvReplaysContent(
+                    container = container,
+                    hideScoresDefault = spoilers.hideReplayScores,
+                    onWatchReplay = { ch, q, label -> onWatchChannel(ch, q, label, true) }
+                )
+            }
+
+            TvDestination.AllLeagues -> {
+                TvAllLeaguesGrid(
+                    leagues = state.visibleLeagues,
+                    liveCounts = state.liveCountsByLeague,
+                    onPickLeague = { onSelectDestination(TvDestination.LeagueView(it)) }
+                )
+            }
+
+            else -> {
+                // Yesterday | Today | Upcoming date selector tabs (matching screenshot #3!)
+                if (destination != TvDestination.FindGame) {
+                    val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
+                    val yestIdx = (todayIdx - 1).coerceAtLeast(0)
+                    val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TvDatePill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
+                        TvDatePill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
+                        TvDatePill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = state.selectedDate.date.format(TV_DAY_FMT),
+                            fontSize = 12.sp,
+                            color = ApexColors.TextSecondary
+                        )
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = state.searchQuery,
+                        onValueChange = scoresViewModel::updateSearchQuery,
+                        placeholder = { Text("Search teams, leagues, matchups (Yesterday, Today & Upcoming)â€¦", color = ApexColors.TextTertiary) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, tint = ApexColors.TextSecondary) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = ApexColors.TextPrimary,
+                            unfocusedBorderColor = ApexColors.HairlineBorder,
+                            focusedTextColor = ApexColors.TextPrimary,
+                            unfocusedTextColor = ApexColors.TextPrimary,
+                            focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.7f),
+                            unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                val gamesToShow = if (destination == TvDestination.Upcoming) {
+                    state.games.filter { it.isUpcoming }
+                } else {
+                    state.games
+                }
+
+                if (state.isLoading && gamesToShow.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = ApexColors.TextPrimary, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
+                    }
+                } else if (gamesToShow.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = state.errorMessage ?: "No games found for ${destination.label}.",
+                            color = ApexColors.TextSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    val (myTeamGames, liveGames, upcomingGames, finalGames) = remember(gamesToShow, state.favoriteTeamKeys) {
+                        val favs = gamesToShow.filter { it.hasFavoriteTeam(state.favoriteTeamKeys) }
+                        val rest = gamesToShow.filterNot { it.hasFavoriteTeam(state.favoriteTeamKeys) }
+                        listOf(
+                            favs,
+                            rest.filter { it.isLive },
+                            rest.filter { it.isUpcoming },
+                            rest.filter { it.isFinal }
+                        )
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (myTeamGames.isNotEmpty()) {
+                            item(key = "hdr_myteams") { TvSectionTitle("My Teams") }
+                            itemsIndexed(myTeamGames.chunked(3), key = { i, r -> "mt_${r.first().id}_$i" }) { _, rowGames ->
+                                TvGameRow3(rowGames, state.favoriteTeamKeys, state.matchedByGameId, spoilers, onOpenGame)
+                            }
+                        }
+                        if (liveGames.isNotEmpty()) {
+                            item(key = "hdr_live") { TvSectionTitle("Live Now") }
+                            itemsIndexed(liveGames.chunked(3), key = { i, r -> "live_${r.first().id}_$i" }) { _, rowGames ->
+                                TvGameRow3(rowGames, state.favoriteTeamKeys, state.matchedByGameId, spoilers, onOpenGame)
+                            }
+                        }
+                        if (upcomingGames.isNotEmpty()) {
+                            item(key = "hdr_up") { TvSectionTitle("Upcoming") }
+                            itemsIndexed(upcomingGames.chunked(3), key = { i, r -> "up_${r.first().id}_$i" }) { _, rowGames ->
+                                TvGameRow3(rowGames, state.favoriteTeamKeys, state.matchedByGameId, spoilers, onOpenGame)
+                            }
+                        }
+                        if (finalGames.isNotEmpty()) {
+                            item(key = "hdr_final") { TvSectionTitle("Final") }
+                            itemsIndexed(finalGames.chunked(3), key = { i, r -> "fin_${r.first().id}_$i" }) { _, rowGames ->
+                                TvGameRow3(rowGames, state.favoriteTeamKeys, state.matchedByGameId, spoilers, onOpenGame)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvGameRow3(
+    games: List<Game>,
+    favKeys: Set<String>,
+    matchedByGameId: Map<String, List<com.apexsports.app.domain.model.ChannelMatch>>,
+    spoilers: SpoilerSettings,
+    onOpenGame: (Game) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        for (i in 0 until 3) {
+            val g = games.getOrNull(i)
+            if (g != null) {
+                val isFav = g.hasFavoriteTeam(favKeys)
+                val hide = (g.isFinal && spoilers.hideCompletedScores) ||
+                    (g.isLive && spoilers.hideAllLiveScores) ||
+                    (g.isLive && isFav && spoilers.hideFavoriteLiveScores)
+                val hasMatch = !matchedByGameId[g.id].isNullOrEmpty()
+                TvGameCard(
+                    game = g,
+                    isFavorite = isFav,
+                    hideScores = hide,
+                    hasMatchedChannel = hasMatch,
+                    onClick = { onOpenGame(g) },
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvDatePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> ApexColors.TextPrimary
+        selected -> ApexColors.SecondarySurface.copy(alpha = 0.95f)
+        else -> ApexColors.CardSurface.copy(alpha = 0.58f)
+    }
+    val fg = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+    Text(
+        text = label,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = fg,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .border(
+                1.dp,
+                if (selected && !focused) ApexColors.TextPrimary.copy(alpha = 0.35f) else Color.Transparent,
+                RoundedCornerShape(18.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 16.dp, vertical = 7.dp)
+    )
+}
+
+@Composable
+private fun TvSectionTitle(text: String) {
+    Text(
+        text = text,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = ApexColors.TextPrimary,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+}
+
+@Composable
+private fun TvAllLeaguesGrid(
+    leagues: List<League>,
+    liveCounts: Map<League, Int>,
+    onPickLeague: (League) -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        itemsIndexed(leagues.chunked(4), key = { i, _ -> "lgrow_$i" }) { _, rowLeagues ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (i in 0 until 4) {
+                    val lg = rowLeagues.getOrNull(i)
+                    if (lg != null) {
+                        var focused by remember { mutableStateOf(false) }
+                        val live = liveCounts[lg] ?: 0
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (focused) ApexColors.TextPrimary else ApexColors.CardSurface.copy(alpha = 0.72f))
+                                .border(1.dp, if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
+                                .tvFocusableClick(onClick = { onPickLeague(lg) }, onFocusedChange = { focused = it })
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            Text(
+                                text = lg.label,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+                            )
+                            Text(
+                                text = if (live > 0) "$live Live" else lg.fullName,
+                                fontSize = 11.sp,
+                                color = if (focused) ApexColors.TrueBlack.copy(alpha = 0.7f)
+                                else if (live > 0) ApexColors.LiveRed else ApexColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvReplaysContent(
+    container: AppContainer,
+    hideScoresDefault: Boolean,
+    onWatchReplay: (IptvChannel, List<IptvChannel>, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var groups by remember { mutableStateOf(container.replayRepository.getCachedReplays()) }
+    var loading by remember { mutableStateOf(groups.isEmpty()) }
+    var showScores by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            val order = container.settingsRepository.leagueOrder.first()
+            val hidden = container.settingsRepository.hiddenLeagues.first()
+            val visible = order.filter { it !in hidden && it != League.ALL }
+            if (!container.replayRepository.hasValidCache(visible)) {
+                loading = true
+                groups = container.replayRepository.getReplays(visible, forceRefresh = false)
+            } else {
+                groups = container.replayRepository.getCachedReplays()
+            }
+        }
+        loading = false
+    }
+
+    val hideScore = hideScoresDefault && !showScores
+
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TvDatePill(if (hideScore) "Show scores" else "Hide scores", !hideScore) { showScores = !showScores }
+            TvDatePill("Rescan", false) {
+                scope.launch {
+                    loading = true
+                    val order = container.settingsRepository.leagueOrder.first()
+                    val hidden = container.settingsRepository.hiddenLeagues.first()
+                    val visible = order.filter { it !in hidden && it != League.ALL }
+                    groups = container.replayRepository.getReplays(visible, forceRefresh = true)
+                    loading = false
+                }
+            }
+        }
+        if (loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = ApexColors.TextPrimary, strokeWidth = 2.5.dp)
+            }
+        } else if (groups.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No replays found yet. Sync a catch-up playlist & EPG guide.", color = ApexColors.TextSecondary)
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                itemsIndexed(groups, key = { idx, g -> "tvrep_${g.game.compositeKey}_$idx" }) { _, group ->
+                    val top = group.candidates.firstOrNull()
+                    val title = if (hideScore) {
+                        "${group.game.awayTeam.shortDisplayName} vs ${group.game.homeTeam.shortDisplayName}"
+                    } else {
+                        "${group.game.awayTeam.shortDisplayName} ${group.game.awayTeam.score} â€“ ${group.game.homeTeam.score} ${group.game.homeTeam.shortDisplayName}"
+                    }
+                    TvSettingsRow(
+                        title = title,
+                        subtitle = "${group.game.leagueSubtitle ?: group.game.league.label} â€¢ ${group.airedLabel} â€¢ ${group.candidates.size} streams",
+                        trailing = if (top != null) "Play" else "No archive",
+                        icon = if (top != null) Icons.Rounded.PlayArrow else Icons.Rounded.History,
+                        onClick = {
+                            if (top != null) {
+                                val queue = group.candidates.map { c ->
+                                    c.channel.copy(streamUrl = c.replayUrl, fallbackStreamUrl = null)
+                                }
+                                onWatchReplay(queue.first(), queue, "Replay: ${group.game.displayMatchup}")
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val TV_DAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d")

@@ -1,0 +1,1423 @@
+package com.apexsports.app.ui.tv
+
+import android.os.Environment
+import android.os.StatFs
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsMma
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.apexsports.app.core.AppContainer
+import com.apexsports.app.core.AppUpdater
+import com.apexsports.app.core.TvWebServer
+import com.apexsports.app.domain.model.AdaptiveQualityCap
+import com.apexsports.app.domain.model.AppThemeOption
+import com.apexsports.app.domain.model.BufferProfile
+import com.apexsports.app.domain.model.CategorySortMode
+import com.apexsports.app.domain.model.League
+import com.apexsports.app.domain.model.PlaylistRefreshSchedule
+import com.apexsports.app.domain.model.PreferredRegion
+import com.apexsports.app.domain.model.RefreshInterval
+import com.apexsports.app.domain.model.SpoilerSettings
+import com.apexsports.app.domain.model.StreamFormat
+import com.apexsports.app.domain.model.TeamInfo
+import com.apexsports.app.domain.model.VideoResizePreference
+import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.ApexPalettes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private enum class TvSettingsSection(val title: String) {
+    HUB("Settings"),
+    ACCOUNT("Profile & IPTV Account"),
+    ADD_PLAYLIST("Add Playlist & QR Setup"),
+    RECEIVE("Receive from phone"),
+    WEB_REMOTE("Web Remote"),
+    APPEARANCE("Theme"),
+    LEAGUES("Add League"),
+    FAVORITES("Favorite Teams"),
+    ADD_TEAM_LEAGUES("Add Team"),
+    ADD_TEAM_PICK("Select Teams"),
+    BOXERBOOK("Boxing & Boxerbook"),
+    SCORES("Scores"),
+    PLAYER("Player"),
+    APIS("APIs & ICKX"),
+    STORAGE("Storage & Updates"),
+    DIAGNOSTICS("Errors & Crash Log")
+}
+
+@Composable
+fun TvSettingsScreen(
+    container: AppContainer,
+    tvWebServer: TvWebServer,
+    lastWebEvent: String?,
+    onOpenLiveTv: () -> Unit,
+    onOpenPlayer: (() -> Unit)?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var section by remember { mutableStateOf(TvSettingsSection.HUB) }
+    var teamPickLeague by remember { mutableStateOf(League.NFL) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
+
+    val playlists by container.iptvRepository.playlists.collectAsStateWithLifecycle()
+    val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
+    val importProgress by container.iptvRepository.importProgress.collectAsStateWithLifecycle()
+    var pendingDeletePlaylistId by remember { mutableStateOf<String?>(null) }
+    val favorites by container.settingsRepository.favoriteTeams.collectAsStateWithLifecycle(emptyList())
+    val favKeys = remember(favorites) { favorites.map { it.key }.toSet() }
+    val theme by container.settingsRepository.appTheme.collectAsStateWithLifecycle(AppThemeOption.MIDNIGHT)
+    val hiddenLeagues by container.settingsRepository.hiddenLeagues.collectAsStateWithLifecycle(emptySet())
+    val leagueOrder by container.settingsRepository.leagueOrder.collectAsStateWithLifecycle(League.concreteLeagues)
+    val refreshInterval by container.settingsRepository.refreshInterval.collectAsStateWithLifecycle(RefreshInterval.SECONDS_30)
+    val playlistSchedule by container.settingsRepository.playlistRefreshSchedule.collectAsStateWithLifecycle(PlaylistRefreshSchedule.DAILY)
+    val groupByStatus by container.settingsRepository.groupScoresByStatus.collectAsStateWithLifecycle(true)
+    val spoilers by container.settingsRepository.spoilerSettings.collectAsStateWithLifecycle(SpoilerSettings())
+    val streamFormat by container.settingsRepository.preferredStreamFormat.collectAsStateWithLifecycle(StreamFormat.AUTO)
+    val autoFailover by container.settingsRepository.autoFailoverEnabled.collectAsStateWithLifecycle(true)
+    val stallTimeout by container.settingsRepository.stallTimeoutSeconds.collectAsStateWithLifecycle(12)
+    val bufferProfile by container.settingsRepository.bufferProfile.collectAsStateWithLifecycle(BufferProfile.BALANCED)
+    val region by container.settingsRepository.preferredRegion.collectAsStateWithLifecycle(PreferredRegion.US)
+    val qualityCap by container.settingsRepository.adaptiveQualityCap.collectAsStateWithLifecycle(AdaptiveQualityCap.FULL)
+    val resizePref by container.settingsRepository.videoResizePreference.collectAsStateWithLifecycle(VideoResizePreference.FIT)
+    val categorySort by container.settingsRepository.categorySortMode.collectAsStateWithLifecycle(CategorySortMode.PLAYLIST_DEFAULT)
+
+    val listState = rememberLazyListState()
+    var lastHubSection by remember { mutableStateOf(TvSettingsSection.ACCOUNT) }
+    var returningFromSubpage by remember { mutableStateOf(false) }
+    val subPageBackFocus = remember { FocusRequester() }
+    val hubOrder = remember {
+        listOf(
+            TvSettingsSection.ACCOUNT,
+            TvSettingsSection.ADD_PLAYLIST,
+            TvSettingsSection.RECEIVE,
+            TvSettingsSection.WEB_REMOTE,
+            TvSettingsSection.APPEARANCE,
+            TvSettingsSection.LEAGUES,
+            TvSettingsSection.BOXERBOOK,
+            TvSettingsSection.FAVORITES,
+            TvSettingsSection.SCORES,
+            TvSettingsSection.PLAYER,
+            TvSettingsSection.APIS,
+            TvSettingsSection.STORAGE
+        )
+    }
+    val hubFocusRequesters = remember {
+        hubOrder.associateWith { FocusRequester() }
+    }
+
+    val openHubSection: (TvSettingsSection) -> Unit = { target ->
+        lastHubSection = target
+        returningFromSubpage = false
+        section = target
+    }
+
+    val goBackInSettings: () -> Unit = {
+        val next = when (section) {
+            TvSettingsSection.ADD_TEAM_PICK -> TvSettingsSection.ADD_TEAM_LEAGUES
+            TvSettingsSection.ADD_TEAM_LEAGUES -> TvSettingsSection.FAVORITES
+            TvSettingsSection.ADD_PLAYLIST -> {
+                if (lastHubSection == TvSettingsSection.ADD_PLAYLIST) TvSettingsSection.HUB
+                else TvSettingsSection.ACCOUNT
+            }
+            TvSettingsSection.DIAGNOSTICS -> TvSettingsSection.STORAGE
+            else -> TvSettingsSection.HUB
+        }
+        if (next == TvSettingsSection.HUB) {
+            returningFromSubpage = true
+        }
+        section = next
+    }
+
+    // Deterministic TV D-pad focus management:
+    // - Opening Settings always lands at the very top ("Profile & IPTV Account"), NEVER "Leagues"!
+    // - Entering a sub-page moves focus straight onto its Back/first control so focus never drops.
+    // - Backing out of a sub-page stays INSIDE Settings and restores focus to the exact HUB row you left!
+    LaunchedEffect(section) {
+        pendingDeletePlaylistId = null
+        if (section == TvSettingsSection.HUB) {
+            val targetSection = if (returningFromSubpage) lastHubSection else TvSettingsSection.ACCOUNT
+            val rawIdx = hubOrder.indexOf(targetSection).coerceAtLeast(0)
+            val targetIdx = if (targetSection == TvSettingsSection.STORAGE) rawIdx + 1 else rawIdx
+            listState.scrollToItem(targetIdx)
+            withFrameNanos { }
+            runCatching { hubFocusRequesters[targetSection]?.requestFocus() }
+            returningFromSubpage = false
+        } else {
+            listState.scrollToItem(0)
+            withFrameNanos { }
+            runCatching { subPageBackFocus.requestFocus() }
+        }
+    }
+
+    // Off-UI-thread storage stats (never walks cache folders on the UI thread!)
+    data class TvStorageStats(
+        val freeMb: Long = 0L,
+        val totalGb: String = "â€”",
+        val dbSizeKb: Long = 0L,
+        val logoBytes: Long = 0L,
+        val epgRows: Int = 0,
+        val replayBytes: Long = 0L,
+        val httpBytes: Long = 0L
+    )
+    var storageStats by remember { mutableStateOf(TvStorageStats()) }
+    var storageRefreshTick by remember { mutableStateOf(0) }
+    LaunchedEffect(section, storageRefreshTick) {
+        if (section == TvSettingsSection.STORAGE) {
+            storageStats = withContext(Dispatchers.IO) {
+                val stat = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
+                val replayFile = File(context.filesDir, "replays_cache.json")
+                TvStorageStats(
+                    freeMb = stat?.let { it.availableBytes / (1024L * 1024L) } ?: 0L,
+                    totalGb = stat?.let { "%.2f GB".format(it.totalBytes / (1024f * 1024f * 1024f)) } ?: "â€”",
+                    dbSizeKb = runCatching { container.database.getDatabaseSizeBytes() / 1024L }.getOrDefault(0L),
+                    logoBytes = folderSize(File(context.cacheDir, "image_cache")),
+                    epgRows = runCatching { container.database.getEpgProgramCount() }.getOrDefault(0),
+                    replayBytes = if (replayFile.exists()) replayFile.length() else 0L,
+                    httpBytes = folderSize(File(context.cacheDir, "http_cache"))
+                )
+            }
+        }
+    }
+
+    // Off-UI-thread channel summary stats (prevents scanning 60k channels every recomposition!)
+    val channelStats by produceState(initialValue = 0 to 0, key1 = allChannels) {
+        value = withContext(Dispatchers.Default) {
+            val catchup = allChannels.count { it.supportsCatchup }
+            val cats = allChannels.asSequence().map { it.groupTitle }.distinct().count()
+            catchup to cats
+        }
+    }
+
+    // Off-UI-thread team list for ADD_TEAM_PICK (true lazy list, zero ANR on large soccer leagues!)
+    var pickTeams by remember(teamPickLeague) { mutableStateOf<List<TeamInfo>>(emptyList()) }
+    var pickTeamsLoading by remember(teamPickLeague) { mutableStateOf(false) }
+    var pickTeamsError by remember(teamPickLeague) { mutableStateOf<String?>(null) }
+    var diagEntries by remember { mutableStateOf<List<com.apexsports.app.domain.model.DiagnosticEntry>>(emptyList()) }
+    var diagRefreshTick by remember { mutableStateOf(0) }
+    LaunchedEffect(section, diagRefreshTick) {
+        if (section == TvSettingsSection.DIAGNOSTICS) {
+            diagEntries = withContext(Dispatchers.IO) {
+                runCatching { container.database.getDiagnostics(20) }.getOrDefault(emptyList())
+            }
+        }
+    }
+    LaunchedEffect(section, teamPickLeague) {
+        if (section == TvSettingsSection.ADD_TEAM_PICK) {
+            pickTeamsLoading = true
+            pickTeamsError = null
+            runCatching { container.espnRepository.fetchTeamsForLeague(teamPickLeague) }
+                .onSuccess { pickTeams = it }
+                .onFailure { pickTeamsError = "Could not load teams: ${it.localizedMessage}" }
+            pickTeamsLoading = false
+        }
+    }
+
+    LaunchedEffect(lastWebEvent) {
+        if (!lastWebEvent.isNullOrBlank()) statusBanner = lastWebEvent
+    }
+
+    BackHandler(enabled = section != TvSettingsSection.HUB) {
+        goBackInSettings()
+    }
+
+    Column(modifier = Modifier.fillMaxSize().focusGroup()) {
+        TvTopBar(
+            title = if (section == TvSettingsSection.ADD_TEAM_PICK) "${teamPickLeague.label} Teams" else section.title,
+            icon = Icons.Rounded.Settings,
+            lastUpdatedMillis = null,
+            onRefresh = null,
+            onOpenLiveTv = onOpenLiveTv,
+            onOpenPlayer = onOpenPlayer
+        )
+
+        if (importProgress.isActive) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ApexColors.CardSurface.copy(alpha = 0.9f))
+                    .border(1.dp, ApexColors.AccentBlue.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = importProgress.label.ifBlank { "Updatingâ€¦" },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ApexColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    importProgress.percent?.let { pct ->
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$pct%",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = ApexColors.AccentBlue
+                        )
+                    }
+                }
+                val pct = importProgress.percent
+                if (pct != null) {
+                    LinearProgressIndicator(
+                        progress = { pct / 100f },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = ApexColors.SuccessGreen,
+                        trackColor = ApexColors.SecondarySurface
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = ApexColors.AccentBlue,
+                        trackColor = ApexColors.SecondarySurface
+                    )
+                }
+                if (importProgress.detail.isNotBlank()) {
+                    Text(
+                        text = importProgress.detail,
+                        fontSize = 11.sp,
+                        color = ApexColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        statusBanner?.let { msg ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ApexColors.SuccessGreenSoft)
+                    .border(1.dp, ApexColors.SuccessGreen.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = ApexColors.SuccessGreen, modifier = Modifier.size(16.dp))
+                Text(
+                    text = msg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ApexColors.TextPrimary
+                )
+            }
+        }
+
+        if (section != TvSettingsSection.HUB) {
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                TvSettingsRow(
+                    title = "â† Back",
+                    modifier = Modifier.focusRequester(subPageBackFocus),
+                    onClick = goBackInSettings
+                )
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (section) {
+                TvSettingsSection.HUB -> {
+                    item(key = "hub_account") {
+                        TvSettingsRow(
+                            title = "Profile & IPTV Account",
+                            subtitle = if (playlists.isEmpty()) "No playlist connected â€” add via QR or remote"
+                            else playlists.filter { it.isEnabled }.joinToString(" â€¢ ") { "${it.name} (${it.channelCount})" },
+                            icon = Icons.Rounded.AccountCircle,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ACCOUNT)),
+                            onClick = { openHubSection(TvSettingsSection.ACCOUNT) }
+                        )
+                    }
+                    item(key = "hub_qr") {
+                        TvSettingsRow(
+                            title = "Set up with phone (QR Code)",
+                            subtitle = "Scan QR to enter Xtream/M3U, then pick leagues & favorite teams",
+                            icon = Icons.Rounded.QrCode2,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ADD_PLAYLIST)),
+                            onClick = { openHubSection(TvSettingsSection.ADD_PLAYLIST) }
+                        )
+                    }
+                    item(key = "hub_receive") {
+                        TvSettingsRow(
+                            title = "Receive from phone",
+                            subtitle = "Transfer config from mobile app over local Wi-Fi (code: ${tvWebServer.pairingCode})",
+                            icon = Icons.Rounded.CloudDownload,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.RECEIVE)),
+                            onClick = { openHubSection(TvSettingsSection.RECEIVE) }
+                        )
+                    }
+                    item(key = "hub_remote") {
+                        TvSettingsRow(
+                            title = "Web Remote",
+                            subtitle = "Scan QR to pick games on your phone and play on this TV",
+                            icon = Icons.Rounded.QrCode2,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.WEB_REMOTE)),
+                            onClick = { openHubSection(TvSettingsSection.WEB_REMOTE) }
+                        )
+                    }
+                    item(key = "hub_theme") {
+                        TvSettingsRow(
+                            title = "Appearance",
+                            subtitle = "All themes from mobile including Snowfall, Holiday & Candy Cane",
+                            trailing = theme.label,
+                            icon = Icons.Rounded.Palette,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APPEARANCE)),
+                            onClick = { openHubSection(TvSettingsSection.APPEARANCE) }
+                        )
+                    }
+                    item(key = "hub_leagues") {
+                        TvSettingsRow(
+                            title = "Leagues",
+                            subtitle = "Logo grid â€” toggle leagues shown in sidebar & Home",
+                            trailing = "${leagueOrder.count { it !in hiddenLeagues }} visible",
+                            icon = Icons.Rounded.GridView,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.LEAGUES)),
+                            onClick = { openHubSection(TvSettingsSection.LEAGUES) }
+                        )
+                    }
+                    item(key = "hub_boxing") {
+                        TvSettingsRow(
+                            title = "Boxing & Boxerbook",
+                            subtitle = "Open Boxerbook API active (fight dates, times & where_to_watch)",
+                            icon = Icons.Rounded.SportsMma,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.BOXERBOOK)),
+                            onClick = { openHubSection(TvSettingsSection.BOXERBOOK) }
+                        )
+                    }
+                    item(key = "hub_favs") {
+                        TvSettingsRow(
+                            title = "Favorite Teams",
+                            trailing = "${favorites.size}",
+                            icon = Icons.Rounded.Star,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.FAVORITES)),
+                            onClick = { openHubSection(TvSettingsSection.FAVORITES) }
+                        )
+                    }
+                    item(key = "hub_scores") {
+                        TvSettingsRow(
+                            title = "Scores",
+                            subtitle = "Spoiler-Free â€¢ Refresh ${refreshInterval.label} â€¢ ${if (groupByStatus) "Grouped" else "Chronological"}",
+                            icon = Icons.Rounded.LiveTv,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.SCORES)),
+                            onClick = { openHubSection(TvSettingsSection.SCORES) }
+                        )
+                    }
+                    item(key = "hub_player") {
+                        TvSettingsRow(
+                            title = "Player",
+                            subtitle = "${streamFormat.label} â€¢ Failover ${if (autoFailover) "${stallTimeout}s" else "Off"} â€¢ ${bufferProfile.label} â€¢ ${region.label}",
+                            icon = Icons.Rounded.PlayArrow,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.PLAYER)),
+                            onClick = { openHubSection(TvSettingsSection.PLAYER) }
+                        )
+                    }
+                    item(key = "hub_apis") {
+                        TvSettingsRow(
+                            title = "APIs & ICKX",
+                            subtitle = if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX connected (encrypted)"
+                            else "Optional ICKX token & TheSportsDB key",
+                            icon = Icons.Rounded.Sync,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APIS)),
+                            onClick = { openHubSection(TvSettingsSection.APIS) }
+                        )
+                    }
+                    item(key = "hub_catsort") {
+                        TvSettingsRow(
+                            title = "Category Sort",
+                            trailing = categorySort.label,
+                            onClick = {
+                                val next = if (categorySort == CategorySortMode.PLAYLIST_DEFAULT) CategorySortMode.ALPHABETICAL else CategorySortMode.PLAYLIST_DEFAULT
+                                scope.launch { container.settingsRepository.setCategorySortMode(next) }
+                            }
+                        )
+                    }
+                    item(key = "hub_storage") {
+                        TvSettingsRow(
+                            title = "Storage & Automatic Updates",
+                            subtitle = "TV storage breakdown, clear caches, crash log & OTA updates",
+                            icon = Icons.Rounded.Storage,
+                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.STORAGE)),
+                            onClick = { openHubSection(TvSettingsSection.STORAGE) }
+                        )
+                    }
+                }
+
+                // Screenshots 1 & 9: Full Profile & IPTV Account stats + Update actions + Auto-Updates!
+                TvSettingsSection.ACCOUNT -> {
+                    item {
+                        TvSettingsRow(
+                            title = "+ Add Playlist / Set up with phone (QR)",
+                            subtitle = "Scan QR code on your phone or enter Xtream / M3U on TV",
+                            icon = Icons.Rounded.Add,
+                            onClick = { section = TvSettingsSection.ADD_PLAYLIST }
+                        )
+                    }
+                    val totalCatchup = channelStats.first
+                    val catCount = channelStats.second
+                    playlists.forEach { pl ->
+                        item(key = "pl_hdr_${pl.id}") {
+                            Text(
+                                text = "IPTV ACCOUNT â€¢ ${pl.name.uppercase()}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ApexColors.TextSecondary,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        item(key = "pl_name_${pl.id}") {
+                            TvInfoRow(title = "Playlist Name", value = pl.name)
+                        }
+                        item(key = "pl_status_${pl.id}") {
+                            TvSettingsRow(
+                                title = "Status (Select to Toggle)",
+                                trailing = if (pl.isEnabled) "Active" else "Disabled",
+                                onClick = {
+                                    scope.launch { container.iptvRepository.togglePlaylistEnabled(pl.id) }
+                                }
+                            )
+                        }
+                        item(key = "pl_ch_${pl.id}") {
+                            val epgSuffix = if (pl.epgCoveragePercent > 0) " â€¢ EPG ${pl.epgCoveragePercent}%" else ""
+                            TvInfoRow(title = "Channels", value = "${pl.channelCount}$epgSuffix")
+                        }
+                        if (!pl.expiresAt.isNullOrBlank()) {
+                            item(key = "pl_exp_${pl.id}") {
+                                TvInfoRow(title = "Expires", value = pl.expiresAt)
+                            }
+                        }
+                        item(key = "pl_conn_${pl.id}") {
+                            val active = pl.activeConnections ?: 0
+                            val max = pl.maxConnections ?: 1
+                            TvInfoRow(title = "Connections", value = "$active of $max")
+                        }
+                        if (pendingDeletePlaylistId == pl.id) {
+                            item(key = "pl_del_confirm_${pl.id}") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        TvSettingsRow(
+                                            title = "Confirm Delete \"${pl.name}\"",
+                                            subtitle = "Removes channels & guide data from TV",
+                                            icon = Icons.Rounded.DeleteOutline,
+                                            trailing = "DELETE",
+                                            onClick = {
+                                                pendingDeletePlaylistId = null
+                                                scope.launch {
+                                                    container.iptvRepository.removePlaylist(pl.id)
+                                                    statusBanner = "Deleted playlist \"${pl.name}\"."
+                                                }
+                                            }
+                                        )
+                                    }
+                                    Box(modifier = Modifier.width(160.dp)) {
+                                        TvSettingsRow(
+                                            title = "Cancel",
+                                            onClick = { pendingDeletePlaylistId = null }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            item(key = "pl_del_${pl.id}") {
+                                TvSettingsRow(
+                                    title = "Delete Playlist",
+                                    subtitle = "Remove \"${pl.name}\" and its channels from this TV",
+                                    icon = Icons.Rounded.DeleteOutline,
+                                    trailing = "Remove",
+                                    onClick = { pendingDeletePlaylistId = pl.id }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Text(
+                            text = "PLAYLIST",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ApexColors.TextSecondary,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    item { TvInfoRow(title = "Live Channels", value = "${allChannels.size}") }
+                    item { TvInfoRow(title = "With Catch-Up", value = "$totalCatchup") }
+                    item { TvSettingsRow(title = "Categories", trailing = "$catCount shown", onClick = onOpenLiveTv) }
+                    item {
+                        val busy = importProgress.isActive
+                        TvSettingsRow(
+                            title = if (busy) "Updatingâ€¦ (${importProgress.percent ?: 0}%)" else "Update Playlist",
+                            subtitle = "Refresh channel lists only",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = {
+                                if (busy) return@TvSettingsRow
+                                statusBanner = "Updating playlistsâ€¦"
+                                scope.launch {
+                                    val count = container.iptvRepository.syncAllEnabledPlaylists(
+                                        preferredFormat = streamFormat,
+                                        refreshEpgAfterImport = false
+                                    )
+                                    statusBanner = "Updated $count playlist(s)!"
+                                }
+                            }
+                        )
+                    }
+                    item {
+                        val busy = importProgress.isActive
+                        TvSettingsRow(
+                            title = if (busy) "Updatingâ€¦ (${importProgress.percent ?: 0}%)" else "Update EPG",
+                            subtitle = "Refresh TV guides only",
+                            icon = Icons.Rounded.Refresh,
+                            onClick = {
+                                if (busy) return@TvSettingsRow
+                                statusBanner = "Updating TV guidesâ€¦"
+                                scope.launch {
+                                    val count = container.iptvRepository.refreshAllEnabledGuides()
+                                    statusBanner = "Updated $count TV guide(s)!"
+                                }
+                            }
+                        )
+                    }
+                    item {
+                        val busy = importProgress.isActive
+                        TvSettingsRow(
+                            title = if (busy) "Updatingâ€¦ (${importProgress.percent ?: 0}%)" else "Update Both (Playlist + EPG)",
+                            subtitle = "Refresh channels and TV guides",
+                            icon = Icons.Rounded.Sync,
+                            onClick = {
+                                if (busy) return@TvSettingsRow
+                                statusBanner = "Updating playlists & EPG guidesâ€¦"
+                                scope.launch {
+                                    val count = container.iptvRepository.syncAllEnabledPlaylists(
+                                        preferredFormat = streamFormat,
+                                        refreshEpgAfterImport = true
+                                    )
+                                    statusBanner = "Updated $count playlist(s) & guides!"
+                                }
+                            }
+                        )
+                    }
+                    item {
+                        Text(
+                            text = "AUTOMATIC UPDATES",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ApexColors.TextSecondary,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    item {
+                        TvSettingsRow(
+                            title = "Playlist & TV Guide",
+                            trailing = playlistSchedule.label,
+                            onClick = {
+                                val vals = PlaylistRefreshSchedule.entries
+                                val next = vals[(vals.indexOf(playlistSchedule) + 1) % vals.size]
+                                scope.launch { container.settingsRepository.setPlaylistRefreshSchedule(next) }
+                            }
+                        )
+                    }
+                }
+
+                // Screenshot 7: QR Setup Wizard + Direct On-TV Xtream / M3U Form!
+                TvSettingsSection.ADD_PLAYLIST -> {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ApexColors.CardSurface.copy(alpha = 0.78f))
+                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                                .padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            TvQrCodeCard(data = tvWebServer.setupUrl, size = 148.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Set up with your phone", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                                Text(
+                                    "Scan this QR code with your phone's camera (no app required!) to add Xtream or M3U credentials, then choose your favorite leagues and teams right from your phone.",
+                                    fontSize = 13.sp,
+                                    color = ApexColors.TextSecondary
+                                )
+                                Text(
+                                    text = tvWebServer.setupUrl,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ApexColors.AccentBlue
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        TvDirectPlaylistForm(
+                            container = container,
+                            streamFormat = streamFormat,
+                            onDone = { msg ->
+                                statusBanner = msg
+                                section = TvSettingsSection.ACCOUNT
+                            }
+                        )
+                    }
+                }
+
+                // Mobile app "Send to Android TV" status screen
+                TvSettingsSection.RECEIVE -> {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ApexColors.CardSurface.copy(alpha = 0.85f))
+                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                                .padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Receive from Benny's Matches mobile", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                            Text("On your phone: Settings â†’ APIs, Backup & TV â†’ Send to Android TV", fontSize = 13.sp, color = ApexColors.TextSecondary)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                                Column {
+                                    Text("TV Address", fontSize = 11.sp, color = ApexColors.TextTertiary)
+                                    Text(tvWebServer.baseUrl, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.TextPrimary)
+                                }
+                                Column {
+                                    Text("Pairing Code", fontSize = 11.sp, color = ApexColors.TextTertiary)
+                                    Text(tvWebServer.pairingCode, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.AccentBlue, letterSpacing = 4.sp)
+                                }
+                            }
+                            Text(
+                                "Always listening while this TV app is open. You can also just enter the IP without :8765!",
+                                fontSize = 12.sp,
+                                color = ApexColors.SuccessGreen
+                            )
+                            lastWebEvent?.let { evt ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ApexColors.SuccessGreenSoft)
+                                        .border(1.dp, ApexColors.SuccessGreen, RoundedCornerShape(10.dp))
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, null, tint = ApexColors.SuccessGreen, modifier = Modifier.size(18.dp))
+                                    Text(evt, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 10: Web Remote QR Screen
+                TvSettingsSection.WEB_REMOTE -> {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ApexColors.CardSurface.copy(alpha = 0.85f))
+                                .border(1.dp, ApexColors.AccentBlue.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                .padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(22.dp)
+                        ) {
+                            TvQrCodeCard(data = tvWebServer.watchUrl, size = 152.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Pick a game on a separate device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                                Text(
+                                    "Scan with any phone, tablet, or laptop on the same Wi-Fi. Today's games appear right in the browser â€” tap Watch to play them here on your TV!",
+                                    fontSize = 13.sp,
+                                    color = ApexColors.TextSecondary
+                                )
+                                Text(tvWebServer.watchUrl, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ApexColors.AccentBlue)
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 4: Theme Picker with color dots + checkmark
+                TvSettingsSection.APPEARANCE -> {
+                    items(AppThemeOption.entries, key = { it.id }) { opt ->
+                        val pal = ApexPalettes.forOption(opt)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(pal.swatchPreview)
+                                    .border(1.dp, ApexColors.HairlineBorder, CircleShape)
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                TvSettingsRow(
+                                    title = opt.label,
+                                    subtitle = opt.subtitle,
+                                    trailing = if (opt == theme) "âœ“ Active" else null,
+                                    onClick = { scope.launch { container.settingsRepository.setAppTheme(opt) } }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 8: Add League Logo Grid!
+                TvSettingsSection.LEAGUES -> {
+                    item {
+                        Text(
+                            "Select the leagues you follow â€” they appear vertically in the sidebar with live badges.",
+                            fontSize = 12.sp,
+                            color = ApexColors.TextSecondary
+                        )
+                    }
+                    itemsIndexed(leagueOrder.chunked(5), key = { i, _ -> "tvlggrid_$i" }) { _, rowLeagues ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (i in 0 until 5) {
+                                val lg = rowLeagues.getOrNull(i)
+                                if (lg != null) {
+                                    val enabled = lg !in hiddenLeagues
+                                    TvLeagueLogoTile(
+                                        league = lg,
+                                        badgeText = if (enabled) "â˜…" else null,
+                                        highlighted = enabled,
+                                        onClick = { scope.launch { container.settingsRepository.toggleLeagueVisibility(lg) } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 2: Favorite Teams
+                TvSettingsSection.FAVORITES -> {
+                    item {
+                        TvSettingsRow(
+                            title = "+ Add Team",
+                            subtitle = "Pick a league logo to browse and follow teams",
+                            icon = Icons.Rounded.Add,
+                            onClick = { section = TvSettingsSection.ADD_TEAM_LEAGUES }
+                        )
+                    }
+                    if (favorites.isNotEmpty()) {
+                        item {
+                            Text("YOUR TEAMS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
+                        }
+                        items(favorites, key = { it.key }) { fav ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TvSmallLogo(fav.logoUrl, size = 28.dp)
+                                Box(modifier = Modifier.weight(1f)) {
+                                    TvSettingsRow(
+                                        title = fav.displayName,
+                                        subtitle = fav.leagueId.uppercase(),
+                                        trailing = "Remove",
+                                        onClick = { scope.launch { container.settingsRepository.removeFavoriteTeam(fav.key) } }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 3: Add Team (League Logo Grid with followed-team count badge!)
+                TvSettingsSection.ADD_TEAM_LEAGUES -> {
+                    val browseable = listOf(
+                        League.NFL, League.NBA, League.MLB, League.NHL, League.LIGAMX, League.UCL,
+                        League.EPL, League.BUNDESLIGA, League.SERIEA, League.LIGUE1, League.EFL_CHAMP, League.FA_CUP,
+                        League.CARABAO, League.COPA_DEL_REY, League.WNBA, League.NCAAF, League.NCAAM, League.NCAAW,
+                        League.MLS, League.LALIGA, League.UEL
+                    )
+                    itemsIndexed(browseable.chunked(6), key = { i, _ -> "addtm_$i" }) { _, rowLeagues ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (i in 0 until 6) {
+                                val lg = rowLeagues.getOrNull(i)
+                                if (lg != null) {
+                                    val count = favorites.count { it.leagueId == lg.id }
+                                    TvLeagueLogoTile(
+                                        league = lg,
+                                        badgeText = if (count > 0) "$count" else null,
+                                        highlighted = count > 0,
+                                        onClick = {
+                                            teamPickLeague = lg
+                                            section = TvSettingsSection.ADD_TEAM_PICK
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                TvSettingsSection.ADD_TEAM_PICK -> {
+                    if (pickTeamsLoading) {
+                        item(key = "pick_loading") {
+                            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = ApexColors.TextPrimary, strokeWidth = 2.5.dp)
+                            }
+                        }
+                    } else if (pickTeamsError != null) {
+                        item(key = "pick_err") {
+                            Text(pickTeamsError.orEmpty(), color = ApexColors.LiveRed, fontSize = 13.sp)
+                        }
+                    } else if (pickTeams.isEmpty()) {
+                        item(key = "pick_empty") {
+                            Text("No teams returned for ${teamPickLeague.label}.", color = ApexColors.TextSecondary, fontSize = 13.sp)
+                        }
+                    } else {
+                        items(pickTeams, key = { "pick_${teamPickLeague.id}_${it.id}" }) { t ->
+                            val key = t.favoriteKey(teamPickLeague)
+                            val followed = key in favKeys
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                TvSmallLogo(t.logoUrl, size = 28.dp)
+                                Box(modifier = Modifier.weight(1f)) {
+                                    TvSettingsRow(
+                                        title = t.displayName,
+                                        subtitle = t.abbreviation,
+                                        trailing = if (followed) "â˜… Following" else "Follow",
+                                        onClick = {
+                                            scope.launch { container.settingsRepository.toggleFavoriteTeam(t.toFavoriteTeam(teamPickLeague)) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TvSettingsSection.BOXERBOOK -> {
+                    item {
+                        var status by remember { mutableStateOf("Open Boxerbook API v1 active (no key required)") }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Boxerbook provides boxing fight dates, UTC start times, undercards, results & where_to_watch channels automatically.",
+                                color = ApexColors.TextSecondary, fontSize = 13.sp
+                            )
+                            TvSettingsRow("Test Boxerbook Connection", subtitle = status) {
+                                scope.launch {
+                                    status = container.supplementarySportsClient.validateBoxerbookApiKey("")
+                                        .getOrElse { "Error: ${it.localizedMessage}" }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 5: Scores Settings
+                TvSettingsSection.SCORES -> {
+                    item {
+                        val on = spoilers.hideCompletedScores || spoilers.hideAllLiveScores
+                        TvSettingsRow(
+                            title = "Spoiler-Free Mode",
+                            subtitle = "Hides scores on cards and game pages until revealed",
+                            trailing = if (on) "On" else "Off",
+                            onClick = {
+                                val next = !on
+                                scope.launch {
+                                    container.settingsRepository.setSpoilerSettings(
+                                        spoilers.copy(hideCompletedScores = next, hideAllLiveScores = next, hideReplayScores = next)
+                                    )
+                                }
+                            }
+                        )
+                    }
+                    item {
+                        TvSettingsRow("Score Refresh", trailing = refreshInterval.label) {
+                            val vals = RefreshInterval.entries
+                            scope.launch { container.settingsRepository.setRefreshInterval(vals[(vals.indexOf(refreshInterval) + 1) % vals.size]) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Group by Status", trailing = if (groupByStatus) "On" else "Off") {
+                            scope.launch { container.settingsRepository.setGroupScoresByStatus(!groupByStatus) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Hide Replay Scores", trailing = if (spoilers.hideReplayScores) "On" else "Off") {
+                            scope.launch { container.settingsRepository.setSpoilerSettings(spoilers.copy(hideReplayScores = !spoilers.hideReplayScores)) }
+                        }
+                    }
+                }
+
+                TvSettingsSection.PLAYER -> {
+                    item {
+                        TvSettingsRow("Stream Format", trailing = streamFormat.label) {
+                            val vals = StreamFormat.entries
+                            scope.launch { container.settingsRepository.setPreferredStreamFormat(vals[(vals.indexOf(streamFormat) + 1) % vals.size]) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Auto Failover", trailing = if (autoFailover) "On" else "Off") {
+                            scope.launch { container.settingsRepository.setAutoFailoverEnabled(!autoFailover) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Stall Timeout", trailing = "${stallTimeout}s") {
+                            val opts = listOf(6, 12, 20, 30)
+                            scope.launch { container.settingsRepository.setStallTimeoutSeconds(opts[(opts.indexOf(stallTimeout).coerceAtLeast(0) + 1) % opts.size]) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Buffering Profile", trailing = bufferProfile.label) {
+                            val vals = BufferProfile.entries
+                            scope.launch { container.settingsRepository.setBufferProfile(vals[(vals.indexOf(bufferProfile) + 1) % vals.size]) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Broadcast Region", trailing = region.label) {
+                            val vals = PreferredRegion.entries
+                            scope.launch { container.settingsRepository.setPreferredRegion(vals[(vals.indexOf(region) + 1) % vals.size]) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Video Sizing", trailing = resizePref.label) {
+                            val vals = VideoResizePreference.entries
+                            scope.launch { container.settingsRepository.setVideoResizePreference(vals[(vals.indexOf(resizePref) + 1) % vals.size]) }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Max Quality (best for low-RAM TV boxes)", trailing = qualityCap.label) {
+                            val vals = AdaptiveQualityCap.entries
+                            scope.launch { container.settingsRepository.setAdaptiveQualityCap(vals[(vals.indexOf(qualityCap) + 1) % vals.size]) }
+                        }
+                    }
+                }
+
+                TvSettingsSection.APIS -> {
+                    item {
+                        var ickxInput by remember { mutableStateOf("") }
+                        var ickxStatus by remember {
+                            mutableStateOf(if (container.secureStorage.getIckxToken().isNotBlank()) "Connected (encrypted)" else "Not configured")
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("ICKX Sports API â€” $ickxStatus", color = ApexColors.TextSecondary, fontSize = 13.sp)
+                            OutlinedTextField(
+                                value = ickxInput,
+                                onValueChange = { ickxInput = it },
+                                placeholder = { Text("Paste token or transfer from phone", color = ApexColors.TextTertiary) },
+                                singleLine = true,
+                                colors = tvFieldColors(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TvSettingsRow("Save & Validate ICKX Token") {
+                                scope.launch {
+                                    ickxStatus = container.supplementarySportsClient.validateIckxToken(ickxInput).fold(
+                                        onSuccess = { c -> ickxInput = ""; "Connected ($c channels)" },
+                                        onFailure = { "Error: ${it.localizedMessage}" }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Screenshot 6: Real Storage Breakdown (computed asynchronously on Dispatchers.IO!)
+                TvSettingsSection.STORAGE -> {
+                    item { TvInfoRow("Android TV Storage", "${storageStats.freeMb} MB free of ${storageStats.totalGb}") }
+                    item { TvInfoRow("Playlist & EPG Database", "${storageStats.dbSizeKb} KB") }
+                    item {
+                        TvSettingsRow("Team & League Logos", subtitle = "Select to clear", trailing = formatBytes(storageStats.logoBytes)) {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { File(context.cacheDir, "image_cache").deleteRecursively() }
+                                }
+                                statusBanner = "Cleared logo cache."
+                                storageRefreshTick++
+                            }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("TV Guide (EPG)", subtitle = "Select to clear", trailing = "${storageStats.epgRows} rows") {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { container.database.clearEpgCache() }
+                                statusBanner = "Cleared TV guide cache."
+                                storageRefreshTick++
+                            }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Replay Cache", subtitle = "Select to clear", trailing = formatBytes(storageStats.replayBytes)) {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { container.replayRepository.invalidate() }
+                                statusBanner = "Cleared replay cache."
+                                storageRefreshTick++
+                            }
+                        }
+                    }
+                    item {
+                        TvSettingsRow("Other Cache (HTTP)", subtitle = "Select to clear", trailing = formatBytes(storageStats.httpBytes)) {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    container.database.clearScheduleCache()
+                                    runCatching { File(context.cacheDir, "http_cache").deleteRecursively() }
+                                }
+                                statusBanner = "Cleared HTTP & schedule cache."
+                                storageRefreshTick++
+                            }
+                        }
+                    }
+                    item {
+                        TvSettingsRow(
+                            title = "Errors & Crash Log",
+                            subtitle = "View recent redacted diagnostics & uncaught crash frames",
+                            onClick = { section = TvSettingsSection.DIAGNOSTICS }
+                        )
+                    }
+                    item {
+                        var updateStatus by remember { mutableStateOf("v${com.apexsports.app.BuildConfig.VERSION_NAME} â€¢ Select to check & install") }
+                        var updateManifest by remember { mutableStateOf<com.apexsports.app.domain.model.UpdateManifest?>(null) }
+                        var downloadPct by remember { mutableStateOf<Int?>(null) }
+                        val launchedUpdate by AppUpdater.availableUpdate.collectAsStateWithLifecycle()
+                        LaunchedEffect(launchedUpdate) {
+                            val m = launchedUpdate?.manifest
+                            if (launchedUpdate?.updateAvailable == true && m != null) {
+                                updateManifest = m
+                                updateStatus = "Update v${m.versionName} ready! Select to download & install."
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TvSettingsRow(
+                                title = if (updateManifest != null) "Install Update v${updateManifest!!.versionName}" else "Check for Updates",
+                                subtitle = downloadPct?.let { "Downloadingâ€¦ $it%" } ?: updateStatus,
+                                icon = Icons.Rounded.Refresh
+                            ) {
+                                if (downloadPct != null) return@TvSettingsRow
+                                val pending = updateManifest
+                                if (pending != null) {
+                                    scope.launch {
+                                        downloadPct = 0
+                                        val dl = AppUpdater.downloadVerifyAndPromptInstall(context, pending) { p ->
+                                            downloadPct = (p * 100f).toInt().coerceIn(0, 100)
+                                        }
+                                        downloadPct = null
+                                        updateStatus = dl.fold(
+                                            onSuccess = { "Verified SHA-256! Opening Android installerâ€¦" },
+                                            onFailure = { "Update failed: ${it.localizedMessage}" }
+                                        )
+                                    }
+                                } else {
+                                    scope.launch {
+                                        updateStatus = "Checking GitHubâ€¦"
+                                        val res = runCatching { AppUpdater.checkForUpdates() }.getOrNull()
+                                        if (res == null) {
+                                            updateStatus = "Check failed."
+                                        } else if (res.error != null) {
+                                            updateStatus = "Check failed: ${res.error}"
+                                        } else if (res.updateAvailable && res.manifest != null) {
+                                            updateManifest = res.manifest
+                                            updateStatus = "Update v${res.manifest.versionName} available! Select again to install."
+                                        } else {
+                                            updateStatus = "Up to date (v${res.installedVersionName})"
+                                        }
+                                    }
+                                }
+                            }
+                            downloadPct?.let { pct ->
+                                LinearProgressIndicator(
+                                    progress = { pct / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = ApexColors.SuccessGreen,
+                                    trackColor = ApexColors.SecondarySurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                TvSettingsSection.DIAGNOSTICS -> {
+                    item {
+                        TvSettingsRow(
+                            title = "Clear Diagnostic Logs",
+                            icon = Icons.Rounded.DeleteOutline,
+                            onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { container.database.clearDiagnostics() }
+                                    diagRefreshTick++
+                                    statusBanner = "Cleared diagnostic logs."
+                                }
+                            }
+                        )
+                    }
+                    if (diagEntries.isEmpty()) {
+                        item {
+                            TvInfoRow("Status", "No errors or crashes recorded!")
+                        }
+                    } else {
+                        items(diagEntries, key = { "diag_${it.id}" }) { entry ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (entry.isError) ApexColors.LiveRedSoft else ApexColors.CardSurface.copy(alpha = 0.65f))
+                                    .border(
+                                        1.dp,
+                                        if (entry.isError) ApexColors.LiveRed.copy(alpha = 0.5f) else ApexColors.HairlineBorder.copy(alpha = 0.4f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                val ts = remember(entry.timestampMillis) {
+                                    Instant.ofEpochMilli(entry.timestampMillis)
+                                        .atZone(ZoneId.systemDefault())
+                                        .format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
+                                }
+                                Text(
+                                    text = "${entry.category} â€¢ $ts",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (entry.isError) ApexColors.LiveRed else ApexColors.TextSecondary
+                                )
+                                Text(
+                                    text = entry.message,
+                                    fontSize = 12.sp,
+                                    color = ApexColors.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvDirectPlaylistForm(
+    container: AppContainer,
+    streamFormat: StreamFormat,
+    onDone: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var isM3u by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("My IPTV") }
+    var server by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var m3uUrl by remember { mutableStateOf("") }
+    var epgUrl by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("OR ENTER THEM HERE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { TvSettingsRow("Xtream Codes", trailing = if (!isM3u) "âœ“" else null) { isM3u = false } }
+            Box(Modifier.weight(1f)) { TvSettingsRow("M3U URL", trailing = if (isM3u) "âœ“" else null) { isM3u = true } }
+        }
+        OutlinedTextField(name, { name = it }, label = { Text("Playlist Name") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+        if (!isM3u) {
+            OutlinedTextField(server, { server = it }, label = { Text("Server URL (http://example.com:8080)") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+        } else {
+            OutlinedTextField(m3uUrl, { m3uUrl = it }, label = { Text("M3U / M3U8 URL") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(epgUrl, { epgUrl = it }, label = { Text("EPG URL (Optional)") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+        }
+        error?.let { Text(it, color = ApexColors.LiveRed, fontSize = 12.sp) }
+        TvSettingsRow(
+            title = if (busy) "Connectingâ€¦" else "Connect",
+            icon = Icons.Rounded.Check,
+            onClick = {
+                if (busy) return@TvSettingsRow
+                busy = true
+                error = null
+                scope.launch {
+                    val res = if (isM3u) {
+                        container.iptvRepository.addOrUpdateM3uFromUrl(
+                            playlistName = name.trim().ifBlank { "My IPTV" },
+                            playlistUrlInput = m3uUrl.trim(),
+                            epgUrlInput = epgUrl.trim()
+                        )
+                    } else {
+                        container.iptvRepository.addOrUpdateXtreamPlaylist(
+                            playlistName = name.trim().ifBlank { "My IPTV" },
+                            serverInput = server.trim(),
+                            username = user.trim(),
+                            password = pass.trim(),
+                            preferredFormat = streamFormat
+                        )
+                    }
+                    busy = false
+                    res.onSuccess { p -> onDone("Connected ${p.name} (${p.channelCount} channels)") }
+                        .onFailure { e -> error = e.localizedMessage ?: "Connection failed" }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TvLeagueLogoTile(
+    league: League,
+    badgeText: String?,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> ApexColors.TextPrimary.copy(alpha = 0.25f)
+        highlighted -> ApexColors.SecondarySurface.copy(alpha = 0.9f)
+        else -> ApexColors.CardSurface.copy(alpha = 0.58f)
+    }
+    Box(
+        modifier = modifier
+            .height(92.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(10.dp)
+    ) {
+        if (!badgeText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(19.dp)
+                    .clip(CircleShape)
+                    .background(ApexColors.WarningAmber),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(badgeText, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
+            }
+        }
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            TvSmallLogo(logoUrl = league.cdnLogoUrl, size = 36.dp)
+            Text(
+                text = league.label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = ApexColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun tvFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = ApexColors.TextPrimary,
+    unfocusedBorderColor = ApexColors.HairlineBorder,
+    focusedTextColor = ApexColors.TextPrimary,
+    unfocusedTextColor = ApexColors.TextPrimary,
+    focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.7f),
+    unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.55f)
+)
+
+private fun folderSize(dir: File): Long {
+    if (!dir.exists()) return 0L
+    return runCatching { dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0L)
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024f * 1024f))
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
+}

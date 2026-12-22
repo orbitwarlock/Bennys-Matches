@@ -1,0 +1,767 @@
+package com.apexsports.app.core
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.apexsports.app.data.repository.SettingsRepository
+import com.apexsports.app.domain.model.AdaptiveQualityCap
+import com.apexsports.app.domain.model.IptvChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PlaybackUiState(
+    val currentChannel: IptvChannel? = null,
+    val queue: List<IptvChannel> = emptyList(),
+    val queueLabel: String = "Channels",
+    val isEventMatchedQueue: Boolean = false,
+    val isReplay: Boolean = false,
+    val activeUrl: String = "",
+    val usingFallbackFormat: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val errorMessage: String? = null,
+    val failoverBanner: String? = null,
+    val autoFailoverEnabled: Boolean = true,
+    val stallTimeoutSeconds: Int = 10,
+    val backgroundPlayEnabled: Boolean = false,
+    val isInBackgroundService: Boolean = false,
+    val triedChannelIds: Set<String> = emptySet()
+) {
+    val currentIndexInQueue: Int
+        get() = currentChannel?.let { cur -> queue.indexOfFirst { it.id == cur.id } } ?: -1
+
+    val hasNextInQueue: Boolean
+        get() = queue.size > 1 && currentIndexInQueue >= 0
+
+    val hasPrevInQueue: Boolean
+        get() = queue.size > 1 && currentIndexInQueue >= 0
+}
+
+@OptIn(UnstableApi::class)
+class PlaybackManager(
+    private val context: Context,
+    private val settingsRepository: SettingsRepository
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _state = MutableStateFlow(PlaybackUiState())
+    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    /**
+     * Lightweight per-channel reliability score fed into BroadcastMatcher:
+     * positive = played smoothly recently, negative = errored/froze recently.
+     */
+    private val _channelHealthScores = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val channelHealthScores: StateFlow<Map<String, Int>> = _channelHealthScores.asStateFlow()
+
+    private var exoPlayer: ExoPlayer? = null
+    private var trackSelector: DefaultTrackSelector? = null
+    private var currentQualityCap: AdaptiveQualityCap = AdaptiveQualityCap.FULL
+    private var watchdogJob: Job? = null
+    private var bannerClearJob: Job? = null
+    private var triedFallbackForCurrent = false
+    private var lastObservedPosition = -1L
+    private var stagnantSeconds = 0
+    private var healthySeconds = 0
+    private var recordedHealthyForCurrent = false
+    private var userManuallyPaused = false
+    private var needsSurfaceReload = false
+    private var lastReloadRequestMs = 0L
+    private var noisyReceiverRegistered = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                exoPlayer?.pause()
+                userManuallyPaused = true
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val p = exoPlayer ?: return@OnAudioFocusChangeListener
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (p.isPlaying) p.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                p.volume = 0.25f
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                p.volume = 1f
+                if (!userManuallyPaused && _state.value.currentChannel != null && _state.value.errorMessage == null) {
+                    p.play()
+                }
+            }
+        }
+    }
+
+    /**
+     * Reference count prevents an exiting PlayerScreen's onDispose (during Compose
+     * navigation transitions) from stopping or backgrounding a newly entered PlayerScreen.
+     */
+    private var activePlayerScreenCount = 0
+
+    init {
+        scope.launch {
+            settingsRepository.autoFailoverEnabled.collect { enabled ->
+                _state.update { it.copy(autoFailoverEnabled = enabled) }
+            }
+        }
+        scope.launch {
+            settingsRepository.stallTimeoutSeconds.collect { seconds ->
+                _state.update { it.copy(stallTimeoutSeconds = seconds) }
+            }
+        }
+        scope.launch {
+            settingsRepository.backgroundPlayEnabled.collect { enabled ->
+                _state.update { it.copy(backgroundPlayEnabled = enabled) }
+                if (!enabled && _state.value.isInBackgroundService) {
+                    stopBackgroundService()
+                }
+            }
+        }
+        scope.launch {
+            settingsRepository.channelHealthScores.collect { persisted ->
+                if (_channelHealthScores.value.isEmpty() && persisted.isNotEmpty()) {
+                    _channelHealthScores.value = persisted
+                }
+            }
+        }
+        scope.launch {
+            settingsRepository.adaptiveQualityCap.collect { cap ->
+                currentQualityCap = cap
+                applyQualityCap(cap)
+            }
+        }
+    }
+
+    private fun applyQualityCap(cap: AdaptiveQualityCap) {
+        val ts = trackSelector ?: return
+        val maxH = cap.maxHeight
+        val maxW = when (cap) {
+            AdaptiveQualityCap.P720 -> 1280
+            AdaptiveQualityCap.P1080 -> 1920
+            AdaptiveQualityCap.FULL -> Int.MAX_VALUE
+        }
+        ts.setParameters(
+            ts.buildUponParameters().setMaxVideoSize(maxW, maxH)
+        )
+    }
+
+    fun getOrCreatePlayer(): ExoPlayer {
+        exoPlayer?.let { return it }
+
+        val dataSourceFactory = OkHttpDataSource.Factory(NetworkModule.streamingOkHttpClient)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val isTv = com.apexsports.app.BuildConfig.IS_TV
+        val loadControl = if (isTv) {
+            // Tuned for low-RAM Android TV boxes (Onn 4K / 2 GB): fast channel start & hard 12 MB buffer cap
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 15_000, 1_000, 2_000)
+                .setTargetBufferBytes(12 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+        } else {
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(3_000, 30_000, 1_200, 2_500)
+                .build()
+        }
+
+        val ts = DefaultTrackSelector(context).also {
+            trackSelector = it
+            it.setParameters(
+                it.buildUponParameters().setMaxVideoSize(
+                    when (currentQualityCap) {
+                        AdaptiveQualityCap.P720 -> 1280
+                        AdaptiveQualityCap.P1080 -> 1920
+                        AdaptiveQualityCap.FULL -> Int.MAX_VALUE
+                    },
+                    currentQualityCap.maxHeight
+                )
+            )
+        }
+        return ExoPlayer.Builder(context)
+            .setTrackSelector(ts)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                playWhenReady = true
+                addListener(playerListener)
+                exoPlayer = this
+            }
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val buffering = playbackState == Player.STATE_BUFFERING
+            _state.update {
+                it.copy(
+                    isBuffering = buffering,
+                    errorMessage = if (playbackState == Player.STATE_READY) null else it.errorMessage
+                )
+            }
+            if (playbackState == Player.STATE_READY) {
+                stagnantSeconds = 0
+                updateServiceNotificationIfRunning()
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.update { it.copy(isPlaying = isPlaying) }
+            updateServiceNotificationIfRunning()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _state.value.currentChannel?.id?.let { recordChannelHealth(it, delta = -18) }
+            handleStreamFailure(formatPlaybackError(error))
+        }
+    }
+
+    fun playChannel(
+        channel: IptvChannel,
+        queue: List<IptvChannel> = emptyList(),
+        queueLabel: String = "Channels",
+        isEventMatchedQueue: Boolean = false,
+        isReplay: Boolean = false,
+        resetTriedSet: Boolean = true,
+        bannerMessage: String? = null
+    ) {
+        val currentState = _state.value
+        val existingPlayer = exoPlayer
+        val isSameChannel = currentState.currentChannel?.id == channel.id &&
+            existingPlayer != null &&
+            currentState.errorMessage == null &&
+            bannerMessage == null &&
+            resetTriedSet
+
+        if (isSameChannel) {
+            if (queue.isNotEmpty()) {
+                _state.update {
+                    it.copy(
+                        queue = queue,
+                        queueLabel = queueLabel,
+                        isEventMatchedQueue = isEventMatchedQueue,
+                        isReplay = isReplay
+                    )
+                }
+            }
+            userManuallyPaused = false
+            // If already playing smoothly in background, keep it alive without re-opening HTTP socket!
+            if (existingPlayer.playbackState == Player.STATE_READY && existingPlayer.playWhenReady && existingPlayer.isPlaying) {
+                startWatchdog()
+            } else {
+                reloadStreamInternal(currentState.activeUrl.ifBlank { channel.streamUrl })
+            }
+            return
+        }
+
+        val effectiveQueue = when {
+            queue.isNotEmpty() -> queue
+            currentState.queue.any { it.id == channel.id } -> currentState.queue
+            else -> listOf(channel)
+        }
+
+        triedFallbackForCurrent = false
+        lastObservedPosition = -1L
+        stagnantSeconds = 0
+        healthySeconds = 0
+        recordedHealthyForCurrent = false
+        userManuallyPaused = false
+        needsSurfaceReload = false
+
+        val triedIds = if (resetTriedSet) setOf(channel.id) else currentState.triedChannelIds + channel.id
+        _state.update {
+            it.copy(
+                currentChannel = channel,
+                queue = effectiveQueue,
+                queueLabel = queueLabel,
+                isEventMatchedQueue = isEventMatchedQueue || currentState.isEventMatchedQueue && queue.isEmpty(),
+                isReplay = isReplay,
+                activeUrl = channel.streamUrl,
+                usingFallbackFormat = false,
+                isBuffering = true,
+                errorMessage = null,
+                triedChannelIds = triedIds
+            )
+        }
+
+        if (bannerMessage != null) {
+            showBanner(bannerMessage)
+        }
+
+        prepareStream(channel.streamUrl)
+        startWatchdog()
+        updateServiceNotificationIfRunning()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = exoPlayer ?: return
+        val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        player.seekTo(positionMs.coerceIn(0L, maxDur))
+        lastObservedPosition = -1L
+        stagnantSeconds = 0
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val player = exoPlayer ?: return
+        seekTo(player.currentPosition + deltaMs)
+    }
+
+    /**
+     * Cleanly resets and re-prepares the live stream (never calls seekToDefaultPosition on
+     * unseekable MPEG-TS IPTV streams, which previously froze playback after backing out).
+     */
+    fun reloadStream() {
+        val now = System.currentTimeMillis()
+        // Debounce rapid double-taps so we don't hammer Xtream connection limits
+        if (now - lastReloadRequestMs < 500L) return
+        lastReloadRequestMs = now
+        val channel = _state.value.currentChannel ?: return
+        val url = _state.value.activeUrl.ifBlank { channel.streamUrl }
+        userManuallyPaused = false
+        triedFallbackForCurrent = false
+        reloadStreamInternal(url)
+    }
+
+    private fun reloadStreamInternal(url: String) {
+        lastObservedPosition = -1L
+        stagnantSeconds = 0
+        needsSurfaceReload = false
+        _state.update {
+            it.copy(
+                activeUrl = url,
+                isBuffering = true,
+                errorMessage = null
+            )
+        }
+        val player = getOrCreatePlayer()
+        runCatching { player.stop() }
+        player.setMediaItem(buildMediaItem(url))
+        player.prepare()
+        player.playWhenReady = true
+        startWatchdog()
+        updateServiceNotificationIfRunning()
+    }
+
+    private fun ensurePlayerResumed(player: ExoPlayer, fallbackUrl: String) {
+        val url = _state.value.activeUrl.ifBlank { fallbackUrl }
+        if (needsSurfaceReload || player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED || !player.isPlaying
+        ) {
+            reloadStreamInternal(url)
+        } else {
+            player.playWhenReady = true
+            player.play()
+        }
+    }
+
+    fun retryCurrent() {
+        val channel = _state.value.currentChannel ?: return
+        triedFallbackForCurrent = false
+        lastObservedPosition = -1L
+        stagnantSeconds = 0
+        healthySeconds = 0
+        recordedHealthyForCurrent = false
+        userManuallyPaused = false
+        _state.update {
+            it.copy(
+                errorMessage = null,
+                isBuffering = true,
+                triedChannelIds = setOf(channel.id)
+            )
+        }
+        prepareStream(_state.value.activeUrl.ifBlank { channel.streamUrl })
+        startWatchdog()
+    }
+
+    fun togglePlayPause() {
+        val player = exoPlayer ?: return
+        if (player.isPlaying) {
+            userManuallyPaused = true
+            player.pause()
+        } else {
+            userManuallyPaused = false
+            ensurePlayerResumed(player, _state.value.activeUrl)
+        }
+        updateServiceNotificationIfRunning()
+    }
+
+    fun toggleStreamFormat() {
+        val cur = _state.value
+        val channel = cur.currentChannel ?: return
+        val fallback = channel.fallbackStreamUrl ?: return
+        val nextUsingFallback = !cur.usingFallbackFormat
+        val nextUrl = if (nextUsingFallback) fallback else channel.streamUrl
+        lastObservedPosition = -1L
+        stagnantSeconds = 0
+        healthySeconds = 0
+        recordedHealthyForCurrent = false
+        userManuallyPaused = false
+        _state.update {
+            it.copy(
+                usingFallbackFormat = nextUsingFallback,
+                activeUrl = nextUrl,
+                isBuffering = true,
+                errorMessage = null
+            )
+        }
+        prepareStream(nextUrl)
+        showBanner("Switched to ${if (nextUrl.lowercase().contains(".m3u8")) "HLS (.m3u8)" else "MPEG-TS (.ts)"}")
+    }
+
+    fun skipNext(manual: Boolean = true) {
+        val cur = _state.value
+        if (cur.queue.size <= 1) return
+        val currentIdx = cur.currentIndexInQueue
+        val nextIdx = if (currentIdx < 0) 0 else (currentIdx + 1) % cur.queue.size
+        playChannel(
+            channel = cur.queue[nextIdx],
+            queue = cur.queue,
+            queueLabel = cur.queueLabel,
+            resetTriedSet = manual,
+            bannerMessage = if (manual) null else "Switching to ${cur.queue[nextIdx].name}"
+        )
+    }
+
+    fun skipPrevious() {
+        val cur = _state.value
+        if (cur.queue.size <= 1) return
+        val currentIdx = cur.currentIndexInQueue
+        val prevIdx = if (currentIdx <= 0) cur.queue.lastIndex else currentIdx - 1
+        playChannel(
+            channel = cur.queue[prevIdx],
+            queue = cur.queue,
+            queueLabel = cur.queueLabel,
+            resetTriedSet = true
+        )
+    }
+
+    fun onEnterPlayerScreen() {
+        activePlayerScreenCount++
+        stopBackgroundService()
+        val cur = _state.value
+        val player = exoPlayer
+        // Only reload if actually idle/errored/stopped; keep smooth background stream alive!
+        if (player != null && cur.currentChannel != null && cur.errorMessage == null && !userManuallyPaused) {
+            if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED ||
+                (!player.isPlaying && player.playbackState != Player.STATE_BUFFERING)
+            ) {
+                reloadStreamInternal(cur.activeUrl.ifBlank { cur.currentChannel.streamUrl })
+            } else {
+                player.playWhenReady = true
+                player.play()
+                startWatchdog()
+            }
+        }
+    }
+
+    fun onLeavePlayerScreen() {
+        activePlayerScreenCount = (activePlayerScreenCount - 1).coerceAtLeast(0)
+        if (activePlayerScreenCount > 0) return
+
+        val cur = _state.value
+        if (cur.backgroundPlayEnabled && cur.currentChannel != null && cur.errorMessage == null && (cur.isPlaying || cur.isBuffering)) {
+            needsSurfaceReload = true
+            startBackgroundService()
+        } else if (!cur.backgroundPlayEnabled) {
+            stop()
+        }
+    }
+
+    fun stop() {
+        watchdogJob?.cancel()
+        watchdogJob = null
+        bannerClearJob?.cancel()
+        exoPlayer?.removeListener(playerListener)
+        exoPlayer?.stop()
+        exoPlayer?.release()
+        exoPlayer = null
+        trackSelector = null
+        releaseAudioFocusAndNoisyReceiver()
+        userManuallyPaused = false
+        stopBackgroundService()
+        _state.update {
+            it.copy(
+                currentChannel = null,
+                isPlaying = false,
+                isBuffering = false,
+                errorMessage = null,
+                failoverBanner = null,
+                isInBackgroundService = false,
+                triedChannelIds = emptySet()
+            )
+        }
+    }
+
+    private fun prepareStream(url: String) {
+        requestAudioFocusAndNoisyReceiver()
+        val player = getOrCreatePlayer()
+        val mediaItem = buildMediaItem(url)
+        player.setMediaItem(mediaItem)
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    private fun requestAudioFocusAndNoisyReceiver() {
+        runCatching {
+            val am = audioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        }
+        if (!noisyReceiverRegistered) {
+            runCatching {
+                context.registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+                noisyReceiverRegistered = true
+            }
+        }
+    }
+
+    private fun releaseAudioFocusAndNoisyReceiver() {
+        runCatching {
+            val am = audioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }
+        if (noisyReceiverRegistered) {
+            runCatching { context.unregisterReceiver(becomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
+    }
+
+    private fun handleStreamFailure(reason: String) {
+        val cur = _state.value
+        val channel = cur.currentChannel ?: return
+
+        val fallbackUrl = channel.fallbackStreamUrl
+        if (!triedFallbackForCurrent && !fallbackUrl.isNullOrBlank()) {
+            triedFallbackForCurrent = true
+            val extLabel = if (fallbackUrl.lowercase().contains(".m3u8")) ".m3u8" else ".ts"
+            _state.update {
+                it.copy(
+                    activeUrl = fallbackUrl,
+                    usingFallbackFormat = true,
+                    isBuffering = true,
+                    errorMessage = null
+                )
+            }
+            stagnantSeconds = 0
+            lastObservedPosition = -1L
+            showBanner("Retrying ${channel.name} with $extLabel...")
+            prepareStream(fallbackUrl)
+            return
+        }
+
+        if (cur.autoFailoverEnabled && cur.queue.size > 1) {
+            val currentIdx = cur.currentIndexInQueue.coerceAtLeast(0)
+            val orderedCandidates = (1 until cur.queue.size).map { offset ->
+                cur.queue[(currentIdx + offset) % cur.queue.size]
+            }
+            val nextChannel = orderedCandidates.firstOrNull { it.id !in cur.triedChannelIds }
+            if (nextChannel != null) {
+                playChannel(
+                    channel = nextChannel,
+                    queue = cur.queue,
+                    queueLabel = cur.queueLabel,
+                    resetTriedSet = false,
+                    bannerMessage = "Frozen/offline â€” failing over to ${nextChannel.name}"
+                )
+                return
+            }
+        }
+
+        watchdogJob?.cancel()
+        _state.update {
+            it.copy(
+                isBuffering = false,
+                errorMessage = reason
+            )
+        }
+    }
+
+    private fun startWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val player = exoPlayer ?: continue
+                val cur = _state.value
+                val channel = cur.currentChannel ?: continue
+                if (cur.errorMessage != null || userManuallyPaused || !player.playWhenReady) {
+                    stagnantSeconds = 0
+                    healthySeconds = 0
+                    continue
+                }
+
+                val pos = player.currentPosition
+                val isAdvancing = player.playbackState == Player.STATE_READY &&
+                    lastObservedPosition >= 0L &&
+                    pos > lastObservedPosition
+
+                if (isAdvancing) {
+                    stagnantSeconds = 0
+                    healthySeconds++
+                    if (!recordedHealthyForCurrent && healthySeconds >= 5) {
+                        recordedHealthyForCurrent = true
+                        recordChannelHealth(channel.id, delta = 6)
+                    }
+                } else {
+                    val stuckBuffering = player.playbackState == Player.STATE_BUFFERING
+                    val stuckPosition = player.playbackState == Player.STATE_READY &&
+                        lastObservedPosition >= 0L &&
+                        pos == lastObservedPosition
+                    if (stuckBuffering || stuckPosition) {
+                        stagnantSeconds++
+                        healthySeconds = 0
+                    }
+                }
+                lastObservedPosition = pos
+
+                if (cur.autoFailoverEnabled && stagnantSeconds >= cur.stallTimeoutSeconds) {
+                    stagnantSeconds = 0
+                    recordChannelHealth(channel.id, delta = -15)
+                    handleStreamFailure("Stream stopped responding (timed out after ${cur.stallTimeoutSeconds}s).")
+                }
+            }
+        }
+    }
+
+    private fun recordChannelHealth(channelId: String, delta: Int) {
+        val current = _channelHealthScores.value
+        val nextScore = ((current[channelId] ?: 0) + delta).coerceIn(-45, 24)
+        if (current[channelId] == nextScore) return
+        val updated = HashMap(current).apply { put(channelId, nextScore) }
+        _channelHealthScores.value = updated
+        scope.launch {
+            settingsRepository.saveChannelHealthScores(updated)
+        }
+    }
+
+    private fun showBanner(message: String) {
+        bannerClearJob?.cancel()
+        _state.update { it.copy(failoverBanner = message) }
+        bannerClearJob = scope.launch {
+            delay(4_000L)
+            _state.update { it.copy(failoverBanner = null) }
+        }
+    }
+
+    private fun startBackgroundService() {
+        val intent = Intent(context, BackgroundPlaybackService::class.java).apply {
+            action = BackgroundPlaybackService.ACTION_START
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            _state.update { it.copy(isInBackgroundService = true) }
+        }
+    }
+
+    private fun updateServiceNotificationIfRunning() {
+        if (!_state.value.isInBackgroundService) return
+        val intent = Intent(context, BackgroundPlaybackService::class.java).apply {
+            action = BackgroundPlaybackService.ACTION_UPDATE
+        }
+        runCatching { context.startService(intent) }
+    }
+
+    private fun stopBackgroundService() {
+        if (!_state.value.isInBackgroundService) return
+        val intent = Intent(context, BackgroundPlaybackService::class.java).apply {
+            action = BackgroundPlaybackService.ACTION_DETACH
+        }
+        runCatching { context.startService(intent) }
+        _state.update { it.copy(isInBackgroundService = false) }
+    }
+
+    private fun buildMediaItem(url: String, isReplay: Boolean = _state.value.isReplay): MediaItem {
+        val lower = url.lowercase()
+        val mimeType = when {
+            lower.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
+            lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
+            lower.contains(".ts") -> MimeTypes.VIDEO_MP2T
+            else -> null
+        }
+        return MediaItem.Builder()
+            .setUri(Uri.parse(url))
+            .apply {
+                if (mimeType != null) setMimeType(mimeType)
+                if (!isReplay) {
+                    setLiveConfiguration(
+                        MediaItem.LiveConfiguration.Builder()
+                            .setMaxPlaybackSpeed(1.02f)
+                            .build()
+                    )
+                }
+            }
+            .build()
+    }
+
+    private fun formatPlaybackError(error: PlaybackException): String {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "Network connection failed. Check your connection and try again."
+
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                "The IPTV server rejected this stream (check credentials or active connection limit)."
+
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
+                "Unsupported stream format. Try switching between .ts and .m3u8."
+
+            else -> error.localizedMessage ?: "Playback failed (code ${error.errorCode})."
+        }
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "apkUrl": "https://github.com/orbitwarlock/Bennys-Matches/releases/download/v1.0.0/BennysMatches-Mobile-v1.0.0.apk",
+  "sha256": "444c13f4ff6ff4d2324a13561fd5b7e32c69fe13da1975b8ee2275b5b8b8ae94",
+  "releaseNotes": "Initial public GitHub release of Benny's Matches (Mobile) with automatic OTA update checks and notifications.",
+  "minAndroidSdk": 26
+}

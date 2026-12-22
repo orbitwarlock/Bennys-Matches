@@ -1,0 +1,752 @@
+package com.apexsports.app.data.repository
+
+import com.apexsports.app.data.local.MatchdayDatabase
+import com.apexsports.app.data.remote.EspnApiService
+import com.apexsports.app.data.remote.EspnCompetitorDto
+import com.apexsports.app.data.remote.EspnEventDto
+import com.apexsports.app.data.remote.SupplementarySportsClient
+import com.apexsports.app.data.remote.asNumberStringOrNull
+import com.apexsports.app.data.remote.asScoreString
+import com.apexsports.app.domain.model.BoutInfo
+import com.apexsports.app.domain.model.CustomLeagueDefinition
+import com.apexsports.app.domain.model.EventDetail
+import com.apexsports.app.domain.model.Game
+import com.apexsports.app.domain.model.GameState
+import com.apexsports.app.domain.model.League
+import com.apexsports.app.domain.model.PeriodScore
+import com.apexsports.app.domain.model.PlayByPlayItem
+import com.apexsports.app.domain.model.SportGroup
+import com.apexsports.app.domain.model.StandingRow
+import com.apexsports.app.domain.model.TeamInfo
+import com.apexsports.app.domain.model.TeamStatComparison
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+
+data class ScoreboardResult(
+    val games: List<Game>,
+    val updatedAtEpochMillis: Long,
+    val errorMessage: String? = null,
+    val fromCache: Boolean = false
+)
+
+class EspnRepository(
+    private val apiService: EspnApiService,
+    private val database: MatchdayDatabase,
+    private val supplementary: SupplementarySportsClient
+) {
+    private data class CacheEntry(
+        val games: List<Game>,
+        val timestampMillis: Long
+    )
+
+    private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val standingsCache = ConcurrentHashMap<String, Pair<Long, List<StandingRow>>>()
+    private val detailCache = ConcurrentHashMap<String, Pair<Long, EventDetail>>()
+    private val teamsCache = ConcurrentHashMap<String, List<TeamInfo>>()
+    private val inFlightRequests = ConcurrentHashMap<String, Deferred<ScoreboardResult>>()
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    suspend fun loadInstantCachedGames(): List<Game> = withContext(Dispatchers.IO) {
+        runCatching { database.searchCachedGames("", limit = 200) }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchScoreboard(
+        league: League,
+        dateParam: String?,
+        visibleLeagues: List<League> = League.concreteLeagues.filter { it.defaultEnabled },
+        forceRefresh: Boolean = false
+    ): ScoreboardResult {
+        val coalescingKey = "${league.id}_${dateParam ?: "default"}_${visibleLeagues.joinToString(",") { it.id }}_$forceRefresh"
+        val deferred = inFlightRequests.compute(coalescingKey) { _, existing ->
+            if (existing != null && existing.isActive) {
+                existing
+            } else {
+                repoScope.async {
+                    try {
+                        executeFetchScoreboard(league, dateParam, visibleLeagues, forceRefresh)
+                    } finally {
+                        inFlightRequests.remove(coalescingKey)
+                    }
+                }
+            }
+        }!!
+        return deferred.await()
+    }
+
+    private suspend fun executeFetchScoreboard(
+        league: League,
+        dateParam: String?,
+        visibleLeagues: List<League>,
+        forceRefresh: Boolean
+    ): ScoreboardResult = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val leaguesToFetch = if (league == League.ALL) {
+            visibleLeagues.filter { it != League.ALL && it != League.BOXING }.ifEmpty {
+                League.concreteLeagues.filter { it.defaultEnabled }
+            }
+        } else if (league == League.BOXING) {
+            emptyList()
+        } else {
+            listOf(league)
+        }
+
+        val includeIckx = supplementary.hasIckxToken()
+        val includeBoxerbook = league == League.BOXING ||
+            (league == League.ALL && leaguesToFetch.any { it.isCombat } || (league == League.ALL && visibleLeagues.contains(League.BOXING)))
+        val ickxDateIso = dateParam?.let {
+            runCatching { LocalDate.parse(it, DateTimeFormatter.BASIC_ISO_DATE).toString() }.getOrNull()
+        } ?: LocalDate.now().toString()
+
+        val todayStr = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
+        val isTodayOrDefault = dateParam == null || dateParam == todayStr
+        val ttlMillis = if (isTodayOrDefault) LIVE_CACHE_TTL_MILLIS else ARCHIVE_CACHE_TTL_MILLIS
+
+        if (!forceRefresh && leaguesToFetch.isNotEmpty()) {
+            val cachedGames = mutableListOf<Game>()
+            var allFresh = true
+            for (target in leaguesToFetch) {
+                val entry = cache[cacheKey(target, dateParam)]
+                if (entry == null || now - entry.timestampMillis > ttlMillis) {
+                    allFresh = false
+                    break
+                }
+                cachedGames.addAll(entry.games)
+            }
+            if (allFresh) {
+                return@withContext ScoreboardResult(
+                    games = sortGames(cachedGames),
+                    updatedAtEpochMillis = now,
+                    fromCache = true
+                )
+            }
+        }
+
+        val fetchResults = coroutineScope {
+            val espnJobs = leaguesToFetch.map { target ->
+                async {
+                    target to runCatching {
+                        val response = apiService.getScoreboard(
+                            sportPath = target.espnPath,
+                            dates = dateParam
+                        )
+                        val leagueSubtitle = target.label.takeIf { target.isSoccer }
+                        response.events.filterNotNull().mapNotNull { it.toDomainGame(target, leagueSubtitle) }
+                    }.onFailure { if (it is CancellationException) throw it }
+                }
+            }
+            val ickxJob = if (includeIckx) async { supplementary.fetchIckxEvents(dateIso = ickxDateIso) } else null
+            val boxerbookScheduleJob = if (includeBoxerbook) async { supplementary.fetchBoxerbookSchedule(whenParam = "30d") } else null
+            val boxerbookResultsJob = if (includeBoxerbook) async { supplementary.fetchBoxerbookResults(days = 2) } else null
+
+            val espnOut = espnJobs.awaitAll()
+            val ickxOut = ickxJob?.await().orEmpty()
+            val bbOut = boxerbookScheduleJob?.await().orEmpty() + boxerbookResultsJob?.await().orEmpty()
+            Triple(espnOut, ickxOut, bbOut)
+        }
+
+        val collectedGames = mutableListOf<Game>()
+        val errors = mutableListOf<String>()
+        var usedCacheFallback = false
+
+        val requestedLocalDate = dateParam?.let {
+            runCatching { LocalDate.parse(it, DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull()
+        }
+        val zone = ZoneId.systemDefault()
+
+        // Enrich ESPN games with any extra broadcast networks found in ICKX for matching events
+        val ickxByPair = fetchResults.second.associateBy {
+            "${it.league.id}|${it.awayTeam.shortDisplayName.lowercase().take(5)}|${it.homeTeam.shortDisplayName.lowercase().take(5)}"
+        }
+
+        for ((target, result) in fetchResults.first) {
+            val key = cacheKey(target, dateParam)
+            result.onSuccess { games ->
+                val enriched = if (ickxByPair.isNotEmpty()) {
+                    games.map { g ->
+                        val pairKey = "${g.league.id}|${g.awayTeam.shortDisplayName.lowercase().take(5)}|${g.homeTeam.shortDisplayName.lowercase().take(5)}"
+                        val match = ickxByPair[pairKey]
+                        if (match != null && match.broadcasts.isNotEmpty()) {
+                            g.copy(broadcasts = (g.broadcasts + match.broadcasts).distinctBy { it.lowercase() })
+                        } else g
+                    }
+                } else games
+                cache[key] = CacheEntry(enriched, now)
+                collectedGames.addAll(enriched)
+            }.onFailure { throwable ->
+                val stale = cache[key]
+                if (stale != null) {
+                    collectedGames.addAll(stale.games)
+                    usedCacheFallback = true
+                } else {
+                    // Secondary fallback: exact league query from SQLite schedule_cache
+                    val diskFallback = runCatching {
+                        database.getCachedGamesForLeague(target.id, limit = 80).let { cached ->
+                            if (requestedLocalDate != null) {
+                                cached.filter { g ->
+                                    g.startEpochMillis?.let {
+                                        Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == requestedLocalDate
+                                    } ?: false
+                                }
+                            } else {
+                                cached
+                            }
+                        }
+                    }.getOrDefault(emptyList())
+                    if (diskFallback.isNotEmpty()) {
+                        collectedGames.addAll(diskFallback)
+                        usedCacheFallback = true
+                    } else {
+                        errors.add("${target.label}: ${formatFriendlyError(throwable)}")
+                    }
+                    database.logDiagnostic("ESPN", "${target.label} error: ${throwable.localizedMessage}", isError = true)
+                }
+            }
+        }
+
+        // Merge supplementary ICKX & Boxerbook events without duplicating ESPN events
+        val existingSignatures = collectedGames.map { eventSignature(it) }.toMutableSet()
+        val supplementaryAll = fetchResults.second + fetchResults.third
+        for (suppGame in supplementaryAll) {
+            val sig = eventSignature(suppGame)
+            if (sig !in existingSignatures) {
+                val leagueMatches = league == League.ALL || suppGame.league == league
+                val dateMatches = requestedLocalDate == null ||
+                    league == League.BOXING ||
+                    suppGame.startEpochMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == requestedLocalDate
+                    } ?: true
+                if (leagueMatches && dateMatches) {
+                    collectedGames.add(suppGame)
+                    existingSignatures.add(sig)
+                }
+            }
+        }
+
+        // Quietly warm ICKX EPG listings for the top broadcast networks on today's slate (cached 15m)
+        if (includeIckx && isTodayOrDefault && collectedGames.isNotEmpty()) {
+            val topNets = collectedGames.flatMap { it.broadcasts }.distinct().take(5)
+            repoScope.launch {
+                runCatching { supplementary.syncIckxProgramsForNetworks(topNets, ickxDateIso) }
+            }
+        }
+
+        val sorted = sortGames(collectedGames.distinctBy { it.compositeKey })
+        // Persist locally for instant Global Search & Replay discovery
+        runCatching { database.upsertScheduleGames(sorted) }
+
+        val errorSummary = when {
+            sorted.isEmpty() && errors.isNotEmpty() -> errors.first()
+            usedCacheFallback -> "Showing cached scores (offline)"
+            errors.isNotEmpty() && league != League.ALL -> errors.first()
+            else -> null
+        }
+
+        ScoreboardResult(
+            games = sorted,
+            updatedAtEpochMillis = now,
+            errorMessage = errorSummary,
+            fromCache = usedCacheFallback
+        )
+    }
+
+    /**
+     * Fetches completed games from Today & Yesterday for the Replays section.
+     */
+    suspend fun fetchCompletedForReplays(visibleLeagues: List<League>): List<Game> = withContext(Dispatchers.IO) {
+        val today = LocalDate.now()
+        val yesterday = today.minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE)
+        coroutineScope {
+            val todayJob = async { fetchScoreboard(League.ALL, null, visibleLeagues, forceRefresh = false) }
+            val yestJob = async { fetchScoreboard(League.ALL, yesterday, visibleLeagues, forceRefresh = false) }
+            (todayJob.await().games + yestJob.await().games)
+                .filter { it.isFinal }
+                .distinctBy { it.compositeKey }
+                .sortedByDescending { it.startEpochMillis ?: 0L }
+        }
+    }
+
+    /**
+     * Fetches rich Event Details: period scores, team stats, play-by-play, standings,
+     * and F1 driver standings from Jolpica when applicable.
+     */
+    suspend fun fetchEventDetail(game: Game): EventDetail = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val detailKey = game.compositeKey
+        val detailTtl = if (game.isLive) 20_000L else 60 * 60_000L
+        detailCache[detailKey]?.let { (ts, cached) ->
+            if (now - ts < detailTtl) return@withContext cached
+        }
+
+        if (game.league == League.F1) {
+            val f1 = supplementary.fetchF1DriverStandings()
+            return@withContext EventDetail(game = game, f1Standings = f1).also {
+                detailCache[detailKey] = now to it
+            }
+        }
+        if (game.sourceProvider != "ESPN" || game.league.espnPath.isBlank() || game.league == League.BOXING) {
+            return@withContext EventDetail(game = game)
+        }
+
+        coroutineScope {
+            val summaryJob = async {
+                runCatching { apiService.getEventSummary(game.league.espnPath, game.id) }.getOrNull()
+            }
+            val standingsJob = async {
+                val cachedSt = standingsCache[game.league.id]
+                if (cachedSt != null && now - cachedSt.first < STANDINGS_CACHE_TTL_MILLIS) {
+                    null
+                } else {
+                    runCatching { apiService.getStandings(game.league.espnPath) }.getOrNull()
+                }
+            }
+            val summary = summaryJob.await()
+            val standingsJson = standingsJob.await()
+
+            val periods = summary?.let { parsePeriodScores(it, game) }.orEmpty()
+            val stats = summary?.let { parseStatComparisons(it, game) }.orEmpty()
+            val plays = summary?.let { parsePlayByPlay(it) }.orEmpty()
+            val standings = if (standingsJson != null) {
+                parseStandings(standingsJson, setOf(game.awayTeam.id, game.homeTeam.id)).also {
+                    standingsCache[game.league.id] = now to it
+                }
+            } else {
+                standingsCache[game.league.id]?.second.orEmpty().map {
+                    it.copy(isHighlighted = it.teamId == game.awayTeam.id || it.teamId == game.homeTeam.id)
+                }
+            }
+
+            EventDetail(
+                game = game,
+                periodScores = periods,
+                statComparisons = stats,
+                playByPlay = plays,
+                standings = standings
+            ).also {
+                detailCache[detailKey] = now to it
+            }
+        }
+    }
+
+    /**
+     * Fetches teams for a league from ESPN's public /teams endpoint (cached in memory),
+     * falling back to teams seen in local schedule_cache when offline.
+     */
+    suspend fun fetchTeamsForLeague(league: League): List<TeamInfo> = withContext(Dispatchers.IO) {
+        teamsCache[league.id]?.let { if (it.isNotEmpty()) return@withContext it }
+        if (league.espnPath.isBlank() || league == League.ALL || league == League.BOXING) {
+            return@withContext emptyList()
+        }
+
+        val fetched = runCatching {
+            val root = apiService.getTeams(league.espnPath, limit = 200)
+            val result = mutableListOf<TeamInfo>()
+            val sports = root["sports"].asArr().orEmpty()
+            for (sportElem in sports) {
+                val leaguesArr = sportElem.asObj()?.get("leagues").asArr().orEmpty()
+                for (lgElem in leaguesArr) {
+                    val teamsArr = lgElem.asObj()?.get("teams").asArr().orEmpty()
+                    for (tElem in teamsArr) {
+                        val tObj = tElem.asObj()?.get("team").asObj() ?: continue
+                        val id = tObj["id"].asStr().orEmpty()
+                        val display = tObj["displayName"].asStr() ?: tObj["name"].asStr() ?: continue
+                        val short = tObj["shortDisplayName"].asStr() ?: tObj["name"].asStr() ?: display
+                        val abbrev = tObj["abbreviation"].asStr() ?: short.take(3).uppercase()
+                        val logo = tObj["logos"].asArr()?.firstNotNullOfOrNull { it.asObj()?.get("href").asStr() }
+                        result.add(
+                            TeamInfo(
+                                id = id,
+                                abbreviation = abbrev,
+                                displayName = display,
+                                shortDisplayName = short,
+                                logoUrl = logo,
+                                colorHex = tObj["color"].asStr(),
+                                alternateColorHex = tObj["alternateColor"].asStr(),
+                                score = "",
+                                record = null,
+                                isHome = true
+                            )
+                        )
+                    }
+                }
+            }
+            result.distinctBy { it.id.ifBlank { it.displayName } }.sortedBy { it.displayName }
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+
+        if (fetched.isNotEmpty()) {
+            teamsCache[league.id] = fetched
+            return@withContext fetched
+        }
+
+        // Offline / unsupported endpoint fallback: harvest teams from cached games
+        val fallback = runCatching {
+            database.getCachedGamesForLeague(league.id, limit = 200)
+                .flatMap { listOf(it.awayTeam, it.homeTeam) }
+                .filter { it.displayName.isNotBlank() && it.displayName != "TBD" }
+                .distinctBy { it.id.ifBlank { it.displayName } }
+                .sortedBy { it.displayName }
+        }.getOrDefault(emptyList())
+        if (fallback.isNotEmpty()) teamsCache[league.id] = fallback
+        fallback
+    }
+
+    /**
+     * Discovers soccer leagues from ESPN's public soccer/all feed, merged with built-in
+     * soccer leagues so the catalog always renders immediately and accurately.
+     */
+    suspend fun discoverSoccerCatalog(): List<CustomLeagueDefinition> = withContext(Dispatchers.IO) {
+        val builtIn = League.soccerLeagues.filter { it != League.SOCCER_ALL }.map { lg ->
+            CustomLeagueDefinition(
+                id = lg.id,
+                slug = lg.espnPath.substringAfter("soccer/", lg.id),
+                label = lg.label,
+                fullName = lg.fullName,
+                sportGroup = SportGroup.SOCCER,
+                espnPath = lg.espnPath,
+                enabled = true
+            )
+        }
+        val live = runCatching {
+            val response = apiService.getScoreboard("soccer/all", null)
+            response.leagues.filterNotNull().mapNotNull { dto ->
+                val name = dto.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val abbrev = dto.abbreviation?.takeIf { it.isNotBlank() } ?: name.take(4).uppercase()
+                val id = dto.id ?: abbrev.lowercase()
+                CustomLeagueDefinition(
+                    id = "soccer_$id",
+                    slug = abbrev.lowercase(),
+                    label = abbrev,
+                    fullName = name,
+                    sportGroup = SportGroup.SOCCER,
+                    espnPath = "soccer/all",
+                    enabled = false
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+
+        (builtIn + live)
+            .distinctBy { it.fullName.lowercase().replace("english ", "").trim() }
+            .sortedBy { it.fullName }
+    }
+
+    private fun parsePeriodScores(summary: JsonObject, game: Game): List<PeriodScore> = runCatching {
+        val comp = summary["header"].asObj()
+            ?.get("competitions").asArr()?.firstOrNull().asObj() ?: return emptyList()
+        val competitors = comp["competitors"].asArr() ?: return emptyList()
+        val awayObj = competitors.firstOrNull { it.asObj()?.get("homeAway").asStr() == "away" }.asObj()
+        val homeObj = competitors.firstOrNull { it.asObj()?.get("homeAway").asStr() == "home" }.asObj()
+        val awayLines = awayObj?.get("linescores").asArr() ?: return emptyList()
+        val homeLines = homeObj?.get("linescores").asArr() ?: return emptyList()
+        val count = minOf(awayLines.size, homeLines.size)
+        (0 until count).map { i ->
+            val label = when (game.league) {
+                League.MLB -> "${i + 1}"
+                League.NHL -> "P${i + 1}"
+                else -> "Q${i + 1}"
+            }
+            val a = awayLines[i].asObj()?.get("displayValue").asStr() ?: "-"
+            val h = homeLines[i].asObj()?.get("displayValue").asStr() ?: "-"
+            PeriodScore(label = label, awayScore = a, homeScore = h)
+        }
+    }.getOrDefault(emptyList())
+
+    private fun parseStatComparisons(summary: JsonObject, game: Game): List<TeamStatComparison> = runCatching {
+        val teams = summary["boxscore"].asObj()?.get("teams").asArr()?.mapNotNull { it.asObj() } ?: return emptyList()
+        if (teams.size < 2) return emptyList()
+        val awayObj = teams.firstOrNull {
+            it["team"].asObj()?.get("id").asStr() == game.awayTeam.id
+        } ?: teams[0]
+        val homeObj = teams.firstOrNull {
+            it["team"].asObj()?.get("id").asStr() == game.homeTeam.id
+        } ?: teams[1]
+
+        val awayStats = awayObj["statistics"].asArr()?.mapNotNull { it.asObj() }.orEmpty()
+        val homeStats = homeObj["statistics"].asArr()?.mapNotNull { it.asObj() }.orEmpty()
+        val homeByName = homeStats.associateBy { it["name"].asStr().orEmpty() }
+        awayStats.mapNotNull { obj ->
+            val key = obj["name"].asStr() ?: return@mapNotNull null
+            val label = obj["label"].asStr() ?: key
+            val awayVal = obj["displayValue"].asStr() ?: return@mapNotNull null
+            val homeVal = homeByName[key]?.get("displayValue").asStr() ?: "-"
+            TeamStatComparison(label = label, awayValue = awayVal, homeValue = homeVal)
+        }.take(16)
+    }.getOrDefault(emptyList())
+
+    private fun parsePlayByPlay(summary: JsonObject): List<PlayByPlayItem> = runCatching {
+        val plays = (summary["plays"] ?: summary["keyEvents"]).asArr() ?: return emptyList()
+        plays.asReversed().take(35).mapIndexedNotNull { idx, elem ->
+            val obj = elem.asObj() ?: return@mapIndexedNotNull null
+            val text = obj["text"].asStr()?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+            val clock = obj["clock"].asObj()?.get("displayValue").asStr().orEmpty()
+            val period = obj["period"].asObj()?.get("displayValue").asStr()
+                ?: obj["period"].asObj()?.get("number").asStr().orEmpty()
+            val isScoring = obj["scoringPlay"].asStr() == "true"
+            PlayByPlayItem(
+                id = obj["id"].asStr() ?: idx.toString(),
+                clock = clock,
+                period = period,
+                text = text,
+                isScoringPlay = isScoring
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun parseStandings(root: JsonObject, highlightTeamIds: Set<String>): List<StandingRow> = runCatching {
+        val rows = mutableListOf<StandingRow>()
+        val children = root["children"].asArr()
+        if (children != null && children.isNotEmpty()) {
+            for (group in children) {
+                val gObj = group.asObj() ?: continue
+                val groupName = gObj["name"].asStr() ?: "Standings"
+                val entries = gObj["standings"].asObj()?.get("entries").asArr() ?: continue
+                entries.forEachIndexed { idx, entryElem ->
+                    entryElem.asObj()?.let { parseStandingEntry(it, groupName, idx + 1, highlightTeamIds) }?.let(rows::add)
+                }
+            }
+        } else {
+            val entries = root["standings"].asObj()?.get("entries").asArr() ?: JsonArray(emptyList())
+            entries.forEachIndexed { idx, entryElem ->
+                entryElem.asObj()?.let { parseStandingEntry(it, "Standings", idx + 1, highlightTeamIds) }?.let(rows::add)
+            }
+        }
+        rows.take(40)
+    }.getOrDefault(emptyList())
+
+    private fun parseStandingEntry(
+        obj: JsonObject,
+        groupName: String,
+        fallbackRank: Int,
+        highlightIds: Set<String>
+    ): StandingRow? {
+        val team = obj["team"].asObj() ?: return null
+        val id = team["id"].asStr().orEmpty()
+        val abbrev = team["abbreviation"].asStr().orEmpty()
+        val name = team["displayName"].asStr() ?: abbrev
+        val logo = team["logos"].asArr()?.firstNotNullOfOrNull { it.asObj()?.get("href").asStr() }
+        val stats = obj["stats"].asArr()?.mapNotNull { it.asObj() }.orEmpty()
+        val summary = stats.firstOrNull { it["name"].asStr() == "overall" }?.get("displayValue").asStr()
+            ?: run {
+                val w = stats.firstOrNull { it["name"].asStr() == "wins" }?.get("displayValue").asStr()
+                val l = stats.firstOrNull { it["name"].asStr() == "losses" }?.get("displayValue").asStr()
+                val pts = stats.firstOrNull { it["name"].asStr() == "points" }?.get("displayValue").asStr()
+                when {
+                    pts != null -> "$pts pts"
+                    w != null && l != null -> "$w-$l"
+                    else -> ""
+                }
+            }
+        return StandingRow(
+            teamId = id,
+            abbreviation = abbrev,
+            name = name,
+            logoUrl = logo,
+            groupName = groupName,
+            rank = fallbackRank,
+            statsSummary = summary,
+            isHighlighted = id in highlightIds
+        )
+    }
+
+    private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
+    private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
+    private fun JsonElement?.asStr(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+    private fun formatFriendlyError(throwable: Throwable): String = when (throwable) {
+        is SerializationException -> "Feed format changed â€” unable to parse scores"
+        is IOException -> "Network error â€” check connection"
+        else -> throwable.localizedMessage?.take(100) ?: "Unable to load scores"
+    }
+
+    private fun eventSignature(g: Game): String =
+        "${g.league.id}|${g.awayTeam.abbreviation.lowercase()}|${g.homeTeam.abbreviation.lowercase()}|${(g.startEpochMillis ?: 0L) / 3600_000L}"
+
+    private fun cacheKey(league: League, dateParam: String?): String =
+        "${league.id}_${dateParam ?: "today"}"
+
+    private fun sortGames(games: List<Game>): List<Game> = games.sortedWith(
+        compareBy<Game> { it.startEpochMillis ?: Long.MAX_VALUE }
+            .thenBy { it.league.ordinal }
+            .thenBy { it.displayMatchup }
+    )
+
+    private fun EspnEventDto.toDomainGame(
+        league: League,
+        leagueSubtitle: String?
+    ): Game? {
+        val competition = competitions.firstOrNull { it != null } ?: return null
+        val competitors = competition.competitors.filterNotNull()
+
+        val statusType = status?.type
+        val state = GameState.fromEspn(statusType?.state)
+        val rawShortDetail = statusType?.shortDetail?.takeIf { it.isNotBlank() }
+            ?: statusType?.detail?.takeIf { it.isNotBlank() }
+            ?: statusType?.description
+            ?: ""
+
+        val broadcastNames = buildList {
+            competition.broadcasts.filterNotNull().forEach { broadcast ->
+                broadcast.names.filterNotNull().forEach { name ->
+                    val trimmed = name.trim()
+                    if (trimmed.isNotEmpty()) add(trimmed)
+                }
+            }
+            if (isEmpty()) {
+                competition.geoBroadcasts.filterNotNull().forEach { geo ->
+                    val shortName = geo.media?.shortName?.trim()
+                    if (!shortName.isNullOrEmpty()) add(shortName)
+                }
+            }
+        }.distinctBy { it.lowercase() }
+
+        val isoDate = date?.takeIf { it.isNotBlank() } ?: competition.date
+        val epochMillis = isoDate?.let { parseEspnIsoDate(it) }
+        val safeId = id.orEmpty()
+
+        // Support individual/event sports (F1, PGA, Tennis, UFC) where competitors may be < 2 or event-named
+        if (competitors.size < 2) {
+            val title = name ?: shortName ?: league.fullName
+            return Game(
+                id = safeId.ifBlank { "${league.id}_${title.hashCode()}" },
+                league = league,
+                leagueSubtitle = leagueSubtitle ?: league.label,
+                state = state,
+                statusDetail = statusType?.detail ?: rawShortDetail,
+                shortDetail = rawShortDetail,
+                startTimeIso = isoDate,
+                startEpochMillis = epochMillis,
+                awayTeam = TeamInfo("", league.label, title, title, null, null, null, "", null, false),
+                homeTeam = TeamInfo("", league.label, league.fullName, league.label, null, null, null, "", null, true),
+                broadcasts = broadcastNames,
+                venue = competition.venue?.fullName,
+                isPpv = league.isCombat || title.contains("PPV", ignoreCase = true),
+                eventTitle = title
+            )
+        }
+
+        val homeDto = competitors.firstOrNull { it.homeAway.equals("home", ignoreCase = true) }
+            ?: competitors.first()
+        val awayDto = competitors.firstOrNull { it.homeAway.equals("away", ignoreCase = true) }
+            ?: competitors.firstOrNull { it !== homeDto }
+            ?: competitors.last()
+
+        val bouts = if (league.isCombat) {
+            competitions.filterNotNull().mapIndexedNotNull { idx, c ->
+                val cs = c.competitors.filterNotNull()
+                if (cs.size < 2) return@mapIndexedNotNull null
+                val r = cs[0].athlete?.displayName ?: cs[0].team?.displayName ?: cs[0].team?.name ?: "TBD"
+                val b = cs[1].athlete?.displayName ?: cs[1].team?.displayName ?: cs[1].team?.name ?: "TBD"
+                BoutInfo(
+                    id = c.id ?: idx.toString(),
+                    redCorner = r,
+                    blueCorner = b,
+                    redRecord = cs[0].records.firstOrNull { it != null }?.summary,
+                    blueRecord = cs[1].records.firstOrNull { it != null }?.summary,
+                    isTitleFight = idx == 0,
+                    cardSegment = if (idx == 0) "Main Event" else if (idx < 5) "Main Card" else "Prelims",
+                    isEstimatedTime = idx > 0
+                )
+            }
+        } else emptyList()
+
+        val oddsSummary = competition.odds.firstOrNull { it != null }?.let { o ->
+            buildList {
+                o.details?.takeIf { it.isNotBlank() }?.let(::add)
+                o.overUnder.asNumberStringOrNull()?.let { add("O/U $it") }
+            }.joinToString(" â€¢ ").takeIf { it.isNotBlank() }
+        }
+        val weatherSummary = weather?.let { w ->
+            buildList {
+                w.temperature.asNumberStringOrNull()?.toDoubleOrNull()?.let { add("${it.toInt()}Â°") }
+                w.displayValue?.takeIf { it.isNotBlank() }?.let(::add)
+            }.joinToString(" ").takeIf { it.isNotBlank() }
+        }
+
+        return Game(
+            id = safeId.ifBlank { "${league.id}_${homeDto.team?.abbreviation}_${awayDto.team?.abbreviation}" },
+            league = league,
+            leagueSubtitle = leagueSubtitle,
+            state = state,
+            statusDetail = statusType?.detail ?: rawShortDetail,
+            shortDetail = rawShortDetail,
+            startTimeIso = isoDate,
+            startEpochMillis = epochMillis,
+            homeTeam = homeDto.toDomainTeam(isHome = true),
+            awayTeam = awayDto.toDomainTeam(isHome = false),
+            broadcasts = broadcastNames,
+            venue = competition.venue?.fullName,
+            isPpv = league.isCombat,
+            eventTitle = if (league.isCombat) name else null,
+            bouts = bouts,
+            oddsSummary = oddsSummary,
+            weatherSummary = weatherSummary
+        )
+    }
+
+    private fun EspnCompetitorDto.toDomainTeam(isHome: Boolean): TeamInfo {
+        val teamDto = team
+        val athleteDto = athlete
+        val logo = teamDto?.logo?.takeIf { it.isNotBlank() }
+            ?: teamDto?.logos?.firstOrNull { it != null }?.href?.takeIf { it.isNotBlank() }
+            ?: athleteDto?.flag?.href?.takeIf { it.isNotBlank() }
+        val nonNullRecords = records.filterNotNull()
+        val recordSummary = nonNullRecords.firstOrNull { it.type.equals("total", ignoreCase = true) }?.summary
+            ?: nonNullRecords.firstOrNull()?.summary
+
+        val displayName = teamDto?.displayName ?: teamDto?.name
+            ?: athleteDto?.displayName ?: athleteDto?.shortName
+            ?: if (isHome) "Home" else "Away"
+        val shortName = teamDto?.shortDisplayName ?: teamDto?.name
+            ?: athleteDto?.shortName ?: athleteDto?.displayName
+            ?: teamDto?.abbreviation.orEmpty()
+        val abbrev = teamDto?.abbreviation?.takeIf { it.isNotBlank() }
+            ?: shortName.take(3).uppercase().ifBlank { if (isHome) "HME" else "AWY" }
+
+        return TeamInfo(
+            id = teamDto?.id ?: athleteDto?.id ?: id.orEmpty(),
+            abbreviation = abbrev,
+            displayName = displayName,
+            shortDisplayName = shortName,
+            logoUrl = logo,
+            colorHex = teamDto?.color,
+            alternateColorHex = teamDto?.alternateColor,
+            score = score.asScoreString(),
+            record = recordSummary?.takeIf { it.isNotBlank() },
+            isHome = isHome,
+            isWinner = winner == true
+        )
+    }
+
+    private fun parseEspnIsoDate(raw: String): Long? {
+        val normalized = if (raw.endsWith("Z") && raw.count { it == ':' } == 1) {
+            raw.dropLast(1) + ":00Z"
+        } else {
+            raw
+        }
+        return runCatching { Instant.parse(normalized).toEpochMilli() }.getOrNull()
+    }
+
+    companion object {
+        private const val LIVE_CACHE_TTL_MILLIS = 60_000L          // 60s for Today / live slates
+        private const val ARCHIVE_CACHE_TTL_MILLIS = 15 * 60_000L  // 15m for past & future dates
+        private const val STANDINGS_CACHE_TTL_MILLIS = 30 * 60_000L // 30m for standings
+    }
+}
