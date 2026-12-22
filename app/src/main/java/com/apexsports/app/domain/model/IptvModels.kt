@@ -47,7 +47,12 @@ data class PlaylistProfile(
     val epgProgramCount: Int = 0,
     val epgCoveragePercent: Int = 0,
     val lastSyncedEpochMillis: Long? = null,
-    val lastEpgSyncedEpochMillis: Long? = null
+    val lastEpgSyncedEpochMillis: Long? = null,
+    val m3uEtag: String? = null,
+    val m3uLastModified: String? = null,
+    val epgEtag: String? = null,
+    val epgLastModified: String? = null,
+    val lastFailedEpochMillis: Long? = null
 )
 
 data class IptvCategory(
@@ -134,7 +139,7 @@ data class ContinueWatchingItem(
 
 enum class CategorySortMode(val label: String) {
     PLAYLIST_DEFAULT("Playlist Default"),
-    ALPHABETICAL("Aâ€“Z");
+    ALPHABETICAL("A–Z");
 
     companion object {
         fun fromName(raw: String?): CategorySortMode =

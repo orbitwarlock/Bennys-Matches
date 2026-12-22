@@ -61,6 +61,8 @@ fun BennysTvApp(container: AppContainer) {
     var activeDestination by remember { mutableStateOf<TvDestination>(TvDestination.Home) }
     var isPlayerOpen by remember { mutableStateOf(false) }
     var isMultiviewOpen by remember { mutableStateOf(false) }
+    var multiviewPrimaryChannel by remember { mutableStateOf<IptvChannel?>(null) }
+    var multiviewSecondaryChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
@@ -223,6 +225,7 @@ fun BennysTvApp(container: AppContainer) {
                 },
                 onOpenLiveGameMultiview = { game ->
                     scope.launch {
+                        val currentPlaying = playbackState.currentChannel
                         val matches = withContext(Dispatchers.Default) {
                             val cached = scoresState.matchedByGameId[game.id]
                             if (!cached.isNullOrEmpty()) cached
@@ -231,15 +234,21 @@ fun BennysTvApp(container: AppContainer) {
                                 BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
                             )
                         }
-                        matches.firstOrNull()?.let { best ->
-                            container.playbackManager.playChannel(best.channel, matches.map { it.channel }, game.displayMatchup, resetTriedSet = true)
-                        }
+                        val second = matches.firstOrNull()?.channel
+                        // Release single-player decoder & connection BEFORE opening Multiview!
+                        container.playbackManager.stop()
+                        multiviewPrimaryChannel = currentPlaying ?: second
+                        multiviewSecondaryChannel = if (currentPlaying != null) second else null
                         isPlayerOpen = false
                         isMultiviewOpen = true
                     }
                 },
                 onBack = { isPlayerOpen = false },
                 onOpenMultiview = {
+                    multiviewPrimaryChannel = playbackState.currentChannel
+                    multiviewSecondaryChannel = null
+                    // Release single-player decoder & connection BEFORE opening Multiview!
+                    container.playbackManager.stop()
                     isPlayerOpen = false
                     isMultiviewOpen = true
                 }
@@ -248,10 +257,15 @@ fun BennysTvApp(container: AppContainer) {
 
         isMultiviewOpen -> {
             MultiviewScreen(
-                initialChannel = playbackState.currentChannel,
+                initialChannel = multiviewPrimaryChannel,
+                secondaryInitialChannel = multiviewSecondaryChannel,
                 allChannels = allChannels,
                 maxProviderConnections = container.iptvRepository.getMaxActiveConnectionsAllowed(),
-                onBack = { isMultiviewOpen = false }
+                onBack = {
+                    isMultiviewOpen = false
+                    multiviewPrimaryChannel = null
+                    multiviewSecondaryChannel = null
+                }
             )
         }
 
@@ -269,6 +283,9 @@ fun BennysTvApp(container: AppContainer) {
                             liveCountsByLeague = scoresState.liveCountsByLeague,
                             onSelect = { dest ->
                                 if (dest == TvDestination.Multiview) {
+                                    multiviewPrimaryChannel = playbackState.currentChannel
+                                    multiviewSecondaryChannel = null
+                                    container.playbackManager.stop()
                                     isMultiviewOpen = true
                                 } else {
                                     activeDestination = dest

@@ -33,6 +33,13 @@ data class ImportProgress(
     val percent: Int? = null
 )
 
+data class SmartSyncSummary(
+    val updatedCount: Int = 0,
+    val epgOnlyCount: Int = 0,
+    val skippedCount: Int = 0,
+    val failedCount: Int = 0
+)
+
 class IptvRepository(
     private val context: Context,
     private val secureStorage: SecureStorage,
@@ -148,7 +155,7 @@ class IptvRepository(
                             20 + ((read * 74L) / totalBytes).toInt().coerceIn(0, 74)
                         } else null
                         val mb = "%.1f".format(read / (1024f * 1024f))
-                        val detail = if (totalImported > 0) "$totalImported ch â€¢ $mb MB" else "$finalName â€¢ $mb MB"
+                        val detail = if (totalImported > 0) "$totalImported ch • $mb MB" else "$finalName • $mb MB"
                         emitProgress("Streaming & indexing...", detail, dlPct)
                     }
                     android.util.JsonReader(counted.bufferedReader(Charsets.UTF_8)).use { reader ->
@@ -271,7 +278,13 @@ class IptvRepository(
                 activeConnections = userInfo.activeCons.asStringOrNull(),
                 channelCount = totalImported,
                 categoryCount = categoryMap.size.coerceAtLeast(distinctCategories.size),
-                lastSyncedEpochMillis = now
+                epgProgramCount = existing?.epgProgramCount ?: 0,
+                epgCoveragePercent = existing?.epgCoveragePercent ?: 0,
+                lastSyncedEpochMillis = now,
+                lastEpgSyncedEpochMillis = existing?.lastEpgSyncedEpochMillis,
+                epgEtag = existing?.epgEtag,
+                epgLastModified = existing?.epgLastModified,
+                lastFailedEpochMillis = null
             )
 
             saveProfile(profile)
@@ -290,6 +303,9 @@ class IptvRepository(
         }.onFailure { err ->
             _importProgress.value = ImportProgress(false)
             _lastSyncError.value = err.localizedMessage ?: "Failed to connect to Xtream server."
+            existingId?.let { id ->
+                _playlists.value.firstOrNull { it.id == id }?.let { saveProfile(it.copy(lastFailedEpochMillis = System.currentTimeMillis())) }
+            }
             database.logDiagnostic("Playlist", "Xtream import error: ${err.localizedMessage}", isError = true)
         }
     }
@@ -300,7 +316,8 @@ class IptvRepository(
         playlistUrlInput: String,
         epgUrlInput: String,
         refreshEpgAfterImport: Boolean = true,
-        progressPrefix: String = ""
+        progressPrefix: String = "",
+        forceDownload: Boolean = true
     ): Result<PlaylistProfile> = withContext(Dispatchers.IO) {
         runCatching {
             val url = NetworkModule.normalizeServerUrl(playlistUrlInput)
@@ -315,19 +332,43 @@ class IptvRepository(
                 )
             }
 
-            emitProgress("Downloading M3U playlist...", playlistName, 5)
+            emitProgress("Checking M3U playlist...", playlistName, 5)
             val playlistId = existingId ?: UUID.randomUUID().toString().take(8)
+            val existing = _playlists.value.firstOrNull { it.id == playlistId }
             val hostTitle = runCatching { Uri.parse(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "M3U Playlist"
             val finalName = playlistName.trim().ifBlank { hostTitle }
 
-            val parsed = NetworkModule.streamingOkHttpClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            val reqBuilder = Request.Builder().url(url)
+            if (!forceDownload && existing != null && existing.channelCount > 0 && existing.m3uUrl == url) {
+                existing.m3uEtag?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-None-Match", it) }
+                existing.m3uLastModified?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-Modified-Since", it) }
+            }
+
+            var respEtag: String? = null
+            var respLastMod: String? = null
+            val parsed = NetworkModule.streamingOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code == 304 && existing != null) {
+                    val refreshedProfile = existing.copy(
+                        lastSyncedEpochMillis = System.currentTimeMillis(),
+                        lastFailedEpochMillis = null
+                    )
+                    saveProfile(refreshedProfile)
+                    database.logDiagnostic("Playlist", "M3U \"$finalName\" unchanged (304 Not Modified).")
+                    if (refreshEpgAfterImport && refreshedProfile.epgUrl.isNotBlank()) {
+                        runCatching { refreshGuideForPlaylist(playlistId, refreshedProfile.epgUrl, progressPrefix = progressPrefix, forceDownload = forceDownload) }
+                    }
+                    _importProgress.value = ImportProgress(false)
+                    return@runCatching _playlists.value.firstOrNull { it.id == playlistId } ?: refreshedProfile
+                }
                 if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                respEtag = resp.header("ETag")
+                respLastMod = resp.header("Last-Modified")
                 val body = resp.body ?: throw IllegalStateException("Empty response")
                 val totalBytes = body.contentLength()
                 val counted = XmltvParser.CountingInputStream(body.byteStream()) { read ->
                     val pct = if (totalBytes > 0L) 5 + ((read * 55L) / totalBytes).toInt().coerceIn(0, 55) else null
                     val mb = "%.1f".format(read / (1024f * 1024f))
-                    emitProgress("Downloading M3U playlist...", "$finalName â€¢ $mb MB", pct)
+                    emitProgress("Downloading M3U playlist...", "$finalName • $mb MB", pct)
                 }
                 counted.bufferedReader(Charsets.UTF_8).use { reader ->
                     M3uParser.parseLines(
@@ -353,7 +394,6 @@ class IptvRepository(
             }
 
             val resolvedEpg = epgUrlInput.trim().ifBlank { parsed.detectedEpgUrl.orEmpty() }
-            val existing = _playlists.value.firstOrNull { it.id == playlistId }
             val profile = PlaylistProfile(
                 id = playlistId,
                 name = finalName,
@@ -367,7 +407,15 @@ class IptvRepository(
                 status = "Active",
                 channelCount = parsed.channels.size,
                 categoryCount = parsed.categories.size,
-                lastSyncedEpochMillis = System.currentTimeMillis()
+                epgProgramCount = existing?.epgProgramCount ?: 0,
+                epgCoveragePercent = existing?.epgCoveragePercent ?: 0,
+                lastSyncedEpochMillis = System.currentTimeMillis(),
+                lastEpgSyncedEpochMillis = existing?.lastEpgSyncedEpochMillis,
+                m3uEtag = respEtag ?: existing?.m3uEtag,
+                m3uLastModified = respLastMod ?: existing?.m3uLastModified,
+                epgEtag = existing?.epgEtag,
+                epgLastModified = existing?.epgLastModified,
+                lastFailedEpochMillis = null
             )
 
             saveProfile(profile)
@@ -376,7 +424,7 @@ class IptvRepository(
             emitProgress("Playlist ready", "${parsed.channels.size} channels", 100)
 
             if (refreshEpgAfterImport && resolvedEpg.isNotBlank()) {
-                runCatching { refreshGuideForPlaylist(playlistId, resolvedEpg, progressPrefix = progressPrefix) }
+                runCatching { refreshGuideForPlaylist(playlistId, resolvedEpg, progressPrefix = progressPrefix, forceDownload = forceDownload) }
             }
 
             _lastSyncError.value = null
@@ -385,6 +433,9 @@ class IptvRepository(
         }.onFailure { err ->
             _importProgress.value = ImportProgress(false)
             _lastSyncError.value = err.localizedMessage ?: "Failed to load M3U playlist."
+            existingId?.let { id ->
+                _playlists.value.firstOrNull { it.id == id }?.let { saveProfile(it.copy(lastFailedEpochMillis = System.currentTimeMillis())) }
+            }
             database.logDiagnostic("Playlist", "M3U import error: ${err.localizedMessage}", isError = true)
         }
     }
@@ -410,7 +461,7 @@ class IptvRepository(
                 val counted = XmltvParser.CountingInputStream(stream) { read ->
                     val pct = if (totalBytes > 0L) 5 + ((read * 55L) / totalBytes).toInt().coerceIn(0, 55) else null
                     val mb = "%.1f".format(read / (1024f * 1024f))
-                    _importProgress.value = ImportProgress(true, "Reading local M3U...", "$displayFileName â€¢ $mb MB", pct)
+                    _importProgress.value = ImportProgress(true, "Reading local M3U...", "$displayFileName • $mb MB", pct)
                 }
                 counted.bufferedReader(Charsets.UTF_8).use { reader ->
                     M3uParser.parseLines(
@@ -473,7 +524,8 @@ class IptvRepository(
     suspend fun refreshGuideForPlaylist(
         playlistId: String,
         epgUrl: String,
-        progressPrefix: String = ""
+        progressPrefix: String = "",
+        forceDownload: Boolean = true
     ): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -489,19 +541,38 @@ class IptvRepository(
                     )
                 }
 
-                emitProgress("Refreshing TV guide (XMLTV)...", "", 2)
+                val existingProfile = _playlists.value.firstOrNull { it.id == playlistId }
+                emitProgress("Checking TV guide (XMLTV)...", "", 2)
 
                 val keepSince = System.currentTimeMillis() - 48 * 3600_000L
                 var insertedCount = 0
                 var lastBytesRead = 0L
-                database.clearPlaylistEpgAndPrune(playlistId, keepSince)
 
-                val request = Request.Builder().url(url).build()
-                val totalCount = NetworkModule.streamingOkHttpClient.newCall(request).execute().use { resp ->
+                val reqBuilder = Request.Builder().url(url)
+                if (!forceDownload && existingProfile != null && existingProfile.epgProgramCount > 0 && existingProfile.epgUrl == url) {
+                    existingProfile.epgEtag?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-None-Match", it) }
+                    existingProfile.epgLastModified?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-Modified-Since", it) }
+                }
+
+                var respEtag: String? = null
+                var respLastMod: String? = null
+                var cleared = false
+                val totalCount = NetworkModule.streamingOkHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.code == 304 && existingProfile != null) {
+                        saveProfile(existingProfile.copy(lastEpgSyncedEpochMillis = System.currentTimeMillis()))
+                        database.logDiagnostic("EPG", "Guide unchanged (304 Not Modified).")
+                        _importProgress.value = ImportProgress(false)
+                        return@runCatching existingProfile.epgProgramCount
+                    }
                     if (!resp.isSuccessful) throw IllegalStateException("EPG HTTP ${resp.code}")
+                    respEtag = resp.header("ETag")
+                    respLastMod = resp.header("Last-Modified")
                     val body = resp.body ?: throw IllegalStateException("Empty EPG response")
                     val totalBytes = body.contentLength()
                     val bodyStream = body.byteStream()
+                    // Only clear old guide AFTER server confirmed 200 OK!
+                    database.clearPlaylistEpgAndPrune(playlistId, keepSince)
+                    cleared = true
                     // Stream each 1,500-row batch straight into SQLite (constant ~2 MB RAM!)
                     XmltvParser.parse(
                         rawStream = bodyStream,
@@ -521,7 +592,7 @@ class IptvRepository(
                                 2 + ((bytes * 96L) / totalBytes).toInt().coerceIn(0, 96)
                             } else null
                             val mb = "%.1f".format(bytes / (1024f * 1024f))
-                            val detail = if (insertedCount > 0) "$insertedCount listings â€¢ $mb MB" else "$mb MB"
+                            val detail = if (insertedCount > 0) "$insertedCount listings • $mb MB" else "$mb MB"
                             emitProgress("Downloading & indexing guide...", detail, pct)
                         }
                     )
@@ -537,7 +608,9 @@ class IptvRepository(
                             epgUrl = url,
                             epgProgramCount = totalCount,
                             epgCoveragePercent = coverage,
-                            lastEpgSyncedEpochMillis = System.currentTimeMillis()
+                            lastEpgSyncedEpochMillis = System.currentTimeMillis(),
+                            epgEtag = respEtag ?: profile.epgEtag,
+                            epgLastModified = respLastMod ?: profile.epgLastModified
                         )
                     )
                 }
@@ -593,6 +666,58 @@ class IptvRepository(
                 Result.failure(IllegalStateException("Re-import the local .m3u file to update it."))
             IptvSourceType.NONE -> Result.failure(IllegalStateException("Unsupported source."))
         }
+    }
+
+    suspend fun syncStaleEnabledPlaylists(
+        preferredFormat: StreamFormat,
+        channelIntervalMs: Long,
+        epgIntervalMs: Long,
+        failureBackoffMs: Long = 30L * 60_000L
+    ): SmartSyncSummary {
+        val now = System.currentTimeMillis()
+        val targets = _playlists.value.filter { it.isEnabled }
+        var updated = 0
+        var epgOnly = 0
+        var skipped = 0
+        var failed = 0
+        targets.forEachIndexed { idx, p ->
+            val lastFail = p.lastFailedEpochMillis
+            if (lastFail != null && now - lastFail < failureBackoffMs) {
+                skipped++
+                return@forEachIndexed
+            }
+            val channelsStale = p.sourceType != IptvSourceType.M3U_FILE &&
+                (p.lastSyncedEpochMillis == null || now - p.lastSyncedEpochMillis >= channelIntervalMs)
+            val epgStale = p.epgUrl.isNotBlank() &&
+                (p.lastEpgSyncedEpochMillis == null || now - p.lastEpgSyncedEpochMillis >= epgIntervalMs)
+            val prefix = if (targets.size > 1) "[${idx + 1}/${targets.size}]" else ""
+            when {
+                channelsStale -> {
+                    val res = when (p.sourceType) {
+                        IptvSourceType.M3U_URL -> addOrUpdateM3uFromUrl(
+                            existingId = p.id,
+                            playlistName = p.name,
+                            playlistUrlInput = p.m3uUrl,
+                            epgUrlInput = p.epgUrl,
+                            refreshEpgAfterImport = epgStale,
+                            progressPrefix = prefix,
+                            forceDownload = false
+                        )
+                        else -> syncPlaylist(p.id, preferredFormat, refreshEpgAfterImport = epgStale, progressPrefix = prefix)
+                    }
+                    if (res.isSuccess) updated++ else failed++
+                }
+                epgStale -> {
+                    if (refreshGuideForPlaylist(p.id, p.epgUrl, progressPrefix = prefix, forceDownload = false).isSuccess) {
+                        epgOnly++
+                    } else {
+                        failed++
+                    }
+                }
+                else -> skipped++
+            }
+        }
+        return SmartSyncSummary(updated, epgOnly, skipped, failed)
     }
 
     suspend fun syncAllEnabledPlaylists(

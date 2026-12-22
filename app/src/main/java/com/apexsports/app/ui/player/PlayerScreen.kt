@@ -154,6 +154,8 @@ fun PlayerScreen(
     var showSettingsPanel by remember { mutableStateOf(false) }
     var showLiveGamesOverlay by remember { mutableStateOf(false) }
     var liveGamesList by remember { mutableStateOf<List<Game>>(emptyList()) }
+    var todayGamesList by remember { mutableStateOf<List<Game>>(emptyList()) }
+    var liveOverlayShowAllToday by remember { mutableStateOf(false) }
     var liveGamesLoading by remember { mutableStateOf(false) }
     var liveOverlayLeague by remember { mutableStateOf(League.ALL) }
     var favoriteKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -171,32 +173,43 @@ fun PlayerScreen(
         }
     }
 
-    // Load live games immediately from cache, then refresh silently on top of playing video
+    // Load live + today's games immediately from cache, then refresh silently on top of playing video
     LaunchedEffect(showLiveGamesOverlay) {
         if (!showLiveGamesOverlay) return@LaunchedEffect
-        liveGamesLoading = liveGamesList.isEmpty()
+        liveGamesLoading = liveGamesList.isEmpty() && todayGamesList.isEmpty()
         val favs = runCatching { container.settingsRepository.favoriteTeams.first().map { it.key }.toSet() }.getOrDefault(emptySet())
         favoriteKeys = favs
-        val order = runCatching { container.settingsRepository.leagueOrder.first() }.getOrDefault(League.concreteLeagues)
+        val order = runCatching { container.settingsRepository.leagueOrder.first() }.getOrDefault(League.selectableLeagues)
         val hidden = runCatching { container.settingsRepository.hiddenLeagues.first() }.getOrDefault(emptySet())
-        val visible = order.filter { it !in hidden && it != League.ALL }
+        val visible = order.filter { it !in hidden && it != League.ALL && it != League.SOCCER_ALL }
+        val activeVisible = visible.ifEmpty { League.selectableLeagues }
 
-        if (liveGamesList.isEmpty()) {
-            val cached = container.espnRepository.loadInstantCachedGames()
-                .filter { it.isLive && it.league in visible }
-                .sortedWith(compareByDescending<Game> { it.hasFavoriteTeam(favs) }.thenBy { it.league.ordinal })
+        fun sortGames(list: List<Game>): List<Game> =
+            list.filter { it.isLive || it.isUpcoming }
+                .sortedWith(
+                    compareByDescending<Game> { it.hasFavoriteTeam(favs) }
+                        .thenByDescending { it.isLive }
+                        .thenBy { it.startEpochMillis }
+                )
+
+        if (todayGamesList.isEmpty()) {
+            val cached = sortGames(container.espnRepository.loadInstantCachedGames().filter { it.league in activeVisible })
             if (cached.isNotEmpty()) {
-                liveGamesList = cached
+                todayGamesList = cached
+                liveGamesList = cached.filter { it.isLive }
+                if (liveGamesList.isEmpty()) liveOverlayShowAllToday = true
                 liveGamesLoading = false
             }
         }
         val todayParam = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE)
         val fresh = runCatching {
-            container.espnRepository.fetchScoreboard(League.ALL, todayParam, visible, forceRefresh = false).games
+            container.espnRepository.fetchScoreboard(League.ALL, todayParam, activeVisible, forceRefresh = false).games
         }.getOrDefault(emptyList())
         if (fresh.isNotEmpty()) {
-            liveGamesList = fresh.filter { it.isLive }
-                .sortedWith(compareByDescending<Game> { it.hasFavoriteTeam(favs) }.thenBy { it.league.ordinal })
+            val sorted = sortGames(fresh)
+            todayGamesList = sorted
+            liveGamesList = sorted.filter { it.isLive }
+            if (liveGamesList.isEmpty()) liveOverlayShowAllToday = true
         }
         liveGamesLoading = false
     }
@@ -770,6 +783,23 @@ fun PlayerScreen(
                             ) {
                                 Icon(Icons.Rounded.Refresh, "Reload", tint = Color.White, modifier = Modifier.size(19.dp))
                             }
+                            Row(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x38FF3B30))
+                                    .border(1.dp, Color(0x66FF3B30), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        showLiveGamesOverlay = true
+                                        interactionTick++
+                                    }
+                                    .padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PulsingLiveDot(size = 5.dp)
+                                Text("Live Games", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
                             IconButton(
                                 onClick = { onOpenMultiview(channel); interactionTick++ },
                                 modifier = Modifier
@@ -1030,31 +1060,38 @@ fun PlayerScreen(
             }
         }
 
-        // Translucent "Other Live Games" Overlay directly on top of the playing video (Mobile + TV!)
+        // Translucent "Live & Today's Games" Overlay directly on top of the playing video (Mobile)
         AnimatedVisibility(
             visible = showLiveGamesOverlay,
             enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
             exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
             modifier = Modifier.align(Alignment.CenterStart)
         ) {
-            val activeLeagues = remember(liveGamesList) {
-                listOf(League.ALL) + liveGamesList.map { it.league }.distinct()
+            val sourceGames = if (liveOverlayShowAllToday) todayGamesList else liveGamesList
+            val activeLeagues = remember(sourceGames) {
+                listOf(League.ALL) + sourceGames.map { it.league }.distinct()
             }
-            val visibleLive = remember(liveGamesList, liveOverlayLeague) {
-                if (liveOverlayLeague == League.ALL) liveGamesList
-                else liveGamesList.filter { it.league == liveOverlayLeague }
+            val visibleLive = remember(sourceGames, liveOverlayLeague) {
+                if (liveOverlayLeague == League.ALL) sourceGames
+                else sourceGames.filter { it.league == liveOverlayLeague }
             }
-            val matchedMap = remember(visibleLive, channelIndex) {
-                if (channelIndex.isEmpty) emptyMap()
-                else visibleLive.associate { g -> g.id to BroadcastMatcher.matchGameIndexed(g, channelIndex) }
+            var matchedMap by remember { mutableStateOf<Map<String, List<com.apexsports.app.domain.model.ChannelMatch>>>(emptyMap()) }
+            LaunchedEffect(visibleLive, channelIndex) {
+                if (channelIndex.isEmpty || visibleLive.isEmpty()) {
+                    matchedMap = emptyMap()
+                } else {
+                    matchedMap = withContext(Dispatchers.Default) {
+                        visibleLive.associate { g -> g.id to BroadcastMatcher.matchGameIndexed(g, channelIndex) }
+                    }
+                }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
                     .width(340.dp)
-                    .background(Color(0xE60B0B0F))
-                    .border(1.dp, Color.White.copy(alpha = 0.08f))
+                    .background(Color(0xEB0B0E14))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f))
                     .safeDrawingPadding()
                     .padding(14.dp)
                     .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {}
@@ -1067,7 +1104,7 @@ fun PlayerScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PulsingLiveDot(size = 6.dp)
                         Text(
-                            text = "Live Games (${liveGamesList.size})",
+                            text = if (liveOverlayShowAllToday) "Today (${todayGamesList.size})" else "Live (${liveGamesList.size})",
                             color = Color.White,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
@@ -1078,10 +1115,39 @@ fun PlayerScreen(
                     }
                 }
 
+                // Live Now / Today toggle pills
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    Text(
+                        text = "Live Now (${liveGamesList.size})",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!liveOverlayShowAllToday) Color.Black else Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (!liveOverlayShowAllToday) Color.White else Color.White.copy(alpha = 0.12f))
+                            .clickable { liveOverlayShowAllToday = false; liveOverlayLeague = League.ALL }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                    Text(
+                        text = "Today (${todayGamesList.size})",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (liveOverlayShowAllToday) Color.Black else Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (liveOverlayShowAllToday) Color.White else Color.White.copy(alpha = 0.12f))
+                            .clickable { liveOverlayShowAllToday = true; liveOverlayLeague = League.ALL }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+
                 if (activeLeagues.size > 2) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                     ) {
                         itemsIndexed(activeLeagues, key = { i, lg -> "ovlg_${lg.id}_$i" }) { _, lg ->
                             val sel = lg == liveOverlayLeague
@@ -1109,7 +1175,8 @@ fun PlayerScreen(
                 } else if (visibleLive.isEmpty()) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "No other live games right now.",
+                            text = if (liveOverlayShowAllToday) "No games found for today."
+                            else "No live games right now.\nTap Today above to see upcoming matchups.",
                             color = Color(0xFFAEAEB2),
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -1154,10 +1221,14 @@ fun PlayerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${game.leagueSubtitle ?: game.league.label} • ${game.shortDetail.ifBlank { "Live" }}",
+                                        text = if (game.isLive) {
+                                            "${game.leagueSubtitle ?: game.league.label} • ${game.shortDetail.ifBlank { "Live" }}"
+                                        } else {
+                                            "${game.leagueSubtitle ?: game.league.label} • ${game.formattedLocalStartTime()}"
+                                        },
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFF453A),
+                                        color = if (game.isLive) Color(0xFFFF453A) else Color(0xFFAEAEB2),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1191,7 +1262,9 @@ fun PlayerScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Text(game.awayTeam.score, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    if (!game.isUpcoming) {
+                                        Text(game.awayTeam.score, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1209,7 +1282,9 @@ fun PlayerScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Text(game.homeTeam.score, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    if (!game.isUpcoming) {
+                                        Text(game.homeTeam.score, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }

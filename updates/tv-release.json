@@ -1,8 +1,8 @@
 {
-  "versionCode": 5,
-  "versionName": "1.0.4",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.4.apk",
-  "sha256": "515b4221c9aecdb0504efbc48badc989f40ae8d32a133156180efadad6cae934",
-  "releaseNotes": "Sleeker TV Player: floating glass dock with faint team-color tint, 6-button symmetrical main row + More drawer (no horizontal scrolling), tabbed right-side drawer (Channels · Live · Recent · Stats), buffered seek bar with round thumb & floating timestamp bubble, subtle fade transitions, and minimal keycap shortcut hints.",
+  "versionCode": 6,
+  "versionName": "1.0.5",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.5.apk",
+  "sha256": "b1178816ff809ea7fcf82bdd2b3c8615a56615e3ecf63e9314fd1ee47a24e35e",
+  "releaseNotes": "Smart playlist & EPG refreshes (no more refreshing every time the app opens; adds staleness guard, 304 conditional HTTP, active-playback deferral & 30-min backoff) plus major TV Multiview fixes: releases single-player decoder first, Play in Multiview opens both games side-by-side, full D-pad focus highlights & OK action menu, BackHandler fix, UID-keyed players, and off-UI-thread 60k-channel search.",
   "minAndroidSdk": 26
 }
