@@ -222,7 +222,7 @@ fun TvSettingsScreen(
     // Off-UI-thread storage stats (never walks cache folders on the UI thread!)
     data class TvStorageStats(
         val freeMb: Long = 0L,
-        val totalGb: String = "â€”",
+        val totalGb: String = "—",
         val dbSizeKb: Long = 0L,
         val logoBytes: Long = 0L,
         val epgRows: Int = 0,
@@ -238,7 +238,7 @@ fun TvSettingsScreen(
                 val replayFile = File(context.filesDir, "replays_cache.json")
                 TvStorageStats(
                     freeMb = stat?.let { it.availableBytes / (1024L * 1024L) } ?: 0L,
-                    totalGb = stat?.let { "%.2f GB".format(it.totalBytes / (1024f * 1024f * 1024f)) } ?: "â€”",
+                    totalGb = stat?.let { "%.2f GB".format(it.totalBytes / (1024f * 1024f * 1024f)) } ?: "—",
                     dbSizeKb = runCatching { container.database.getDatabaseSizeBytes() / 1024L }.getOrDefault(0L),
                     logoBytes = folderSize(File(context.cacheDir, "image_cache")),
                     epgRows = runCatching { container.database.getEpgProgramCount() }.getOrDefault(0),
@@ -317,7 +317,7 @@ fun TvSettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = importProgress.label.ifBlank { "Updatingâ€¦" },
+                        text = importProgress.label.ifBlank { "Updating…" },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = ApexColors.TextPrimary,
@@ -387,7 +387,7 @@ fun TvSettingsScreen(
         if (section != TvSettingsSection.HUB) {
             Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
                 TvSettingsRow(
-                    title = "â† Back",
+                    title = "← Back",
                     modifier = Modifier.focusRequester(subPageBackFocus),
                     onClick = goBackInSettings
                 )
@@ -405,8 +405,8 @@ fun TvSettingsScreen(
                     item(key = "hub_account") {
                         TvSettingsRow(
                             title = "Profile & IPTV Account",
-                            subtitle = if (playlists.isEmpty()) "No playlist connected â€” add via QR or remote"
-                            else playlists.filter { it.isEnabled }.joinToString(" â€¢ ") { "${it.name} (${it.channelCount})" },
+                            subtitle = if (playlists.isEmpty()) "No playlist connected — add via QR or remote"
+                            else playlists.filter { it.isEnabled }.joinToString(" • ") { "${it.name} (${it.channelCount})" },
                             icon = Icons.Rounded.AccountCircle,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ACCOUNT)),
                             onClick = { openHubSection(TvSettingsSection.ACCOUNT) }
@@ -452,7 +452,7 @@ fun TvSettingsScreen(
                     item(key = "hub_leagues") {
                         TvSettingsRow(
                             title = "Leagues",
-                            subtitle = "Logo grid â€” toggle leagues shown in sidebar & Home",
+                            subtitle = "Logo grid — toggle leagues shown in sidebar & Home",
                             trailing = "${leagueOrder.count { it !in hiddenLeagues }} visible",
                             icon = Icons.Rounded.GridView,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.LEAGUES)),
@@ -480,7 +480,7 @@ fun TvSettingsScreen(
                     item(key = "hub_scores") {
                         TvSettingsRow(
                             title = "Scores",
-                            subtitle = "Spoiler-Free â€¢ Refresh ${refreshInterval.label} â€¢ ${if (groupByStatus) "Grouped" else "Chronological"}",
+                            subtitle = "Spoiler-Free • Refresh ${refreshInterval.label} • ${if (groupByStatus) "Grouped" else "Chronological"}",
                             icon = Icons.Rounded.LiveTv,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.SCORES)),
                             onClick = { openHubSection(TvSettingsSection.SCORES) }
@@ -489,7 +489,7 @@ fun TvSettingsScreen(
                     item(key = "hub_player") {
                         TvSettingsRow(
                             title = "Player",
-                            subtitle = "${streamFormat.label} â€¢ Failover ${if (autoFailover) "${stallTimeout}s" else "Off"} â€¢ ${bufferProfile.label} â€¢ ${region.label}",
+                            subtitle = "${streamFormat.label} • Failover ${if (autoFailover) "${stallTimeout}s" else "Off"} • ${bufferProfile.label} • ${region.label}",
                             icon = Icons.Rounded.PlayArrow,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.PLAYER)),
                             onClick = { openHubSection(TvSettingsSection.PLAYER) }
@@ -541,7 +541,7 @@ fun TvSettingsScreen(
                     playlists.forEach { pl ->
                         item(key = "pl_hdr_${pl.id}") {
                             Text(
-                                text = "IPTV ACCOUNT â€¢ ${pl.name.uppercase()}",
+                                text = "IPTV ACCOUNT • ${pl.name.uppercase()}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ApexColors.TextSecondary,
@@ -561,7 +561,7 @@ fun TvSettingsScreen(
                             )
                         }
                         item(key = "pl_ch_${pl.id}") {
-                            val epgSuffix = if (pl.epgCoveragePercent > 0) " â€¢ EPG ${pl.epgCoveragePercent}%" else ""
+                            val epgSuffix = if (pl.epgCoveragePercent > 0) " • EPG ${pl.epgCoveragePercent}%" else ""
                             TvInfoRow(title = "Channels", value = "${pl.channelCount}$epgSuffix")
                         }
                         if (!pl.expiresAt.isNullOrBlank()) {
@@ -630,12 +630,12 @@ fun TvSettingsScreen(
                     item {
                         val busy = importProgress.isActive
                         TvSettingsRow(
-                            title = if (busy) "Updatingâ€¦ (${importProgress.percent ?: 0}%)" else "Update Playlist",
+                            title = if (busy) "Updating… (${importProgress.percent ?: 0}%)" else "Update Playlist",
                             subtitle = "Refresh channel lists only",
                             icon = Icons.Rounded.Refresh,
                             onClick = {
                                 if (busy) return@TvSettingsRow
-                                statusBanner = "Updating playlistsâ€¦"
+                                statusBanner = "Updating playlists…"
                                 scope.launch {
                                     val count = container.iptvRepository.syncAllEnabledPlaylists(
                                         preferredFormat = streamFormat,
@@ -649,12 +649,12 @@ fun TvSettingsScreen(
                     item {
                         val busy = importProgress.isActive
                         TvSettingsRow(
-                            title = if (busy) "Updatingâ€¦ (${importProgress.percent ?: 0}%)" else "Update EPG",
+                            title = if (busy) "Updating… (${importProgress.percent ?: 0}%)" else "Update EPG",
                             subtitle = "Refresh TV guides only",
                             icon = Icons.Rounded.Refresh,
                             onClick = {
                                 if (busy) return@TvSettingsRow
-                                statusBanner = "Updating TV guidesâ€¦"
+                                statusBanner = "Updating TV guides…"
                                 scope.launch {
                                     val count = container.iptvRepository.refreshAllEnabledGuides()
                                     statusBanner = "Updated $count TV guide(s)!"
@@ -665,12 +665,12 @@ fun TvSettingsScreen(
                     item {
                         val busy = importProgress.isActive
                         TvSettingsRow(
-                            title = if (busy) "Updatingâ€¦ (${importProgress.percent ?: 0}%)" else "Update Both (Playlist + EPG)",
+                            title = if (busy) "Updating… (${importProgress.percent ?: 0}%)" else "Update Both (Playlist + EPG)",
                             subtitle = "Refresh channels and TV guides",
                             icon = Icons.Rounded.Sync,
                             onClick = {
                                 if (busy) return@TvSettingsRow
-                                statusBanner = "Updating playlists & EPG guidesâ€¦"
+                                statusBanner = "Updating playlists & EPG guides…"
                                 scope.launch {
                                     val count = container.iptvRepository.syncAllEnabledPlaylists(
                                         preferredFormat = streamFormat,
@@ -758,7 +758,7 @@ fun TvSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text("Receive from Benny's Matches mobile", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
-                            Text("On your phone: Settings â†’ APIs, Backup & TV â†’ Send to Android TV", fontSize = 13.sp, color = ApexColors.TextSecondary)
+                            Text("On your phone: Settings → APIs, Backup & TV → Send to Android TV", fontSize = 13.sp, color = ApexColors.TextSecondary)
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                                 Column {
@@ -811,7 +811,7 @@ fun TvSettingsScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Pick a game on a separate device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
                                 Text(
-                                    "Scan with any phone, tablet, or laptop on the same Wi-Fi. Today's games appear right in the browser â€” tap Watch to play them here on your TV!",
+                                    "Scan with any phone, tablet, or laptop on the same Wi-Fi. Today's games appear right in the browser — tap Watch to play them here on your TV!",
                                     fontSize = 13.sp,
                                     color = ApexColors.TextSecondary
                                 )
@@ -821,28 +821,66 @@ fun TvSettingsScreen(
                     }
                 }
 
-                // Screenshot 4: Theme Picker with color dots + checkmark
+                // Theme Picker: FULL pill tinted with the theme's real colors (no little circle dot!)
                 TvSettingsSection.APPEARANCE -> {
                     items(AppThemeOption.entries, key = { it.id }) { opt ->
                         val pal = ApexPalettes.forOption(opt)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.swatchPreview)
-                                    .border(1.dp, ApexColors.HairlineBorder, CircleShape)
+                        var focused by remember { mutableStateOf(false) }
+                        val pillGradient = remember(pal) {
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                colors = listOf(pal.background, pal.cardSurface, pal.secondarySurface)
                             )
-                            Box(modifier = Modifier.weight(1f)) {
-                                TvSettingsRow(
-                                    title = opt.label,
-                                    subtitle = opt.subtitle,
-                                    trailing = if (opt == theme) "âœ“ Active" else null,
-                                    onClick = { scope.launch { container.settingsRepository.setAppTheme(opt) } }
+                        }
+                        val borderColor = when {
+                            focused -> Color.White
+                            opt == theme -> pal.accentBlue
+                            else -> pal.hairlineBorder
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pillGradient)
+                                .border(
+                                    width = if (focused) 3.dp else if (opt == theme) 2.dp else 1.dp,
+                                    color = borderColor,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .tvFocusableClick(
+                                    onClick = { scope.launch { container.settingsRepository.setAppTheme(opt) } },
+                                    onFocusedChange = { focused = it }
+                                )
+                                .padding(horizontal = 20.dp, vertical = 15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = opt.label,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = pal.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = opt.subtitle,
+                                    fontSize = 12.sp,
+                                    color = pal.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (opt == theme) {
+                                Text(
+                                    text = "✓ Active",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (pal.isLight) Color.White else pal.background,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (pal.isLight) Color(0xFF111111) else pal.textPrimary)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -853,7 +891,7 @@ fun TvSettingsScreen(
                 TvSettingsSection.LEAGUES -> {
                     item {
                         Text(
-                            "Select the leagues you follow â€” they appear vertically in the sidebar with live badges.",
+                            "Select the leagues you follow — they appear vertically in the sidebar with live badges.",
                             fontSize = 12.sp,
                             color = ApexColors.TextSecondary
                         )
@@ -866,7 +904,7 @@ fun TvSettingsScreen(
                                     val enabled = lg !in hiddenLeagues
                                     TvLeagueLogoTile(
                                         league = lg,
-                                        badgeText = if (enabled) "â˜…" else null,
+                                        badgeText = if (enabled) "★" else null,
                                         highlighted = enabled,
                                         onClick = { scope.launch { container.settingsRepository.toggleLeagueVisibility(lg) } },
                                         modifier = Modifier.weight(1f)
@@ -970,7 +1008,7 @@ fun TvSettingsScreen(
                                     TvSettingsRow(
                                         title = t.displayName,
                                         subtitle = t.abbreviation,
-                                        trailing = if (followed) "â˜… Following" else "Follow",
+                                        trailing = if (followed) "★ Following" else "Follow",
                                         onClick = {
                                             scope.launch { container.settingsRepository.toggleFavoriteTeam(t.toFavoriteTeam(teamPickLeague)) }
                                         }
@@ -1086,7 +1124,7 @@ fun TvSettingsScreen(
                             mutableStateOf(if (container.secureStorage.getIckxToken().isNotBlank()) "Connected (encrypted)" else "Not configured")
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("ICKX Sports API â€” $ickxStatus", color = ApexColors.TextSecondary, fontSize = 13.sp)
+                            Text("ICKX Sports API — $ickxStatus", color = ApexColors.TextSecondary, fontSize = 13.sp)
                             OutlinedTextField(
                                 value = ickxInput,
                                 onValueChange = { ickxInput = it },
@@ -1160,7 +1198,7 @@ fun TvSettingsScreen(
                         )
                     }
                     item {
-                        var updateStatus by remember { mutableStateOf("v${com.apexsports.app.BuildConfig.VERSION_NAME} â€¢ Select to check & install") }
+                        var updateStatus by remember { mutableStateOf("v${com.apexsports.app.BuildConfig.VERSION_NAME} • Select to check & install") }
                         var updateManifest by remember { mutableStateOf<com.apexsports.app.domain.model.UpdateManifest?>(null) }
                         var downloadPct by remember { mutableStateOf<Int?>(null) }
                         val launchedUpdate by AppUpdater.availableUpdate.collectAsStateWithLifecycle()
@@ -1174,7 +1212,7 @@ fun TvSettingsScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             TvSettingsRow(
                                 title = if (updateManifest != null) "Install Update v${updateManifest!!.versionName}" else "Check for Updates",
-                                subtitle = downloadPct?.let { "Downloadingâ€¦ $it%" } ?: updateStatus,
+                                subtitle = downloadPct?.let { "Downloading… $it%" } ?: updateStatus,
                                 icon = Icons.Rounded.Refresh
                             ) {
                                 if (downloadPct != null) return@TvSettingsRow
@@ -1187,13 +1225,13 @@ fun TvSettingsScreen(
                                         }
                                         downloadPct = null
                                         updateStatus = dl.fold(
-                                            onSuccess = { "Verified SHA-256! Opening Android installerâ€¦" },
+                                            onSuccess = { "Verified SHA-256! Opening Android installer…" },
                                             onFailure = { "Update failed: ${it.localizedMessage}" }
                                         )
                                     }
                                 } else {
                                     scope.launch {
-                                        updateStatus = "Checking GitHubâ€¦"
+                                        updateStatus = "Checking GitHub…"
                                         val res = runCatching { AppUpdater.checkForUpdates() }.getOrNull()
                                         if (res == null) {
                                             updateStatus = "Check failed."
@@ -1259,7 +1297,7 @@ fun TvSettingsScreen(
                                         .format(DateTimeFormatter.ofPattern("MMM d, h:mm a"))
                                 }
                                 Text(
-                                    text = "${entry.category} â€¢ $ts",
+                                    text = "${entry.category} • $ts",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (entry.isError) ApexColors.LiveRed else ApexColors.TextSecondary
@@ -1298,8 +1336,8 @@ private fun TvDirectPlaylistForm(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("OR ENTER THEM HERE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) { TvSettingsRow("Xtream Codes", trailing = if (!isM3u) "âœ“" else null) { isM3u = false } }
-            Box(Modifier.weight(1f)) { TvSettingsRow("M3U URL", trailing = if (isM3u) "âœ“" else null) { isM3u = true } }
+            Box(Modifier.weight(1f)) { TvSettingsRow("Xtream Codes", trailing = if (!isM3u) "✓" else null) { isM3u = false } }
+            Box(Modifier.weight(1f)) { TvSettingsRow("M3U URL", trailing = if (isM3u) "✓" else null) { isM3u = true } }
         }
         OutlinedTextField(name, { name = it }, label = { Text("Playlist Name") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
         if (!isM3u) {
@@ -1312,7 +1350,7 @@ private fun TvDirectPlaylistForm(
         }
         error?.let { Text(it, color = ApexColors.LiveRed, fontSize = 12.sp) }
         TvSettingsRow(
-            title = if (busy) "Connectingâ€¦" else "Connect",
+            title = if (busy) "Connecting…" else "Connect",
             icon = Icons.Rounded.Check,
             onClick = {
                 if (busy) return@TvSettingsRow

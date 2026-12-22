@@ -42,7 +42,7 @@ object ApexPalettes {
         successGreen = Color(0xFF30D158),
         successGreenSoft = Color(0x2230D158),
         warningAmber = Color(0xFFFFD60A),
-        swatchPreview = Color(0xFFFF3B30)
+        swatchPreview = Color(0xFF1C1C1E)
     )
 
     val Slate = ApexThemePalette(
@@ -137,7 +137,7 @@ object ApexPalettes {
         successGreen = Color(0xFF22C55E),
         successGreenSoft = Color(0x2622C55E),
         warningAmber = Color(0xFFFACC15),
-        swatchPreview = Color(0xFFE11D48)
+        swatchPreview = Color(0xFF0E261D)
     )
 
     val Snowfall = ApexThemePalette(
@@ -175,7 +175,7 @@ object ApexPalettes {
         successGreen = Color(0xFF22C55E),
         successGreenSoft = Color(0x2622C55E),
         warningAmber = Color(0xFFFBBF24),
-        swatchPreview = Color(0xFFFF3B5C)
+        swatchPreview = Color(0xFF3A121A)
     )
 
     val Royal = ApexThemePalette(

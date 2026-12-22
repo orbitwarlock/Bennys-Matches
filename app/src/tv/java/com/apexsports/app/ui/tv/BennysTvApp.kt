@@ -63,6 +63,7 @@ fun BennysTvApp(container: AppContainer) {
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
+    var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
 
     LaunchedEffect(tvToastMessage) {
         if (tvToastMessage != null) {
@@ -203,6 +204,12 @@ fun BennysTvApp(container: AppContainer) {
             TvPlayerScreen(
                 playbackManager = container.playbackManager,
                 liveGames = scoresState.games,
+                favoriteTeamKeys = scoresState.favoriteTeamKeys,
+                recentChannels = recentTvChannels,
+                webRemoteUrl = tvWebServer.watchUrl,
+                onRecordRecentChannel = { ch ->
+                    recentTvChannels = (listOf(ch) + recentTvChannels.filterNot { it.id == ch.id }).take(12)
+                },
                 onPickLiveGame = { game ->
                     scope.launch {
                         val matches = withContext(Dispatchers.Default) {
@@ -218,6 +225,23 @@ fun BennysTvApp(container: AppContainer) {
                         } ?: run {
                             tvToastMessage = "No matching IPTV channel found for ${game.displayMatchup}"
                         }
+                    }
+                },
+                onOpenLiveGameMultiview = { game ->
+                    scope.launch {
+                        val matches = withContext(Dispatchers.Default) {
+                            val cached = scoresState.matchedByGameId[game.id]
+                            if (!cached.isNullOrEmpty()) cached
+                            else BroadcastMatcher.matchGameIndexed(
+                                game,
+                                BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
+                            )
+                        }
+                        matches.firstOrNull()?.let { best ->
+                            container.playbackManager.playChannel(best.channel, matches.map { it.channel }, game.displayMatchup, resetTriedSet = true)
+                        }
+                        isPlayerOpen = false
+                        isMultiviewOpen = true
                     }
                 },
                 onBack = { isPlayerOpen = false },

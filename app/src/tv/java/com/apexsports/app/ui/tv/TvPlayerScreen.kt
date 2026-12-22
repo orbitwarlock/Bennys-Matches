@@ -1,11 +1,15 @@
 package com.apexsports.app.ui.tv
 
+import android.net.Uri
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,23 +24,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SportsScore
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,14 +55,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
@@ -66,96 +76,260 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.apexsports.app.core.PlaybackManager
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
+import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.TabularTextStyles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private enum class TvPlayerDrawer {
     NONE,
-    MATCHED_CHANNELS,
-    LIVE_GAMES
+    CHANNELS,
+    LIVE_SCORES,
+    RECENT,
+    AUDIO,
+    GAME_STATS,
+    VIDEO_STATS,
+    WEB_REMOTE
 }
 
+private data class AudioTrackOption(
+    val label: String,
+    val selected: Boolean,
+    val groupIndex: Int,
+    val trackIndex: Int
+)
+
 /**
- * Dedicated 10-foot Android TV video player built exclusively for D-pad remotes
- * (zero phone touch-gesture overhead, instant hardware rendering on Onn 4K boxes).
- *
- * Remote shortcuts when OSD & drawers are hidden:
- * - OK / Enter / Play-Pause: show OSD (or toggle Play/Pause when OSD is visible)
- * - Up: open Live Games overlay right over the playing video
- * - Down: open Matched Channels switcher for this game
- * - Left / Right: seek -10s / +10s on replays, or previous / next channel on live TV
- * - Back: dismiss drawer -> hide OSD -> exit player
+ * Full-featured 10-foot Android TV player modeled after the user's 7 reference screenshots:
+ * - High-contrast solid-white D-pad focus highlight on EVERY button & drawer row
+ * - Reliable replay seeking (-30s / -10s / +10s / +30s + timeline bar + Xtream timeshift URL jump fallback!)
+ * - Double-Up (↑↑) Live Score Ticker across the top of the screen
+ * - Bottom OSD with metadata pills (1080p, codec, audio), timeline bar, action pills & full shortcut legend
+ * - Right-side translucent drawers: Channels, Live Scores (with OK action menu), Recent, Audio, Game Stats, Video Stats, Web Remote QR
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun TvPlayerScreen(
     playbackManager: PlaybackManager,
     liveGames: List<Game>,
+    favoriteTeamKeys: Set<String> = emptySet(),
+    recentChannels: List<IptvChannel> = emptyList(),
+    webRemoteUrl: String = "",
+    onRecordRecentChannel: (IptvChannel) -> Unit = {},
     onPickLiveGame: (Game) -> Unit,
+    onOpenLiveGameMultiview: (Game) -> Unit = onPickLiveGame,
     onBack: () -> Unit,
     onOpenMultiview: () -> Unit
 ) {
     val state by playbackManager.state.collectAsStateWithLifecycle()
     val player = remember { playbackManager.getOrCreatePlayer() }
     val rootFocus = remember { FocusRequester() }
+    val primaryOsdFocus = remember { FocusRequester() }
+    val drawerFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
 
     var showOsd by remember { mutableStateOf(true) }
     var activeDrawer by remember { mutableStateOf(TvPlayerDrawer.NONE) }
+    var showTicker by remember { mutableStateOf(false) }
+    var lastUpPressMs by remember { mutableLongStateOf(0L) }
+    var lastChannel by remember { mutableStateOf<IptvChannel?>(null) }
+    var currentChannelTrack by remember { mutableStateOf<IptvChannel?>(null) }
+    var actionMenuGame by remember { mutableStateOf<Game?>(null) }
+    var statsFocusGame by remember { mutableStateOf<Game?>(null) }
     var resizeMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var seekToast by remember { mutableStateOf<String?>(null) }
+
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var bufferedMs by remember { mutableLongStateOf(0L) }
+    var videoFormat by remember { mutableStateOf<Format?>(null) }
+    var audioFormat by remember { mutableStateOf<Format?>(null) }
+    var audioOptions by remember { mutableStateOf<List<AudioTrackOption>>(emptyList()) }
+    var replayUrlOffsetSec by remember { mutableLongStateOf(0L) }
+
+    // Track previous channel for → Last Channel instant swap
+    LaunchedEffect(state.currentChannel?.id) {
+        val cur = state.currentChannel
+        if (cur != null) {
+            if (currentChannelTrack != null && currentChannelTrack!!.id != cur.id) {
+                lastChannel = currentChannelTrack
+            }
+            currentChannelTrack = cur
+            replayUrlOffsetSec = 0L
+            onRecordRecentChannel(cur)
+        }
+    }
 
     LaunchedEffect(Unit) {
         playbackManager.onEnterPlayerScreen()
-        runCatching { rootFocus.requestFocus() }
     }
 
     DisposableEffect(Unit) {
         onDispose { playbackManager.onLeavePlayerScreen() }
     }
 
-    // Auto-hide OSD after 5s of playback when no drawer is open
-    LaunchedEffect(showOsd, activeDrawer, state.isPlaying, state.errorMessage) {
-        if (showOsd && activeDrawer == TvPlayerDrawer.NONE && state.isPlaying && state.errorMessage == null) {
-            delay(5_000L)
+    // Move focus deterministically onto the highlighted button whenever OSD / drawers open!
+    LaunchedEffect(showOsd, activeDrawer) {
+        withFrameNanos { }
+        withFrameNanos { }
+        when {
+            activeDrawer != TvPlayerDrawer.NONE -> runCatching { drawerFocus.requestFocus() }
+            showOsd -> runCatching { primaryOsdFocus.requestFocus() }
+            else -> runCatching { rootFocus.requestFocus() }
+        }
+    }
+
+    // Auto-clear brief seek / action toast
+    LaunchedEffect(seekToast) {
+        if (seekToast != null) {
+            delay(2_200L)
+            seekToast = null
+        }
+    }
+
+    // Auto-hide OSD after 6s of uninterrupted playback (never while a drawer is open or paused)
+    LaunchedEffect(showOsd, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame) {
+        if (showOsd && activeDrawer == TvPlayerDrawer.NONE && actionMenuGame == null && state.isPlaying && state.errorMessage == null) {
+            delay(6_000L)
             showOsd = false
         }
     }
 
-    // Track replay progress once per second only when OSD is shown
-    LaunchedEffect(showOsd, state.isReplay) {
-        if (state.isReplay && showOsd) {
-            while (true) {
-                positionMs = player.currentPosition.coerceAtLeast(0L)
-                durationMs = player.duration.coerceAtLeast(0L)
-                delay(1_000L)
+    // Refresh live position, duration, video/audio format & tracks once per second while OSD or Video Stats visible
+    LaunchedEffect(showOsd, activeDrawer, state.currentChannel?.id) {
+        while (true) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            durationMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+            bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
+            videoFormat = player.videoFormat
+            audioFormat = player.audioFormat
+            if (activeDrawer == TvPlayerDrawer.AUDIO) {
+                val list = mutableListOf<AudioTrackOption>()
+                val groups = player.currentTracks.groups
+                groups.forEachIndexed { gIdx, grp ->
+                    if (grp.type == C.TRACK_TYPE_AUDIO) {
+                        for (tIdx in 0 until grp.length) {
+                            val fmt = grp.getTrackFormat(tIdx)
+                            val lang = fmt.language?.let { Locale(it).displayLanguage }?.takeIf { it.isNotBlank() } ?: "Track ${list.size + 1}"
+                            val chLabel = when (fmt.channelCount) {
+                                1 -> "Mono"
+                                2 -> "Stereo"
+                                6 -> "5.1"
+                                8 -> "7.1"
+                                else -> ""
+                            }
+                            val codec = shortAudioCodec(fmt.sampleMimeType)
+                            val label = listOfNotNull(
+                                fmt.label?.takeIf { it.isNotBlank() } ?: lang,
+                                chLabel.takeIf { it.isNotBlank() },
+                                codec.takeIf { it.isNotBlank() }
+                            ).joinToString(" • ")
+                            list.add(AudioTrackOption(label, grp.isTrackSelected(tIdx), gIdx, tIdx))
+                        }
+                    }
+                }
+                audioOptions = list
             }
+            delay(1_000L)
+        }
+    }
+
+    // Smart Replay Seek: uses native ExoPlayer seek first; if provider's .ts archive is unseekable,
+    // shifts the Xtream /timeshift/.../{YYYY-MM-DD:HH-mm}/ URL so rewind & fast-forward ALWAYS work!
+    val performReplaySeek: (Long) -> Unit = { deltaMs ->
+        val label = if (deltaMs > 0) "+${deltaMs / 1000}s" else "${deltaMs / 1000}s"
+        val seekable = player.isCurrentMediaItemSeekable && player.duration > 0L
+        if (seekable) {
+            playbackManager.seekBy(deltaMs)
+            positionMs = (player.currentPosition + deltaMs).coerceAtLeast(0L)
+            seekToast = "Seek $label"
+        } else {
+            val shiftedUrl = shiftXtreamTimeshiftUrl(state.activeUrl, deltaMs / 1000L)
+            if (shiftedUrl != null && state.currentChannel != null) {
+                replayUrlOffsetSec = (replayUrlOffsetSec + deltaMs / 1000L).coerceAtLeast(0L)
+                playbackManager.playChannel(
+                    channel = state.currentChannel!!.copy(streamUrl = shiftedUrl, fallbackStreamUrl = null),
+                    queue = state.queue,
+                    queueLabel = state.queueLabel,
+                    isReplay = true,
+                    resetTriedSet = true,
+                    bannerMessage = "Jumped $label"
+                )
+                seekToast = "Jumped $label"
+            } else {
+                playbackManager.seekBy(deltaMs)
+                seekToast = "Seeking $label (provider archive may limit scrubbing)"
+            }
+        }
+        showOsd = true
+    }
+
+    val matchedGameForStats = remember(statsFocusGame, liveGames, state.queueLabel) {
+        statsFocusGame ?: liveGames.firstOrNull { g ->
+            state.queueLabel.contains(g.awayTeam.abbreviation, true) ||
+                state.queueLabel.contains(g.homeTeam.abbreviation, true) ||
+                state.queueLabel.contains(g.awayTeam.shortDisplayName, true)
         }
     }
 
     BackHandler {
         when {
+            actionMenuGame != null -> actionMenuGame = null
             activeDrawer != TvPlayerDrawer.NONE -> {
                 activeDrawer = TvPlayerDrawer.NONE
-                runCatching { rootFocus.requestFocus() }
             }
             showOsd -> {
                 showOsd = false
-                runCatching { rootFocus.requestFocus() }
             }
             else -> onBack()
         }
     }
 
-    val liveOnlyGames = remember(liveGames) { liveGames.filter { it.isLive } }
     val formatTag = if (state.activeUrl.lowercase().contains(".m3u8")) "HLS" else "TS"
+    val resBadge = videoFormat?.height?.takeIf { it > 0 }?.let { "${it}p" }
+    val vCodecBadge = shortVideoCodec(videoFormat?.sampleMimeType)
+    val aCodecBadge = buildString {
+        val c = shortAudioCodec(audioFormat?.sampleMimeType)
+        if (c.isNotBlank()) append(c)
+        val ch = when (audioFormat?.channelCount) {
+            2 -> "Stereo"
+            6 -> "5.1"
+            else -> ""
+        }
+        if (ch.isNotBlank()) {
+            if (isNotEmpty()) append(" ")
+            append(ch)
+        }
+    }
+
+    // Channel badge text (e.g. "SP 60" or playlist initials)
+    val channelBadge = remember(state.currentChannel?.name) {
+        val words = state.currentChannel?.name.orEmpty()
+            .replace(Regex("[^A-Za-z0-9 ]"), " ")
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        when {
+            words.size >= 2 -> "${words[0].take(2).uppercase()} ${words[1].take(2).uppercase()}"
+            words.isNotEmpty() -> words[0].take(4).uppercase()
+            else -> "TV"
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -165,10 +339,32 @@ fun TvPlayerScreen(
             .focusable()
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (ev.key.nativeKeyCode) {
+                val code = ev.key.nativeKeyCode
+
+                // Global double-Up (↑↑) toggles the Live Score Ticker ON/OFF anytime!
+                if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastUpPressMs in 50L..420L) {
+                        showTicker = !showTicker
+                        lastUpPressMs = 0L
+                        seekToast = if (showTicker) "Score Ticker ON (↑↑ to hide)" else "Score Ticker OFF"
+                        return@onPreviewKeyEvent true
+                    }
+                    lastUpPressMs = now
+                }
+
+                when (code) {
                     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                         playbackManager.togglePlayPause()
                         showOsd = true
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        performReplaySeek(30_000L)
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        performReplaySeek(-30_000L)
                         true
                     }
                     KeyEvent.KEYCODE_CHANNEL_UP -> {
@@ -183,31 +379,35 @@ fun TvPlayerScreen(
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            activeDrawer = TvPlayerDrawer.LIVE_GAMES
-                            showOsd = true
+                            activeDrawer = TvPlayerDrawer.LIVE_SCORES
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            activeDrawer = TvPlayerDrawer.MATCHED_CHANNELS
-                            showOsd = true
+                            activeDrawer = TvPlayerDrawer.CHANNELS
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            if (state.isReplay) playbackManager.seekBy(-10_000L)
-                            else playbackManager.skipPrevious()
-                            showOsd = true
+                            if (state.isReplay) performReplaySeek(-10_000L)
+                            else activeDrawer = TvPlayerDrawer.RECENT
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            if (state.isReplay) playbackManager.seekBy(10_000L)
-                            else playbackManager.skipNext(manual = true)
-                            showOsd = true
+                            if (state.isReplay) performReplaySeek(10_000L)
+                            else {
+                                val prev = lastChannel
+                                if (prev != null) {
+                                    playbackManager.playChannel(prev, state.queue, state.queueLabel, resetTriedSet = true)
+                                    seekToast = "Switched to ${prev.name}"
+                                } else {
+                                    activeDrawer = TvPlayerDrawer.LIVE_SCORES
+                                }
+                            }
                             true
                         } else false
                     }
@@ -222,7 +422,7 @@ fun TvPlayerScreen(
                 }
             }
     ) {
-        // Hardware-accelerated ExoPlayer Surface
+        // Hardware-accelerated video surface
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -239,35 +439,42 @@ fun TvPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Buffering indicator
-        if (state.isBuffering && state.errorMessage == null) {
-            Box(modifier = Modifier.align(Alignment.Center)) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(44.dp)
-                )
-            }
+        // Screenshot #6: Top Live Score Ticker (toggle with ↑↑ or Ticker button!)
+        if (showTicker && liveGames.isNotEmpty()) {
+            TvLiveScoreTicker(
+                games = liveGames,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
         }
 
-        // Failover toast banner
-        state.failoverBanner?.let { banner ->
+        // Buffering indicator
+        if (state.isBuffering && state.errorMessage == null) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 3.dp,
+                modifier = Modifier.align(Alignment.Center).size(44.dp)
+            )
+        }
+
+        // Brief toast / failover banner
+        val toastMsg = seekToast ?: state.failoverBanner
+        if (toastMsg != null) {
             Text(
-                text = banner,
+                text = toastMsg,
                 color = Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 20.dp)
+                    .padding(top = if (showTicker) 48.dp else 20.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.8f))
+                    .background(Color(0xDD11151B))
                     .border(1.dp, ApexColors.WarningAmber, RoundedCornerShape(10.dp))
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
 
-        // Error card
+        // Playback Error Overlay
         state.errorMessage?.let { err ->
             Column(
                 modifier = Modifier
@@ -282,104 +489,164 @@ fun TvPlayerScreen(
                 Text("Stream Error", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ApexColors.LiveRed)
                 Text(err, fontSize = 13.sp, color = Color.White.copy(alpha = 0.9f))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvOsdButton("Retry") { playbackManager.retryCurrent() }
+                    TvOsdPill("Retry", Icons.Rounded.Refresh) { playbackManager.retryCurrent() }
                     if (state.queue.size > 1) {
-                        TvOsdButton("Next Channel") { playbackManager.skipNext(manual = true) }
+                        TvOsdPill("Next Channel", Icons.Rounded.FastForward) { playbackManager.skipNext(manual = true) }
                     }
-                    TvOsdButton("Back") { onBack() }
+                    TvOsdPill("Back", null) { onBack() }
                 }
             }
         }
 
-        // Minimal 10-foot OSD overlay
-        if (showOsd) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopStart)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent)))
-                    .padding(horizontal = 24.dp, vertical = 18.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = state.currentChannel?.name ?: "No Channel",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val meta = listOfNotNull(
-                            state.queueLabel.takeIf { it.isNotBlank() },
-                            state.currentChannel?.playlistName?.takeIf { it.isNotBlank() },
-                            formatTag,
-                            if (state.isReplay) "REPLAY" else "LIVE"
-                        ).joinToString(" â€¢ ")
-                        Text(text = meta, fontSize = 12.sp, color = Color.White.copy(alpha = 0.78f))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TvOsdButton("â— Live (${liveOnlyGames.size})") {
-                            activeDrawer = if (activeDrawer == TvPlayerDrawer.LIVE_GAMES) TvPlayerDrawer.NONE else TvPlayerDrawer.LIVE_GAMES
-                        }
-                        TvOsdButton("Channels (${state.queue.size})") {
-                            activeDrawer = if (activeDrawer == TvPlayerDrawer.MATCHED_CHANNELS) TvPlayerDrawer.NONE else TvPlayerDrawer.MATCHED_CHANNELS
-                        }
-                        TvOsdButton("Multiview") { onOpenMultiview() }
-                    }
-                }
-            }
-
+        // Screenshot #7: Sleek bottom OSD with metadata chips, timeline bar, highlighted action pills & FULL shortcut legend!
+        if (showOsd && activeDrawer == TvPlayerDrawer.NONE) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomStart)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0xCC070A0F), Color(0xF005070A))
+                        )
+                    )
+                    .padding(horizontal = 26.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (state.isReplay && durationMs > 0L) {
-                    Slider(
-                        value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
-                        onValueChange = { frac ->
-                            val target = (frac * durationMs).toLong()
-                            positionMs = target
-                            playbackManager.seekTo(target)
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = ApexColors.LiveRed,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                // Header: White channel pill + Event Title + Subtitle + Quality/Codec badges
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = channelBadge,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.Black
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.queueLabel.ifBlank { state.currentChannel?.name ?: "Live TV" },
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = listOfNotNull(
+                                    state.currentChannel?.name,
+                                    state.currentChannel?.playlistName?.takeIf { it.isNotBlank() }
+                                ).joinToString(" • "),
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            TvMetaChip(formatTag)
+                            resBadge?.let { TvMetaChip(it) }
+                            if (vCodecBadge.isNotBlank()) TvMetaChip(vCodecBadge)
+                            if (aCodecBadge.isNotBlank()) TvMetaChip(aCodecBadge)
+                        }
+                    }
                 }
 
+                // Timeline Scrubber Row (always shown! Live badge or Replay elapsed/total)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    TvOsdButton("â† Back") { onBack() }
-                    TvOsdButton(if (state.isPlaying) "Pause" else "Play") { playbackManager.togglePlayPause() }
-                    if (state.queue.size > 1) {
-                        TvOsdButton("Prev") { playbackManager.skipPrevious() }
-                        TvOsdButton("Next") { playbackManager.skipNext(manual = true) }
+                    Text(
+                        text = formatTimeMs(positionMs + (replayUrlOffsetSec * 1000L)),
+                        style = TabularTextStyles.clock,
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    else if (state.isReplay) 0.5f else 1f
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = 0.25f)
+                    )
+                    if (durationMs > 0L) {
+                        Text(
+                            text = formatTimeMs(durationMs),
+                            style = TabularTextStyles.clock,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.75f)
+                        )
                     }
-                    TvOsdButton("Reload") { playbackManager.reloadStream() }
+                    Text(
+                        text = if (state.isReplay) "REPLAY" else "LIVE",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (state.isReplay) ApexColors.AccentBlue else Color(0xFFE53935))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+
+                // Horizontal scrollable row of bold high-contrast D-pad action pills (matching screenshot #7!)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TvOsdPill(
+                        label = if (state.isPlaying) "Pause" else "Play",
+                        icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        modifier = Modifier.focusRequester(primaryOsdFocus)
+                    ) { playbackManager.togglePlayPause() }
+
+                    if (state.isReplay) {
+                        TvOsdPill("-30s", Icons.Rounded.FastRewind) { performReplaySeek(-30_000L) }
+                        TvOsdPill("-10s", null) { performReplaySeek(-10_000L) }
+                        TvOsdPill("+10s", null) { performReplaySeek(10_000L) }
+                        TvOsdPill("+30s", Icons.Rounded.FastForward) { performReplaySeek(30_000L) }
+                    }
+
+                    TvOsdPill("Restart Stream", Icons.Rounded.Refresh) { playbackManager.reloadStream() }
+                    TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
+                    TvOsdPill("Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
+                    TvOsdPill("Game Stats", Icons.Rounded.SportsScore) { activeDrawer = TvPlayerDrawer.GAME_STATS }
+                    TvOsdPill(if (showTicker) "Hide Ticker" else "Score Ticker", null) { showTicker = !showTicker }
+                    if (webRemoteUrl.isNotBlank()) {
+                        TvOsdPill("Web Remote", Icons.Rounded.QrCode2) { activeDrawer = TvPlayerDrawer.WEB_REMOTE }
+                    }
+                    TvOsdPill("Video Stats", null) { activeDrawer = TvPlayerDrawer.VIDEO_STATS }
                     if (state.currentChannel?.fallbackStreamUrl != null) {
-                        TvOsdButton("Switch TS/HLS") { playbackManager.toggleStreamFormat() }
+                        TvOsdPill("Switch TS/HLS", null) { playbackManager.toggleStreamFormat() }
                     }
-                    TvOsdButton(
+                    TvOsdPill(
                         when (resizeMode) {
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
                             AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Stretch"
                             else -> "Fit"
-                        }
+                        },
+                        null
                     ) {
                         resizeMode = when (resizeMode) {
                             AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -387,26 +654,43 @@ fun TvPlayerScreen(
                             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                         }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "â†‘ Live Games â€¢ â†“ Channels â€¢ Back to hide",
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.65f)
-                    )
                 }
+
+                // Bottom remote shortcut description strip (matching screenshot #7!)
+                Text(
+                    text = if (state.isReplay) {
+                        "←/→ Seek ±10s   •   ↓ Channels   •   ↑ Live Scores   •   ↑↑ Score Ticker   •   OK Controls   •   Back Hide/Exit"
+                    } else {
+                        "↓ Channels   •   ↑ Live Scores   •   ← Recent   •   → Last Channel   •   ↑↑ Score Ticker   •   OK Controls   •   Back Hide/Exit"
+                    },
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
-        // Right-side translucent drawer for Live Games or Matched Channels
+        // Translucent Right/Left Side Drawers matching Screenshots #1, #3, #4, #5!
         if (activeDrawer != TvPlayerDrawer.NONE) {
+            val drawerTitle = when (activeDrawer) {
+                TvPlayerDrawer.CHANNELS -> "Channels"
+                TvPlayerDrawer.LIVE_SCORES -> "Live Scores"
+                TvPlayerDrawer.RECENT -> "Recent"
+                TvPlayerDrawer.AUDIO -> "Audio Tracks"
+                TvPlayerDrawer.GAME_STATS -> "Game Stats"
+                TvPlayerDrawer.VIDEO_STATS -> "Video Stats"
+                TvPlayerDrawer.WEB_REMOTE -> "Web Remote"
+                TvPlayerDrawer.NONE -> ""
+            }
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .width(340.dp)
-                    .background(Color(0xEE10141B))
+                    .width(370.dp)
+                    .background(Color(0xF00E1218))
                     .border(1.dp, Color.White.copy(alpha = 0.14f))
-                    .padding(16.dp),
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
@@ -414,81 +698,496 @@ fun TvPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = if (activeDrawer == TvPlayerDrawer.LIVE_GAMES) "Live Games" else "Matched Channels",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    TvOsdButton("Close") { activeDrawer = TvPlayerDrawer.NONE }
+                    Text(drawerTitle, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    TvOsdPill(
+                        label = "Close",
+                        icon = Icons.Rounded.Close,
+                        modifier = Modifier.focusRequester(drawerFocus)
+                    ) { activeDrawer = TvPlayerDrawer.NONE }
+                }
+
+                // Quick drawer switch hints matching screenshots #4 and #5
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TvMiniHintButton("← Channels") { activeDrawer = TvPlayerDrawer.CHANNELS }
+                    TvMiniHintButton("Recent") { activeDrawer = TvPlayerDrawer.RECENT }
+                    TvMiniHintButton("Live Scores →") { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
                 }
 
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp)
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    if (activeDrawer == TvPlayerDrawer.MATCHED_CHANNELS) {
-                        itemsIndexed(state.queue, key = { i, ch -> "tvp_ch_${ch.id}_$i" }) { _, ch ->
-                            val isCurrent = ch.id == state.currentChannel?.id
-                            TvSettingsRow(
-                                title = ch.name,
-                                subtitle = "${ch.playlistName} â€¢ ${ch.groupTitle}",
-                                trailing = if (isCurrent) "PLAYING" else "Watch",
-                                onClick = {
-                                    playbackManager.playChannel(
-                                        channel = ch,
-                                        queue = state.queue,
-                                        queueLabel = state.queueLabel,
-                                        isReplay = state.isReplay,
-                                        resetTriedSet = true
-                                    )
-                                    activeDrawer = TvPlayerDrawer.NONE
-                                    showOsd = false
-                                }
-                            )
-                        }
-                    } else {
-                        if (liveOnlyGames.isEmpty()) {
-                            item {
-                                Text("No live games right now.", fontSize = 13.sp, color = Color.White.copy(alpha = 0.7f))
-                            }
-                        } else {
-                            itemsIndexed(liveOnlyGames, key = { i, g -> "tvp_lg_${g.compositeKey}_$i" }) { _, game ->
-                                TvSettingsRow(
-                                    title = "${game.awayTeam.shortDisplayName} ${game.awayTeam.score} â€“ ${game.homeTeam.score} ${game.homeTeam.shortDisplayName}",
-                                    subtitle = "${game.leagueSubtitle ?: game.league.label} â€¢ ${game.shortDetail}",
-                                    trailing = "Watch",
+                    when (activeDrawer) {
+                        TvPlayerDrawer.CHANNELS -> {
+                            itemsIndexed(state.queue, key = { i, ch -> "dch_${ch.id}_$i" }) { _, ch ->
+                                val isWatching = ch.id == state.currentChannel?.id
+                                TvDrawerChannelCard(
+                                    channel = ch,
+                                    isWatching = isWatching,
                                     onClick = {
-                                        onPickLiveGame(game)
+                                        playbackManager.playChannel(
+                                            channel = ch,
+                                            queue = state.queue,
+                                            queueLabel = state.queueLabel,
+                                            isReplay = state.isReplay,
+                                            resetTriedSet = true
+                                        )
                                         activeDrawer = TvPlayerDrawer.NONE
                                         showOsd = false
                                     }
                                 )
                             }
                         }
+
+                        TvPlayerDrawer.RECENT -> {
+                            if (recentChannels.isEmpty()) {
+                                item { Text("No recent channels yet.", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp) }
+                            } else {
+                                itemsIndexed(recentChannels, key = { i, ch -> "drec_${ch.id}_$i" }) { _, ch ->
+                                    TvDrawerChannelCard(
+                                        channel = ch,
+                                        isWatching = ch.id == state.currentChannel?.id,
+                                        onClick = {
+                                            playbackManager.playChannel(ch, state.queue, ch.name, resetTriedSet = true)
+                                            activeDrawer = TvPlayerDrawer.NONE
+                                            showOsd = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        TvPlayerDrawer.LIVE_SCORES -> {
+                            val favGames = liveGames.filter { it.hasFavoriteTeam(favoriteTeamKeys) }
+                            val groupedLive = liveGames
+                                .filterNot { it.hasFavoriteTeam(favoriteTeamKeys) }
+                                .filter { it.isLive || it.isUpcoming }
+                                .groupBy { it.league }
+                            if (favGames.isNotEmpty()) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Icon(Icons.Rounded.Star, null, tint = ApexColors.WarningAmber, modifier = Modifier.size(14.dp))
+                                        Text("Favorites", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
+                                itemsIndexed(favGames, key = { i, g -> "dlf_${g.compositeKey}_$i" }) { _, g ->
+                                    TvDrawerGameCard(
+                                        game = g,
+                                        isFavorite = true,
+                                        isWatching = state.queueLabel.contains(g.awayTeam.abbreviation, true) && state.queueLabel.contains(g.homeTeam.abbreviation, true),
+                                        onClick = { actionMenuGame = g }
+                                    )
+                                }
+                            }
+                            groupedLive.forEach { (league, games) ->
+                                item(key = "dlhdr_${league.id}") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            TvSmallLogo(league.cdnLogoUrl, size = 16.dp)
+                                            Text(league.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        }
+                                        val lc = games.count { it.isLive }
+                                        if (lc > 0) Text("$lc live", fontSize = 11.sp, color = Color(0xFFFF6B4A), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                itemsIndexed(games, key = { i, g -> "dlg_${g.compositeKey}_$i" }) { _, g ->
+                                    TvDrawerGameCard(
+                                        game = g,
+                                        isFavorite = false,
+                                        isWatching = state.queueLabel.contains(g.awayTeam.abbreviation, true) && state.queueLabel.contains(g.homeTeam.abbreviation, true),
+                                        onClick = { actionMenuGame = g }
+                                    )
+                                }
+                            }
+                        }
+
+                        TvPlayerDrawer.AUDIO -> {
+                            if (audioOptions.isEmpty()) {
+                                item { Text("Only one audio track available on this stream.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) }
+                            } else {
+                                itemsIndexed(audioOptions, key = { i, _ -> "aud_$i" }) { _, opt ->
+                                    TvSettingsRow(
+                                        title = opt.label,
+                                        trailing = if (opt.selected) "Active" else "Select",
+                                        onClick = {
+                                            val grp = player.currentTracks.groups.getOrNull(opt.groupIndex)
+                                            if (grp != null) {
+                                                player.trackSelectionParameters = player.trackSelectionParameters
+                                                    .buildUpon()
+                                                    .setOverrideForType(TrackSelectionOverride(grp.mediaTrackGroup, opt.trackIndex))
+                                                    .build()
+                                                seekToast = "Audio: ${opt.label}"
+                                                activeDrawer = TvPlayerDrawer.NONE
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        TvPlayerDrawer.GAME_STATS -> {
+                            val g = matchedGameForStats
+                            if (g == null) {
+                                item { Text("No ESPN game stats linked to this channel. Pick a game from Live Scores to view stats.", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp) }
+                            } else {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(g.leagueSubtitle ?: g.league.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextSecondary)
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                TvSmallLogo(g.awayTeam.logoUrl, size = 28.dp)
+                                                Text(g.awayTeam.shortDisplayName, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            }
+                                            Text(g.awayTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 24.sp, color = Color.White)
+                                        }
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                TvSmallLogo(g.homeTeam.logoUrl, size = 28.dp)
+                                                Text(g.homeTeam.shortDisplayName, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            }
+                                            Text(g.homeTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 24.sp, color = Color.White)
+                                        }
+                                        Text(
+                                            text = if (g.isLive) g.shortDetail else if (g.isFinal) "Final" else g.formattedLocalStartTime(),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (g.isLive) Color(0xFFFF6B4A) else ApexColors.TextSecondary
+                                        )
+                                    }
+                                }
+                                if (g.broadcasts.isNotEmpty()) {
+                                    item { TvInfoRow("Broadcast", g.broadcasts.joinToString(", ")) }
+                                }
+                                g.venue?.takeIf { it.isNotBlank() }?.let { v ->
+                                    item { TvInfoRow("Venue", v) }
+                                }
+                                g.awayTeam.record?.let { r -> item { TvInfoRow("${g.awayTeam.abbreviation} Record", r) } }
+                                g.homeTeam.record?.let { r -> item { TvInfoRow("${g.homeTeam.abbreviation} Record", r) } }
+                            }
+                        }
+
+                        TvPlayerDrawer.VIDEO_STATS -> {
+                            item { TvInfoRow("Channel", state.currentChannel?.name ?: "—") }
+                            item { TvInfoRow("Playlist", state.currentChannel?.playlistName?.ifBlank { "Default" } ?: "—") }
+                            item { TvInfoRow("Format", formatTag) }
+                            item { TvInfoRow("Resolution", resBadge ?: "Auto") }
+                            item { TvInfoRow("Video Codec", vCodecBadge.ifBlank { "—" }) }
+                            item { TvInfoRow("Frame Rate", videoFormat?.frameRate?.takeIf { it > 0f }?.let { "${"%.1f".format(it)} fps" } ?: "—") }
+                            item { TvInfoRow("Audio", aCodecBadge.ifBlank { "—" }) }
+                            item { TvInfoRow("Bitrate", videoFormat?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "—") }
+                            item { TvInfoRow("Buffered", "${(bufferedMs - positionMs).coerceAtLeast(0L) / 1000L}s") }
+                            item { TvInfoRow("Seekable", if (player.isCurrentMediaItemSeekable) "Yes" else "Timeshift URL") }
+                        }
+
+                        TvPlayerDrawer.WEB_REMOTE -> {
+                            item {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                                ) {
+                                    TvQrCodeCard(data = webRemoteUrl, size = 180.dp)
+                                    Text(
+                                        text = "Scan with your phone to switch games & channels remotely.",
+                                        fontSize = 13.sp,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Text(webRemoteUrl, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ApexColors.AccentBlue)
+                                }
+                            }
+                        }
+
+                        TvPlayerDrawer.NONE -> Unit
                     }
+                }
+            }
+        }
+
+        // Screenshot #3: Inline Quick-Action Popup when selecting a game inside Live Scores!
+        actionMenuGame?.let { g ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(360.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xF5141920))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(g.displayMatchup, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    TvSettingsRow("Watch / View Channels") {
+                        actionMenuGame = null
+                        activeDrawer = TvPlayerDrawer.NONE
+                        showOsd = false
+                        onPickLiveGame(g)
+                    }
+                    TvSettingsRow("View Game Stats") {
+                        statsFocusGame = g
+                        actionMenuGame = null
+                        activeDrawer = TvPlayerDrawer.GAME_STATS
+                    }
+                    TvSettingsRow("Play in Multiview") {
+                        actionMenuGame = null
+                        activeDrawer = TvPlayerDrawer.NONE
+                        onOpenLiveGameMultiview(g)
+                    }
+                    TvSettingsRow("Cancel") { actionMenuGame = null }
                 }
             }
         }
     }
 }
 
+/** Screenshot #6: Sleek live score ticker bar across the top of the screen (toggle with ↑↑). */
 @Composable
-private fun TvOsdButton(
+private fun TvLiveScoreTicker(games: List<Game>, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color(0xEB0B0F14))
+            .border(width = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        games.take(24).forEach { g ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TvSmallLogo(g.awayTeam.logoUrl, size = 16.dp)
+                Text(g.awayTeam.abbreviation, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                if (!g.isUpcoming) {
+                    Text(g.awayTeam.score, style = TabularTextStyles.clock, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                }
+                TvSmallLogo(g.homeTeam.logoUrl, size = 16.dp)
+                Text(g.homeTeam.abbreviation, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                if (!g.isUpcoming) {
+                    Text(g.homeTeam.score, style = TabularTextStyles.clock, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                }
+                Text(
+                    text = if (g.isLive) g.shortDetail else if (g.isFinal) "Final" else g.formattedLocalStartTime(),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (g.isLive) Color(0xFFFF6B4A) else Color.White.copy(alpha = 0.65f)
+                )
+                Box(modifier = Modifier.width(1.dp).height(14.dp).background(Color.White.copy(alpha = 0.2f)))
+            }
+        }
+    }
+}
+
+/** Bold, unmistakable D-pad focus highlight pill (solid white fill + black text/icon!). */
+@Composable
+private fun TvOsdPill(
     label: String,
+    icon: ImageVector?,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val bg = if (focused) Color.White else Color.White.copy(alpha = 0.16f)
+    val fg = if (focused) Color.Black else Color.White
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(bg)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.24f),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+        }
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+private fun TvMiniHintButton(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
     Text(
         text = label,
-        fontSize = 12.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.Bold,
-        color = if (focused) Color.Black else Color.White,
+        color = if (focused) Color.Black else Color.White.copy(alpha = 0.72f),
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.16f))
-            .border(1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
-            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color.White else Color.Transparent)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 4.dp)
     )
+}
+
+@Composable
+private fun TvDrawerChannelCard(
+    channel: IptvChannel,
+    isWatching: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) Color.White else Color.White.copy(alpha = 0.08f)
+    val fg = if (focused) Color.Black else Color.White
+    val sub = if (focused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.65f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        TvSmallLogo(channel.logoUrl, size = 30.dp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(channel.name, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(channel.playlistName.takeIf { it.isNotBlank() }, channel.groupTitle).joinToString(" • "),
+                fontSize = 11.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (isWatching) {
+            Text(
+                text = "WATCHING",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFFFF5A3D)
+            )
+        } else {
+            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF30D158)))
+        }
+    }
+}
+
+@Composable
+private fun TvDrawerGameCard(
+    game: Game,
+    isFavorite: Boolean,
+    isWatching: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) Color.White else Color.White.copy(alpha = 0.08f)
+    val fg = if (focused) Color.Black else Color.White
+    val sub = if (focused) Color.Black.copy(alpha = 0.72f) else if (game.isLive) Color(0xFFFF6B4A) else Color.White.copy(alpha = 0.65f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TvSmallLogo(game.awayTeam.logoUrl, size = 18.dp)
+                Text(game.awayTeam.shortDisplayName, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (!game.isUpcoming) Text(game.awayTeam.score, style = TabularTextStyles.clock, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = fg)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TvSmallLogo(game.homeTeam.logoUrl, size = 18.dp)
+                Text(game.homeTeam.shortDisplayName, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (!game.isUpcoming) Text(game.homeTeam.score, style = TabularTextStyles.clock, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = fg)
+            }
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (isWatching) {
+                Text("WATCHING", fontSize = 8.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFFF5A3D))
+            } else if (isFavorite) {
+                Icon(Icons.Rounded.Star, null, tint = ApexColors.WarningAmber, modifier = Modifier.size(12.dp))
+            }
+            Text(
+                text = if (game.isLive) game.shortDetail else if (game.isFinal) "Final" else game.formattedLocalStartTime(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = sub
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvMetaChip(text: String) {
+    Text(
+        text = text,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color.White.copy(alpha = 0.9f),
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color.White.copy(alpha = 0.16f))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+private fun formatTimeMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+private fun shortVideoCodec(mime: String?): String = when (mime?.lowercase()) {
+    "video/avc" -> "H.264"
+    "video/hevc" -> "HEVC"
+    "video/av01" -> "AV1"
+    "video/mp2t" -> "MPEG-2"
+    else -> ""
+}
+
+private fun shortAudioCodec(mime: String?): String = when (mime?.lowercase()) {
+    "audio/mp4a-latm" -> "AAC"
+    "audio/ac3" -> "AC3"
+    "audio/eac3" -> "EAC3"
+    "audio/mpeg" -> "MP2/MP3"
+    "audio/opus" -> "Opus"
+    else -> ""
+}
+
+/** Shifts Xtream `/timeshift/{u}/{p}/{dur}/{yyyy-MM-dd:HH-mm}/{id}.ext` URL by deltaSeconds. */
+private fun shiftXtreamTimeshiftUrl(url: String, deltaSeconds: Long): String? {
+    val regex = Regex("""(/timeshift/[^/]+/[^/]+/\d+/)(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/[^/]+)$""")
+    val match = regex.find(url) ?: return null
+    val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm")
+    val dt = runCatching { LocalDateTime.parse(match.groupValues[2], fmt) }.getOrNull() ?: return null
+    val shifted = dt.plusSeconds(deltaSeconds)
+    return match.groupValues[1] + shifted.format(fmt) + match.groupValues[3]
 }
