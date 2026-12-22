@@ -30,6 +30,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -317,7 +319,7 @@ fun PlayerScreen(
                         val deltaMs = if (offset.x < size.width / 2f) -10_000L else 10_000L
                         val nextPos = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
                         exoPlayer.seekTo(nextPos)
-                        gestureHudText = if (deltaMs < 0) "âˆ’10s" else "+10s"
+                        gestureHudText = if (deltaMs < 0) "−10s" else "+10s"
                     }
                 )
             }
@@ -388,7 +390,7 @@ fun PlayerScreen(
         if (showStats && channel != null) {
             val videoFormat = exoPlayer.videoFormat
             val resLabel = if (videoFormat != null && videoFormat.width > 0) {
-                "${videoFormat.width}Ã—${videoFormat.height}"
+                "${videoFormat.width}×${videoFormat.height}"
             } else "Pending"
             val qLabel = when {
                 (videoFormat?.height ?: 0) >= 2000 -> "4K"
@@ -397,7 +399,7 @@ fun PlayerScreen(
                 (videoFormat?.height ?: 0) > 0 -> "SD"
                 else -> currentFormatLabel
             }
-            val fps = videoFormat?.frameRate?.takeIf { it > 0 }?.let { "${it.toInt()} fps" } ?: "â€”"
+            val fps = videoFormat?.frameRate?.takeIf { it > 0 }?.let { "${it.toInt()} fps" } ?: "—"
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -410,7 +412,7 @@ fun PlayerScreen(
             ) {
                 Text("STREAM STATS", color = Color(0xFF30D158), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Text("Quality: $qLabel ($resLabel @ $fps)", color = Color.White, fontSize = 12.sp)
-                Text("Playlist: ${channel.playlistName.ifBlank { "IPTV" }} â€¢ $currentFormatLabel", color = Color(0xFFAEAEB2), fontSize = 11.sp)
+                Text("Playlist: ${channel.playlistName.ifBlank { "IPTV" }} • $currentFormatLabel", color = Color(0xFFAEAEB2), fontSize = 11.sp)
             }
         }
 
@@ -526,7 +528,7 @@ fun PlayerScreen(
 
                     Spacer(modifier = Modifier.width(10.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = channel?.name ?: "Live Channel",
                             color = Color.White,
@@ -537,47 +539,27 @@ fun PlayerScreen(
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (state.isReplay) {
-                                Text(
-                                    text = "REPLAY",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFFD60A),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0x33FFD60A))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            } else {
-                                LiveBadge()
-                            }
-                            Text(
-                                text = currentFormatLabel,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFD1D1D6),
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.16f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.isReplay) Color(0xFFFFD60A) else Color(0xFFFF3B30))
                             )
-                            // Prominent Playlist Source Badge
-                            if (!channel?.playlistName.isNullOrBlank()) {
-                                Text(
-                                    text = channel!!.playlistName,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF60A5FA),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0x3338BDF8))
-                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
+                            val caption = listOfNotNull(
+                                if (state.isReplay) "REPLAY" else "LIVE",
+                                channel?.playlistName?.takeIf { it.isNotBlank() },
+                                currentFormatLabel
+                            ).joinToString(" • ")
+                            Text(
+                                text = caption,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFD1D1D6),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -679,59 +661,84 @@ fun PlayerScreen(
                     }
                 }
 
-                // Bottom Controls (includes full Scrubber + -10s/+30s skip for Replays & seekable streams!)
+                // Floating Bottom Glass Dock (scrubber w/ floating preview bubble + balanced icon-first bar)
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))))
-                        .safeDrawingPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
                         .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .safeDrawingPadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xDE0B0E14))
+                        .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     val showScrubber = state.isReplay || (durationMs > 30_000L && exoPlayer.isCurrentMediaItemSeekable)
                     if (showScrubber) {
                         val effectiveDuration = durationMs.coerceAtLeast(1L)
                         val sliderValue = if (isDraggingScrubber) dragFraction
                         else (positionMs.toFloat() / effectiveDuration.toFloat()).coerceIn(0f, 1f)
+                        val previewMs = if (isDraggingScrubber) (dragFraction * effectiveDuration).toLong() else positionMs
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             IconButton(
                                 onClick = { playbackManager.seekBy(-10_000L); interactionTick++ },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Rounded.Replay10, "Back 10s", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.Replay10, "Back 10s", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                             Text(
-                                text = formatDurationMs(if (isDraggingScrubber) (dragFraction * effectiveDuration).toLong() else positionMs),
+                                text = formatDurationMs(previewMs),
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            Slider(
-                                value = sliderValue,
-                                onValueChange = { frac ->
-                                    isDraggingScrubber = true
-                                    dragFraction = frac
-                                    interactionTick++
-                                },
-                                onValueChangeFinished = {
-                                    val targetMs = (dragFraction * effectiveDuration).toLong()
-                                    playbackManager.seekTo(targetMs)
-                                    positionMs = targetMs
-                                    isDraggingScrubber = false
-                                    interactionTick++
-                                },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Color(0xFFFF3B30),
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
+                            BoxWithConstraints(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Slider(
+                                    value = sliderValue,
+                                    onValueChange = { frac ->
+                                        isDraggingScrubber = true
+                                        dragFraction = frac
+                                        interactionTick++
+                                    },
+                                    onValueChangeFinished = {
+                                        val targetMs = (dragFraction * effectiveDuration).toLong()
+                                        playbackManager.seekTo(targetMs)
+                                        positionMs = targetMs
+                                        isDraggingScrubber = false
+                                        interactionTick++
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color(0xFFFF3B30),
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (isDraggingScrubber) {
+                                    val bubbleOffset = ((maxWidth - 62.dp) * sliderValue).coerceAtLeast(0.dp)
+                                    Text(
+                                        text = formatDurationMs(previewMs),
+                                        color = Color.Black,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .offset(x = bubbleOffset, y = (-24).dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(Color.White)
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = if (durationMs > 0L) formatDurationMs(durationMs) else "--:--",
                                 color = Color(0xFFAEAEB2),
@@ -740,12 +747,12 @@ fun PlayerScreen(
                             )
                             IconButton(
                                 onClick = { playbackManager.seekBy(30_000L); interactionTick++ },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Rounded.Forward30, "Forward 30s", tint = Color.White, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Rounded.Forward30, "Forward 30s", tint = Color.White, modifier = Modifier.size(20.dp))
                             }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
 
                     Row(
@@ -753,20 +760,44 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BottomPill(Icons.Rounded.Refresh, "Reload") {
-                            playbackManager.reloadStream()
-                            interactionTick++
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { playbackManager.reloadStream(); interactionTick++ },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Icon(Icons.Rounded.Refresh, "Reload", tint = Color.White, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
+                                onClick = { onOpenMultiview(channel); interactionTick++ },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Icon(Icons.Rounded.GridView, "Multiview", tint = Color.White, modifier = Modifier.size(19.dp))
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             BottomPill(Icons.Rounded.AspectRatio, resizeModes[resizeModeIndex].second) {
                                 resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
                                 interactionTick++
                             }
-                            BottomPill(Icons.Rounded.ScreenRotation, "Rotate") {
-                                val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                                activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                interactionTick++
+                            IconButton(
+                                onClick = {
+                                    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                                    activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                    else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    interactionTick++
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Icon(Icons.Rounded.ScreenRotation, "Rotate", tint = Color.White, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
@@ -1123,7 +1154,7 @@ fun PlayerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${game.leagueSubtitle ?: game.league.label} â€¢ ${game.shortDetail.ifBlank { "Live" }}",
+                                        text = "${game.leagueSubtitle ?: game.league.label} • ${game.shortDetail.ifBlank { "Live" }}",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFFF453A),
@@ -1133,7 +1164,7 @@ fun PlayerScreen(
                                     if (best != null) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(
-                                                text = "â–¶ ${best.matchedBroadcast}",
+                                                text = "▶ ${best.matchedBroadcast}",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFF30D158),

@@ -4,6 +4,10 @@ import android.net.Uri
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,12 +42,16 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SportsScore
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -104,7 +114,8 @@ private enum class TvPlayerDrawer {
     AUDIO,
     GAME_STATS,
     VIDEO_STATS,
-    WEB_REMOTE
+    WEB_REMOTE,
+    MORE
 }
 
 private data class AudioTrackOption(
@@ -158,6 +169,7 @@ fun TvPlayerScreen(
     var wasDrawerOpen by remember { mutableStateOf(TvPlayerDrawer.NONE) }
     var seekBarFocused by remember { mutableStateOf(false) }
     var pendingSeekMs by remember { mutableLongStateOf(-1L) }
+    var pendingSeekLabel by remember { mutableStateOf("") }
     var consecutiveSeekCount by remember { mutableLongStateOf(0L) }
     var lastSeekKeyMs by remember { mutableLongStateOf(0L) }
 
@@ -288,6 +300,7 @@ fun TvPlayerScreen(
             }
         }
         pendingSeekMs = -1L
+        pendingSeekLabel = ""
         consecutiveSeekCount = 0L
     }
 
@@ -304,7 +317,7 @@ fun TvPlayerScreen(
         val next = (base + direction * stepMs).coerceAtLeast(0L)
         pendingSeekMs = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
         val sign = if (direction > 0) "+" else "-"
-        seekToast = "${formatTimeMs(pendingSeekMs)} ($sign${stepMs / 1000}s)"
+        pendingSeekLabel = "$sign${stepMs / 1000}s"
         showOsd = true
         interactionTick++
     }
@@ -564,194 +577,284 @@ fun TvPlayerScreen(
             }
         }
 
-        // Screenshot #7: Sleek bottom OSD with metadata chips, timeline bar, highlighted action pills & FULL shortcut legend!
-        if (showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-            Column(
+        // Floating glass-dock OSD with 2-tier controls, team-tinted accent, buffered seek bar & keycap hints
+        val fpsLabel = videoFormat?.frameRate?.takeIf { it > 0f }?.let { "${it.toInt()}fps" }
+        val qualityTier = when {
+            (videoFormat?.height ?: 0) >= 2000 -> "4K"
+            (videoFormat?.height ?: 0) >= 1000 -> "FHD"
+            (videoFormat?.height ?: 0) >= 700 -> "HD"
+            (videoFormat?.height ?: 0) > 0 -> "SD"
+            else -> null
+        }
+        val metaLine = remember(state.currentChannel, formatTag, resBadge, fpsLabel, vCodecBadge, aCodecBadge) {
+            listOfNotNull(
+                state.currentChannel?.name,
+                state.currentChannel?.playlistName?.takeIf { it.isNotBlank() },
+                resBadge,
+                fpsLabel,
+                vCodecBadge.takeIf { it.isNotBlank() },
+                aCodecBadge.takeIf { it.isNotBlank() },
+                formatTag
+            ).joinToString(" • ")
+        }
+        val teamAccentColor = remember(matchedGameForStats) {
+            parseTeamHex(matchedGameForStats?.homeTeam?.colorHex)
+                ?: parseTeamHex(matchedGameForStats?.awayTeam?.colorHex)
+                ?: Color.White
+        }
+
+        AnimatedVisibility(
+            visible = showOsd && activeDrawer == TvPlayerDrawer.NONE,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 18.dp)
+        ) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomStart)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xE60B0E14))
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color(0xCC070A0F), Color(0xF005070A))
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                teamAccentColor.copy(alpha = if (matchedGameForStats != null) 0.14f else 0f),
+                                Color.Transparent
+                            )
                         )
                     )
-                    .padding(horizontal = 26.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 22.dp, vertical = 16.dp)
             ) {
-                // Header: White channel pill + Event Title + Subtitle + Quality/Codec badges
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Header: Channel pill | Title + single dot-separated metadata line | Clean LIVE/REPLAY + Tier on right
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = channelBadge,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.Black
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = state.queueLabel.ifBlank { state.currentChannel?.name ?: "Live TV" },
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White)
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = listOfNotNull(
-                                    state.currentChannel?.name,
-                                    state.currentChannel?.playlistName?.takeIf { it.isNotBlank() }
-                                ).joinToString(" • "),
-                                fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.78f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                text = channelBadge,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.Black
                             )
-                            TvMetaChip(formatTag)
-                            resBadge?.let { TvMetaChip(it) }
-                            if (vCodecBadge.isNotBlank()) TvMetaChip(vCodecBadge)
-                            if (aCodecBadge.isNotBlank()) TvMetaChip(aCodecBadge)
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = state.queueLabel.ifBlank { state.currentChannel?.name ?: "Live TV" },
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = metaLine,
+                                fontSize = 12.sp,
+                                color = Color(0xFFAEAEB2),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            qualityTier?.let { TvMetaChip(it) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (state.isReplay) Color.White.copy(alpha = 0.14f) else Color(0x33FF3B30))
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                if (!state.isReplay) {
+                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFFF3B30)))
+                                }
+                                Text(
+                                    text = if (state.isReplay) "REPLAY" else "LIVE",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (state.isReplay) Color.White else Color(0xFFFF5E54)
+                                )
+                            }
                         }
                     }
-                }
 
-                // Focusable Seek Bar Row (highlight with Up from OSD buttons, hold/tap Left/Right for fast scrubbing!)
-                val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
-                val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                else if (state.isReplay) 0.5f else 1f
-                val seekBarInteraction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (seekBarFocused) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                        .border(
-                            width = if (seekBarFocused) 1.5.dp else 0.dp,
-                            color = if (seekBarFocused) Color.White else Color.Transparent,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .onFocusChanged { seekBarFocused = it.isFocused }
-                        .clickable(interactionSource = seekBarInteraction, indication = null) {
-                            if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
-                            else playbackManager.togglePlayPause()
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = formatTimeMs(displayPosMs + (replayUrlOffsetSec * 1000L)),
-                        style = TabularTextStyles.clock,
-                        fontSize = 12.sp,
-                        fontWeight = if (seekBarFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.85f)
-                    )
-                    Box(
+                    // Focusable Seek Bar with Buffered Track, Round Scrubber Thumb & Floating Timestamp Bubble
+                    val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+                    val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    else if (state.isReplay) 0.5f else 1f
+                    val bufferedFraction = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(progress, 1f)
+                    else progress
+                    val seekBarInteraction = remember { MutableInteractionSource() }
+
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(if (seekBarFocused) 12.dp else 6.dp),
-                        contentAlignment = Alignment.CenterStart
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (seekBarFocused) Color.White.copy(alpha = 0.10f) else Color.Transparent)
+                            .border(
+                                width = if (seekBarFocused) 1.5.dp else 0.dp,
+                                color = if (seekBarFocused) Color.White.copy(alpha = 0.85f) else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .onFocusChanged { seekBarFocused = it.isFocused }
+                            .clickable(interactionSource = seekBarInteraction, indication = null) {
+                                if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
+                                else playbackManager.togglePlayPause()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (seekBarFocused) 8.dp else 5.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.25f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progress)
-                                .height(if (seekBarFocused) 8.dp else 5.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (seekBarFocused) Color(0xFFFF3B30) else Color.White)
-                        )
-                    }
-                    if (durationMs > 0L) {
                         Text(
-                            text = formatTimeMs(durationMs),
+                            text = formatTimeMs(displayPosMs + (replayUrlOffsetSec * 1000L)),
                             style = TabularTextStyles.clock,
                             fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.75f)
+                            fontWeight = if (seekBarFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.85f)
+                        )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(if (seekBarFocused) 24.dp else 18.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            val trackWidth = maxWidth
+                            val trackHeight = if (seekBarFocused) 6.dp else 4.dp
+                            val thumbSize = if (seekBarFocused) 16.dp else 11.dp
+                            val thumbOffsetX = ((trackWidth - thumbSize) * progress).coerceAtLeast(0.dp)
+
+                            // Track background
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(trackHeight)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.18f))
+                            )
+                            // Buffered track
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(bufferedFraction)
+                                    .height(trackHeight)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.White.copy(alpha = 0.34f))
+                            )
+                            // Active progress fill
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress)
+                                    .height(trackHeight)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (seekBarFocused || !state.isReplay) Color(0xFFFF3B30) else Color.White)
+                            )
+                            // Visible round thumb
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = thumbOffsetX)
+                                    .size(thumbSize)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(
+                                        width = if (seekBarFocused) 2.dp else 0.dp,
+                                        color = if (seekBarFocused) Color(0xFFFF3B30) else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                            )
+                            // Floating timestamp bubble while scrubbing
+                            if (pendingSeekMs >= 0L) {
+                                val bubbleOffsetX = (thumbOffsetX - 38.dp).coerceIn(0.dp, (trackWidth - 96.dp).coerceAtLeast(0.dp))
+                                Text(
+                                    text = "${formatTimeMs(pendingSeekMs)}  $pendingSeekLabel",
+                                    style = TabularTextStyles.clock,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.Black,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .offset(x = bubbleOffsetX, y = (-32).dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (durationMs > 0L) formatTimeMs(durationMs) else if (state.isReplay) "--:--" else "LIVE",
+                            style = TabularTextStyles.clock,
+                            fontSize = 12.sp,
+                            color = if (!state.isReplay && durationMs == 0L) Color(0xFFFF5E54) else Color(0xFFAEAEB2),
+                            fontWeight = if (!state.isReplay && durationMs == 0L) FontWeight.Bold else FontWeight.Normal
                         )
                     }
-                    Text(
-                        text = if (state.isReplay) (if (seekBarFocused) "SCRUB ◄►" else "REPLAY") else "LIVE",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (state.isReplay) ApexColors.AccentBlue else Color(0xFFE53935))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+
+                    // 2-Tier Symmetrical Controls Row (6 icon+label pills, ZERO horizontal scrolling!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TvOsdPill(
+                            label = if (state.isPlaying) "Pause" else "Play",
+                            icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            modifier = Modifier.focusRequester(primaryOsdFocus)
+                        ) { playbackManager.togglePlayPause() }
+
+                        TvOsdPill("Channels", Icons.Rounded.LiveTv) { activeDrawer = TvPlayerDrawer.CHANNELS }
+                        TvOsdPill("Live Scores", Icons.Rounded.SportsScore) { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
+                        TvOsdPill("Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
+                        TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
+                        TvOsdPill("More", Icons.Rounded.MoreHoriz) { activeDrawer = TvPlayerDrawer.MORE }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        // Minimal contextual keycap shortcut badges
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (state.isReplay) {
+                                TvKeycapHint("▲", "Seek")
+                                TvKeycapHint("▼", "Channels")
+                                TvKeycapHint("▲▲", "Ticker")
+                                TvKeycapHint("Back", "Hide")
+                            } else {
+                                TvKeycapHint("▼", "Channels")
+                                TvKeycapHint("▲", "Scores")
+                                TvKeycapHint("▲▲", "Ticker")
+                                TvKeycapHint("◄", "Recent")
+                            }
+                        }
+                    }
                 }
-
-                // Clean high-contrast D-pad action pills (no -10s/+10s, no Fit/Stretch/Zoom, Restart at the end!)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TvOsdPill(
-                        label = if (state.isPlaying) "Pause" else "Play",
-                        icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        modifier = Modifier.focusRequester(primaryOsdFocus)
-                    ) { playbackManager.togglePlayPause() }
-
-                    if (state.isReplay) {
-                        TvOsdPill("-30s", Icons.Rounded.FastRewind) { performReplaySeek(-30_000L) }
-                        TvOsdPill("+30s", Icons.Rounded.FastForward) { performReplaySeek(30_000L) }
-                    }
-
-                    TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
-                    TvOsdPill("Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
-                    TvOsdPill("Game Stats", Icons.Rounded.SportsScore) { activeDrawer = TvPlayerDrawer.GAME_STATS }
-                    TvOsdPill(if (showTicker) "Hide Ticker" else "Score Ticker", null) { showTicker = !showTicker }
-                    if (webRemoteUrl.isNotBlank()) {
-                        TvOsdPill("Web Remote", Icons.Rounded.QrCode2) { activeDrawer = TvPlayerDrawer.WEB_REMOTE }
-                    }
-                    TvOsdPill("Video Stats", null) { activeDrawer = TvPlayerDrawer.VIDEO_STATS }
-                    if (state.currentChannel?.fallbackStreamUrl != null) {
-                        TvOsdPill("Switch TS/HLS", null) { playbackManager.toggleStreamFormat() }
-                    }
-                    TvOsdPill("Restart", Icons.Rounded.Refresh) { playbackManager.reloadStream() }
-                }
-
-                // Bottom remote shortcut description strip
-                Text(
-                    text = if (state.isReplay) {
-                        "Up to Seek Bar (hold ◄/► fast scrub)   •   ↓ Channels   •   ↑ Live Scores   •   ↑↑ Ticker   •   Back Hide/Exit"
-                    } else {
-                        "↓ Channels   •   ↑ Live Scores   •   ← Recent   •   → Last Channel   •   ↑↑ Ticker   •   OK Controls   •   Back Hide/Exit"
-                    },
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.68f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
 
-        // Translucent Right/Left Side Drawers matching Screenshots #1, #3, #4, #5!
-        if (activeDrawer != TvPlayerDrawer.NONE) {
+        // Translucent Right-Side Tabbed Drawer with subtle alpha fade
+        AnimatedVisibility(
+            visible = activeDrawer != TvPlayerDrawer.NONE,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(384.dp)
+                .padding(top = 18.dp, bottom = 18.dp, end = 18.dp)
+        ) {
             val drawerTitle = when (activeDrawer) {
                 TvPlayerDrawer.CHANNELS -> "Channels"
                 TvPlayerDrawer.LIVE_SCORES -> "Live Scores"
@@ -760,17 +863,17 @@ fun TvPlayerScreen(
                 TvPlayerDrawer.GAME_STATS -> "Game Stats"
                 TvPlayerDrawer.VIDEO_STATS -> "Video Stats"
                 TvPlayerDrawer.WEB_REMOTE -> "Web Remote"
+                TvPlayerDrawer.MORE -> "More Controls"
                 TvPlayerDrawer.NONE -> ""
             }
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(370.dp)
-                    .background(Color(0xF00E1218))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f))
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xEB0B0E14))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
                     .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -785,14 +888,15 @@ fun TvPlayerScreen(
                     ) { activeDrawer = TvPlayerDrawer.NONE }
                 }
 
-                // Quick drawer switch hints matching screenshots #4 and #5
+                // Clean tabbed switcher bar (Channels · Live · Recent · Stats)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    TvMiniHintButton("← Channels") { activeDrawer = TvPlayerDrawer.CHANNELS }
-                    TvMiniHintButton("Recent") { activeDrawer = TvPlayerDrawer.RECENT }
-                    TvMiniHintButton("Live Scores →") { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
+                    TvDrawerTab("Channels", activeDrawer == TvPlayerDrawer.CHANNELS) { activeDrawer = TvPlayerDrawer.CHANNELS }
+                    TvDrawerTab("Live", activeDrawer == TvPlayerDrawer.LIVE_SCORES) { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
+                    TvDrawerTab("Recent", activeDrawer == TvPlayerDrawer.RECENT) { activeDrawer = TvPlayerDrawer.RECENT }
+                    TvDrawerTab("Stats", activeDrawer == TvPlayerDrawer.GAME_STATS) { activeDrawer = TvPlayerDrawer.GAME_STATS }
                 }
 
                 LazyColumn(
@@ -991,6 +1095,52 @@ fun TvPlayerScreen(
                             }
                         }
 
+                        TvPlayerDrawer.MORE -> {
+                            item {
+                                TvSettingsRow("Game Stats", subtitle = "Box score, broadcast & venue", icon = Icons.Rounded.SportsScore) {
+                                    activeDrawer = TvPlayerDrawer.GAME_STATS
+                                }
+                            }
+                            item {
+                                TvSettingsRow(
+                                    title = "Score Ticker",
+                                    subtitle = "Live scoreboard strip along top edge (↑↑)",
+                                    trailing = if (showTicker) "On" else "Off",
+                                    icon = Icons.Rounded.LiveTv
+                                ) {
+                                    showTicker = !showTicker
+                                    activeDrawer = TvPlayerDrawer.NONE
+                                }
+                            }
+                            item {
+                                TvSettingsRow("Video Stats", subtitle = "Resolution, codec, bitrate & buffer", icon = Icons.Rounded.Info) {
+                                    activeDrawer = TvPlayerDrawer.VIDEO_STATS
+                                }
+                            }
+                            if (webRemoteUrl.isNotBlank()) {
+                                item {
+                                    TvSettingsRow("Web Remote", subtitle = "Scan QR to control from phone", icon = Icons.Rounded.QrCode2) {
+                                        activeDrawer = TvPlayerDrawer.WEB_REMOTE
+                                    }
+                                }
+                            }
+                            if (state.currentChannel?.fallbackStreamUrl != null) {
+                                item {
+                                    TvSettingsRow("Switch TS / HLS", subtitle = "Try alternate stream format", icon = Icons.Rounded.SwapHoriz) {
+                                        playbackManager.toggleStreamFormat()
+                                        activeDrawer = TvPlayerDrawer.NONE
+                                    }
+                                }
+                            }
+                            item {
+                                TvSettingsRow("Restart Stream", subtitle = "Reconnect current feed", icon = Icons.Rounded.Refresh) {
+                                    playbackManager.reloadStream()
+                                    activeDrawer = TvPlayerDrawer.NONE
+                                    showOsd = false
+                                }
+                            }
+                        }
+
                         TvPlayerDrawer.NONE -> Unit
                     }
                 }
@@ -1110,6 +1260,64 @@ private fun TvOsdPill(
         }
         Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
     }
+}
+
+@Composable
+private fun TvDrawerTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val bg = when {
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.06f)
+    }
+    val fg = if (focused) Color.Black else if (selected) Color.White else Color.White.copy(alpha = 0.7f)
+    Text(
+        text = label,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = fg,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(1.dp, if (focused) Color.White else if (selected) Color.White.copy(alpha = 0.35f) else Color.Transparent, RoundedCornerShape(10.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun TvKeycapHint(keyLabel: String, actionLabel: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = keyLabel,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            modifier = Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .background(Color.White.copy(alpha = 0.14f))
+                .border(0.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 2.dp)
+        )
+        Text(
+            text = actionLabel,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.65f)
+        )
+    }
+}
+
+private fun parseTeamHex(hex: String?): Color? {
+    val clean = hex?.trim()?.removePrefix("#")?.takeIf { it.length == 6 } ?: return null
+    return runCatching {
+        Color(android.graphics.Color.parseColor("#$clean"))
+    }.getOrNull()
 }
 
 @Composable
