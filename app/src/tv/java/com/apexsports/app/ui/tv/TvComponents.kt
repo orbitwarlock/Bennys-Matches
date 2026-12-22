@@ -286,7 +286,11 @@ private fun TvNavPill(
                     .clip(CircleShape)
                     .background(if (focused) ApexColors.LiveRed else ApexColors.TextPrimary)
             )
-            !leagueLogoUrl.isNullOrBlank() -> TvSmallLogo(logoUrl = leagueLogoUrl, size = 20.dp)
+            !leagueLogoUrl.isNullOrBlank() -> TvSmallLogo(
+                logoUrl = leagueLogoUrl,
+                size = 20.dp,
+                fallbackLabel = badgeText
+            )
             icon != null -> Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
             badgeText != null -> Box(
                 modifier = Modifier
@@ -632,18 +636,41 @@ private fun TvTeamLine(
 }
 
 /**
- * Downsampled 64x64 logo loader — keeps RAM usage minimal on low-end TV boxes.
+ * Downsampled 48x48 RGB_565 logo loader with crisp sport icon fallback
+ * so NO league tile or sidebar pill ever appears blank (even offline or on 404).
  */
 @Composable
-fun TvSmallLogo(logoUrl: String?, size: Dp = 24.dp) {
+fun TvSmallLogo(
+    logoUrl: String?,
+    size: Dp = 24.dp,
+    fallbackIcon: ImageVector? = null,
+    fallbackLabel: String? = null
+) {
     val context = LocalContext.current
-    if (logoUrl.isNullOrBlank()) {
+    var failed by remember(logoUrl) { mutableStateOf(false) }
+    if (logoUrl.isNullOrBlank() || failed) {
         Box(
             modifier = Modifier
                 .size(size)
                 .clip(CircleShape)
-                .background(ApexColors.SecondarySurface.copy(alpha = 0.7f))
-        )
+                .background(ApexColors.SecondarySurface.copy(alpha = 0.85f)),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                fallbackIcon != null -> Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = ApexColors.TextPrimary.copy(alpha = 0.9f),
+                    modifier = Modifier.size(size * 0.6f)
+                )
+                !fallbackLabel.isNullOrBlank() -> Text(
+                    text = fallbackLabel.take(2).uppercase(),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = ApexColors.TextPrimary
+                )
+            }
+        }
     } else {
         val request = remember(logoUrl, context) {
             ImageRequest.Builder(context)
@@ -658,6 +685,7 @@ fun TvSmallLogo(logoUrl: String?, size: Dp = 24.dp) {
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            onError = { failed = true },
             modifier = Modifier.size(size)
         )
     }

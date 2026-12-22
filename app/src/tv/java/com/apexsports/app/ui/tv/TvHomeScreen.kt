@@ -23,6 +23,15 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SportsBaseball
+import androidx.compose.material.icons.rounded.SportsBasketball
+import androidx.compose.material.icons.rounded.SportsFootball
+import androidx.compose.material.icons.rounded.SportsGolf
+import androidx.compose.material.icons.rounded.SportsHockey
+import androidx.compose.material.icons.rounded.SportsMma
+import androidx.compose.material.icons.rounded.SportsMotorsports
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.SportsTennis
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -138,7 +147,7 @@ fun TvHomeScreen(
 
             TvDestination.AllLeagues -> {
                 TvAllLeaguesGrid(
-                    leagues = state.visibleLeagues,
+                    leagues = state.visibleLeagues.filter { it != League.SOCCER_ALL },
                     liveCounts = state.liveCountsByLeague,
                     onPickLeague = { onSelectDestination(TvDestination.LeagueView(it)) }
                 )
@@ -349,29 +358,50 @@ private fun TvAllLeaguesGrid(
                     if (lg != null) {
                         var focused by remember { mutableStateOf(false) }
                         val live = liveCounts[lg] ?: 0
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (focused) ApexColors.TextPrimary else ApexColors.CardSurface.copy(alpha = 0.72f))
                                 .border(1.dp, if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
                                 .tvFocusableClick(onClick = { onPickLeague(lg) }, onFocusedChange = { focused = it })
-                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = lg.label,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+                            val fallbackIcon = when (lg) {
+                                League.NFL, League.NCAAF -> Icons.Rounded.SportsFootball
+                                League.NBA, League.WNBA, League.NCAAM, League.NCAAW -> Icons.Rounded.SportsBasketball
+                                League.MLB -> Icons.Rounded.SportsBaseball
+                                League.NHL -> Icons.Rounded.SportsHockey
+                                League.PGA -> Icons.Rounded.SportsGolf
+                                League.ATP, League.WTA -> Icons.Rounded.SportsTennis
+                                League.UFC, League.BOXING -> Icons.Rounded.SportsMma
+                                League.F1 -> Icons.Rounded.SportsMotorsports
+                                else -> Icons.Rounded.SportsSoccer
+                            }
+                            TvSmallLogo(
+                                logoUrl = lg.cdnLogoUrl,
+                                size = 30.dp,
+                                fallbackIcon = fallbackIcon,
+                                fallbackLabel = lg.label
                             )
-                            Text(
-                                text = if (live > 0) "$live Live" else lg.fullName,
-                                fontSize = 11.sp,
-                                color = if (focused) ApexColors.TrueBlack.copy(alpha = 0.7f)
-                                else if (live > 0) ApexColors.LiveRed else ApexColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = lg.label,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+                                )
+                                Text(
+                                    text = if (live > 0) "$live Live" else lg.fullName,
+                                    fontSize = 11.sp,
+                                    color = if (focused) ApexColors.TrueBlack.copy(alpha = 0.7f)
+                                    else if (live > 0) ApexColors.LiveRed else ApexColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     } else {
                         Spacer(modifier = Modifier.weight(1f))

@@ -38,7 +38,15 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SportsBaseball
+import androidx.compose.material.icons.rounded.SportsBasketball
+import androidx.compose.material.icons.rounded.SportsFootball
+import androidx.compose.material.icons.rounded.SportsGolf
+import androidx.compose.material.icons.rounded.SportsHockey
 import androidx.compose.material.icons.rounded.SportsMma
+import androidx.compose.material.icons.rounded.SportsMotorsports
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.SportsTennis
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
@@ -107,10 +115,9 @@ private enum class TvSettingsSection(val title: String) {
     FAVORITES("Favorite Teams"),
     ADD_TEAM_LEAGUES("Add Team"),
     ADD_TEAM_PICK("Select Teams"),
-    BOXERBOOK("Boxing & Boxerbook"),
     SCORES("Scores"),
     PLAYER("Player"),
-    APIS("APIs & ICKX"),
+    APIS("APIs & Integrations"),
     STORAGE("Storage & Updates"),
     DIAGNOSTICS("Errors & Crash Log")
 }
@@ -163,7 +170,6 @@ fun TvSettingsScreen(
             TvSettingsSection.WEB_REMOTE,
             TvSettingsSection.APPEARANCE,
             TvSettingsSection.LEAGUES,
-            TvSettingsSection.BOXERBOOK,
             TvSettingsSection.FAVORITES,
             TvSettingsSection.SCORES,
             TvSettingsSection.PLAYER,
@@ -459,15 +465,6 @@ fun TvSettingsScreen(
                             onClick = { openHubSection(TvSettingsSection.LEAGUES) }
                         )
                     }
-                    item(key = "hub_boxing") {
-                        TvSettingsRow(
-                            title = "Boxing & Boxerbook",
-                            subtitle = "Open Boxerbook API active (fight dates, times & where_to_watch)",
-                            icon = Icons.Rounded.SportsMma,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.BOXERBOOK)),
-                            onClick = { openHubSection(TvSettingsSection.BOXERBOOK) }
-                        )
-                    }
                     item(key = "hub_favs") {
                         TvSettingsRow(
                             title = "Favorite Teams",
@@ -497,9 +494,9 @@ fun TvSettingsScreen(
                     }
                     item(key = "hub_apis") {
                         TvSettingsRow(
-                            title = "APIs & ICKX",
-                            subtitle = if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX connected (encrypted)"
-                            else "Optional ICKX token & TheSportsDB key",
+                            title = "APIs & Integrations",
+                            subtitle = if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX connected • Boxerbook active"
+                            else "ICKX Sports API & Boxerbook boxing data",
                             icon = Icons.Rounded.Sync,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APIS)),
                             onClick = { openHubSection(TvSettingsSection.APIS) }
@@ -896,7 +893,8 @@ fun TvSettingsScreen(
                             color = ApexColors.TextSecondary
                         )
                     }
-                    itemsIndexed(leagueOrder.chunked(5), key = { i, _ -> "tvlggrid_$i" }) { _, rowLeagues ->
+                    val selectableLeagues = leagueOrder.filter { it != League.SOCCER_ALL && it != League.ALL }
+                    itemsIndexed(selectableLeagues.chunked(5), key = { i, _ -> "tvlggrid_$i" }) { _, rowLeagues ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (i in 0 until 5) {
                                 val lg = rowLeagues.getOrNull(i)
@@ -1019,24 +1017,6 @@ fun TvSettingsScreen(
                     }
                 }
 
-                TvSettingsSection.BOXERBOOK -> {
-                    item {
-                        var status by remember { mutableStateOf("Open Boxerbook API v1 active (no key required)") }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "Boxerbook provides boxing fight dates, UTC start times, undercards, results & where_to_watch channels automatically.",
-                                color = ApexColors.TextSecondary, fontSize = 13.sp
-                            )
-                            TvSettingsRow("Test Boxerbook Connection", subtitle = status) {
-                                scope.launch {
-                                    status = container.supplementarySportsClient.validateBoxerbookApiKey("")
-                                        .getOrElse { "Error: ${it.localizedMessage}" }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Screenshot 5: Scores Settings
                 TvSettingsSection.SCORES -> {
                     item {
@@ -1124,7 +1104,7 @@ fun TvSettingsScreen(
                             mutableStateOf(if (container.secureStorage.getIckxToken().isNotBlank()) "Connected (encrypted)" else "Not configured")
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("ICKX Sports API — $ickxStatus", color = ApexColors.TextSecondary, fontSize = 13.sp)
+                            Text("ICKX Sports API — $ickxStatus", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             OutlinedTextField(
                                 value = ickxInput,
                                 onValueChange = { ickxInput = it },
@@ -1139,6 +1119,22 @@ fun TvSettingsScreen(
                                         onSuccess = { c -> ickxInput = ""; "Connected ($c channels)" },
                                         onFailure = { "Error: ${it.localizedMessage}" }
                                     )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        var bbStatus by remember { mutableStateOf("Open Boxerbook API v1 active (no key required)") }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+                            Text("Boxerbook (Boxing Schedule & Results)", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Provides boxing fight dates, UTC start times, undercards, results & where_to_watch channels automatically.",
+                                color = ApexColors.TextSecondary, fontSize = 12.sp
+                            )
+                            TvSettingsRow("Test Boxerbook Connection", subtitle = bbStatus, icon = Icons.Rounded.SportsMma) {
+                                scope.launch {
+                                    bbStatus = container.supplementarySportsClient.validateBoxerbookApiKey("")
+                                        .getOrElse { "Error: ${it.localizedMessage}" }
                                 }
                             }
                         }
@@ -1425,7 +1421,23 @@ private fun TvLeagueLogoTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            TvSmallLogo(logoUrl = league.cdnLogoUrl, size = 36.dp)
+            val fallbackIcon = when (league) {
+                League.NFL, League.NCAAF -> Icons.Rounded.SportsFootball
+                League.NBA, League.WNBA, League.NCAAM, League.NCAAW -> Icons.Rounded.SportsBasketball
+                League.MLB -> Icons.Rounded.SportsBaseball
+                League.NHL -> Icons.Rounded.SportsHockey
+                League.PGA -> Icons.Rounded.SportsGolf
+                League.ATP, League.WTA -> Icons.Rounded.SportsTennis
+                League.UFC, League.BOXING -> Icons.Rounded.SportsMma
+                League.F1 -> Icons.Rounded.SportsMotorsports
+                else -> Icons.Rounded.SportsSoccer
+            }
+            TvSmallLogo(
+                logoUrl = league.cdnLogoUrl,
+                size = 36.dp,
+                fallbackIcon = fallbackIcon,
+                fallbackLabel = league.label
+            )
             Text(
                 text = league.label,
                 fontSize = 11.sp,

@@ -59,7 +59,7 @@ enum class League(
     INTL_FRIENDLY("intl", "INTL", "International Competitions", "soccer/fifa.friendly", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
     WORLD_CUP("worldcup", "World Cup", "FIFA World Cup", "soccer/fifa.world", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
     EURO("euro", "EURO", "UEFA European Championship", "soccer/uefa.euro", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
-    COPA_AMERICA("copaamerica", "Copa Am.", "Copa AmÃ©rica", "soccer/conmebol.america", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
+    COPA_AMERICA("copaamerica", "Copa Am.", "Copa América", "soccer/conmebol.america", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
     NATIONS_LEAGUE("nations", "UNL", "UEFA Nations League", "soccer/uefa.nations", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
     SOCCER_ALL("soccer_all", "More Soccer", "All ESPN Soccer Leagues", "soccer/all", SportGroup.SOCCER, isSoccer = true, defaultEnabled = false),
 
@@ -81,9 +81,9 @@ enum class League(
             WNBA -> "https://a.espncdn.com/i/teamlogos/leagues/500/wnba.png"
             MLB -> "https://a.espncdn.com/i/teamlogos/leagues/500/mlb.png"
             NHL -> "https://a.espncdn.com/i/teamlogos/leagues/500/nhl.png"
-            NCAAF -> "https://a.espncdn.com/i/teamlogos/ncaa/500/ncaa_football.png"
-            NCAAM -> "https://a.espncdn.com/i/teamlogos/leagues/500/ncaamb.png"
-            NCAAW -> "https://a.espncdn.com/i/teamlogos/leagues/500/ncaawb.png"
+            NCAAF -> "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png"
+            NCAAM -> "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png"
+            NCAAW -> "https://a.espncdn.com/i/teamlogos/leagues/500/ncaa.png"
             EPL -> "https://a.espncdn.com/i/leaguelogos/soccer/500/23.png"
             LALIGA -> "https://a.espncdn.com/i/leaguelogos/soccer/500/15.png"
             LIGAMX -> "https://a.espncdn.com/i/leaguelogos/soccer/500/22.png"
@@ -100,6 +100,7 @@ enum class League(
             COPA_DEL_REY -> "https://a.espncdn.com/i/leaguelogos/soccer/500/80.png"
             DFB_POKAL -> "https://a.espncdn.com/i/leaguelogos/soccer/500/2061.png"
             COPPA_ITALIA -> "https://a.espncdn.com/i/leaguelogos/soccer/500/2192.png"
+            INTL_FRIENDLY -> "https://a.espncdn.com/i/leaguelogos/soccer/500/4.png"
             WORLD_CUP -> "https://a.espncdn.com/i/leaguelogos/soccer/500/4.png"
             EURO -> "https://a.espncdn.com/i/leaguelogos/soccer/500/186.png"
             COPA_AMERICA -> "https://a.espncdn.com/i/leaguelogos/soccer/500/83.png"
@@ -114,8 +115,10 @@ enum class League(
 
     companion object {
         val concreteLeagues: List<League> = entries.filter { it != ALL }
+        /** Real selectable leagues for UI grids & sidebars (excludes aggregate "More Soccer" endpoint). */
+        val selectableLeagues: List<League> = concreteLeagues.filter { it != SOCCER_ALL }
         val defaultEnabledIds: Set<String> = concreteLeagues.filter { it.defaultEnabled }.map { it.id }.toSet()
-        val soccerLeagues: List<League> = concreteLeagues.filter { it.isSoccer }
+        val soccerLeagues: List<League> = concreteLeagues.filter { it.isSoccer && it != SOCCER_ALL }
 
         fun fromId(id: String): League? = entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
     }

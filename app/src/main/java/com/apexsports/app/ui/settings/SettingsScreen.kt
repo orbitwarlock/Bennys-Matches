@@ -48,7 +48,16 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SportsBaseball
+import androidx.compose.material.icons.rounded.SportsBasketball
+import androidx.compose.material.icons.rounded.SportsFootball
+import androidx.compose.material.icons.rounded.SportsGolf
+import androidx.compose.material.icons.rounded.SportsHockey
+import androidx.compose.material.icons.rounded.SportsMma
+import androidx.compose.material.icons.rounded.SportsMotorsports
 import androidx.compose.material.icons.rounded.SportsScore
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.SportsTennis
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Visibility
@@ -102,6 +111,8 @@ import com.apexsports.app.domain.model.StreamFormat
 import com.apexsports.app.domain.model.TeamInfo
 import com.apexsports.app.ui.components.BennysBrandIcon
 import com.apexsports.app.ui.components.TeamLogo
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 import com.apexsports.app.ui.theme.ApexColors
 import com.apexsports.app.ui.theme.ApexPalettes
@@ -170,7 +181,7 @@ fun SettingsScreen(
                         Text("Settings", style = MaterialTheme.typography.displayLarge)
                     }
                     Text(
-                        "Organized by category â€¢ Tap any section to configure",
+                        "Organized by category • Tap any section to configure",
                         style = MaterialTheme.typography.labelSmall,
                         color = ApexColors.TextSecondary
                     )
@@ -221,7 +232,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = importProgress.label.ifBlank { "Updatingâ€¦" },
+                            text = importProgress.label.ifBlank { "Updating…" },
                             style = MaterialTheme.typography.titleSmall,
                             color = ApexColors.TextPrimary,
                             maxLines = 1,
@@ -307,12 +318,12 @@ fun SettingsScreen(
 
             val summaries = mapOf(
                 SettingsCategory.PLAYLISTS to if (state.playlists.isEmpty()) "Add Xtream Codes or M3U playlist"
-                else "${state.playlists.size} playlists â€¢ $totalChannels active channels",
-                SettingsCategory.LEAGUES to "$visibleLeagueCount leagues visible â€¢ reorder & hide",
+                else "${state.playlists.size} playlists • $totalChannels active channels",
+                SettingsCategory.LEAGUES to "$visibleLeagueCount leagues visible • reorder & hide",
                 SettingsCategory.FAVORITES to if (state.favoriteTeams.isEmpty()) "Browse & follow teams across leagues"
-                else "${state.favoriteTeams.size} followed teams â€¢ tap to add more",
-                SettingsCategory.PLAYBACK to "Region ${state.preferredRegion.label} â€¢ Failover ${if (state.autoFailoverEnabled) "${state.stallTimeoutSeconds}s" else "Off"} â€¢ ${state.preferredStreamFormat.label}",
-                SettingsCategory.APPEARANCE to "${state.appTheme.label} theme â€¢ Spoiler protection",
+                else "${state.favoriteTeams.size} followed teams • tap to add more",
+                SettingsCategory.PLAYBACK to "Region ${state.preferredRegion.label} • Failover ${if (state.autoFailoverEnabled) "${state.stallTimeoutSeconds}s" else "Off"} • ${state.preferredStreamFormat.label}",
+                SettingsCategory.APPEARANCE to "${state.appTheme.label} theme • Spoiler protection",
                 SettingsCategory.INTEGRATIONS to "ICKX API, Home widget, Backup & Android TV",
                 SettingsCategory.SYSTEM to "Cache sizes, redacted logs & OTA updates"
             )
@@ -565,12 +576,17 @@ fun SettingsScreen(
                                 )
                             }
                         ) {
-                            state.leagueOrder.forEachIndexed { index, league ->
+                            val selectableLeagues = remember(state.leagueOrder) {
+                                state.leagueOrder.filter { it != League.SOCCER_ALL }
+                            }
+                            selectableLeagues.forEachIndexed { index, league ->
                                 val isVisible = league !in state.hiddenLeagues
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    LeagueLogoIcon(league = league, size = 28.dp)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = league.label,
@@ -583,8 +599,8 @@ fun SettingsScreen(
                                     IconButton(onClick = { viewModel.moveLeagueUp(league) }, enabled = index > 0, modifier = Modifier.size(34.dp)) {
                                         Icon(Icons.Rounded.ArrowUpward, "Move up", tint = if (index > 0) ApexColors.TextPrimary else ApexColors.TextTertiary.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
                                     }
-                                    IconButton(onClick = { viewModel.moveLeagueDown(league) }, enabled = index < state.leagueOrder.lastIndex, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (index < state.leagueOrder.lastIndex) ApexColors.TextPrimary else ApexColors.TextTertiary.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+                                    IconButton(onClick = { viewModel.moveLeagueDown(league) }, enabled = index < selectableLeagues.lastIndex, modifier = Modifier.size(34.dp)) {
+                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (index < selectableLeagues.lastIndex) ApexColors.TextPrimary else ApexColors.TextTertiary.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
                                     }
                                     Switch(
                                         checked = isVisible,
@@ -597,7 +613,7 @@ fun SettingsScreen(
                                         )
                                     )
                                 }
-                                if (index < state.leagueOrder.lastIndex) {
+                                if (index < selectableLeagues.lastIndex) {
                                     HorizontalDivider(thickness = 0.5.dp, color = ApexColors.HairlineBorder)
                                 }
                             }
@@ -690,7 +706,7 @@ fun SettingsScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Channel Learning & Health", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ApexColors.TextPrimary)
-                                    Text("${state.pinnedChannelCount} pinned â€¢ ${state.trackedHealthCount} health scores", style = MaterialTheme.typography.labelSmall, color = ApexColors.TextSecondary)
+                                    Text("${state.pinnedChannelCount} pinned • ${state.trackedHealthCount} health scores", style = MaterialTheme.typography.labelSmall, color = ApexColors.TextSecondary)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedButton(onClick = viewModel::clearPinnedChannels, enabled = state.pinnedChannelCount > 0, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(34.dp)) {
@@ -811,7 +827,7 @@ private fun AddFavoriteTeamsCard(
             League.NFL, League.NBA, League.MLB, League.NHL,
             League.EPL, League.LALIGA, League.LIGAMX, League.MLS,
             League.EFL_CHAMP, League.UCL, League.BUNDESLIGA,
-            League.SERIEA, League.LIGUE1, League.NCAAF, League.NCAAM, League.WNBA
+            League.SERIEA, League.LIGUE1, League.NCAAF, League.NCAAM, League.NCAAW, League.WNBA
         )
     }
     var selectedLeague by remember { mutableStateOf(League.NFL) }
@@ -844,7 +860,7 @@ private fun AddFavoriteTeamsCard(
         ) {
             items(browseableLeagues, key = { it.id }) { lg ->
                 val sel = lg == selectedLeague
-                Box(
+                Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (sel) ApexColors.TextPrimary else ApexColors.TrueBlack)
@@ -853,8 +869,11 @@ private fun AddFavoriteTeamsCard(
                             selectedLeague = lg
                             searchQuery = ""
                         }
-                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    LeagueLogoIcon(league = lg, size = 18.dp)
                     Text(
                         text = lg.label,
                         fontSize = 12.sp,
@@ -868,7 +887,7 @@ private fun AddFavoriteTeamsCard(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search ${selectedLeague.label} teamsâ€¦", color = ApexColors.TextTertiary, fontSize = 13.sp) },
+            placeholder = { Text("Search ${selectedLeague.label} teams…", color = ApexColors.TextTertiary, fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = ApexColors.TextSecondary, modifier = Modifier.size(18.dp)) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
@@ -923,7 +942,7 @@ private fun AddFavoriteTeamsCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${selectedLeague.label} â€¢ ${team.abbreviation}",
+                                text = "${selectedLeague.label} • ${team.abbreviation}",
                                 fontSize = 11.sp,
                                 color = ApexColors.TextSecondary
                             )
@@ -1029,7 +1048,7 @@ private fun PlaylistRowCard(
                     add("${profile.categoryCount} grp")
                     if (profile.epgCoveragePercent > 0) add("EPG ${profile.epgCoveragePercent}%")
                     profile.expiresAt?.let { add("Exp $it") }
-                }.joinToString(" â€¢ ")
+                }.joinToString(" • ")
                 Text(meta, style = MaterialTheme.typography.labelSmall, color = ApexColors.TextSecondary)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1074,6 +1093,57 @@ private fun PlaylistRowCard(
                 Text("Remove", fontSize = 12.sp, color = ApexColors.LiveRed)
             }
         }
+    }
+}
+
+@Composable
+private fun LeagueLogoIcon(
+    league: League,
+    size: androidx.compose.ui.unit.Dp
+) {
+    val context = LocalContext.current
+    val logoUrl = league.cdnLogoUrl
+    var failed by remember(logoUrl) { mutableStateOf(false) }
+    val fallbackIcon = when (league) {
+        League.NFL, League.NCAAF -> Icons.Rounded.SportsFootball
+        League.NBA, League.WNBA, League.NCAAM, League.NCAAW -> Icons.Rounded.SportsBasketball
+        League.MLB -> Icons.Rounded.SportsBaseball
+        League.NHL -> Icons.Rounded.SportsHockey
+        League.PGA -> Icons.Rounded.SportsGolf
+        League.ATP, League.WTA -> Icons.Rounded.SportsTennis
+        League.UFC, League.BOXING -> Icons.Rounded.SportsMma
+        League.F1 -> Icons.Rounded.SportsMotorsports
+        else -> Icons.Rounded.SportsSoccer
+    }
+    if (logoUrl.isNullOrBlank() || failed) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(ApexColors.SecondarySurface),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = league.label,
+                tint = ApexColors.TextPrimary,
+                modifier = Modifier.size(size * 0.65f)
+            )
+        }
+    } else {
+        val request = remember(logoUrl, context) {
+            ImageRequest.Builder(context)
+                .data(logoUrl)
+                .size(64)
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = league.label,
+            modifier = Modifier.size(size),
+            onError = { failed = true }
+        )
     }
 }
 

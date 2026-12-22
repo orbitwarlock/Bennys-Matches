@@ -153,6 +153,13 @@ fun TvPlayerScreen(
     var statsFocusGame by remember { mutableStateOf<Game?>(null) }
     var resizeMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var seekToast by remember { mutableStateOf<String?>(null) }
+    var interactionTick by remember { mutableLongStateOf(0L) }
+    var wasOsdVisible by remember { mutableStateOf(false) }
+    var wasDrawerOpen by remember { mutableStateOf(TvPlayerDrawer.NONE) }
+    var seekBarFocused by remember { mutableStateOf(false) }
+    var pendingSeekMs by remember { mutableLongStateOf(-1L) }
+    var consecutiveSeekCount by remember { mutableLongStateOf(0L) }
+    var lastSeekKeyMs by remember { mutableLongStateOf(0L) }
 
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -183,29 +190,33 @@ fun TvPlayerScreen(
         onDispose { playbackManager.onLeavePlayerScreen() }
     }
 
-    // Move focus deterministically onto the highlighted button whenever OSD / drawers open!
+    // Focus ONLY on open/close transitions so scrolling through OSD options NEVER jumps back to Play/Pause!
     LaunchedEffect(showOsd, activeDrawer) {
         withFrameNanos { }
         withFrameNanos { }
-        when {
-            activeDrawer != TvPlayerDrawer.NONE -> runCatching { drawerFocus.requestFocus() }
-            showOsd -> runCatching { primaryOsdFocus.requestFocus() }
-            else -> runCatching { rootFocus.requestFocus() }
+        if (activeDrawer != TvPlayerDrawer.NONE && activeDrawer != wasDrawerOpen) {
+            runCatching { drawerFocus.requestFocus() }
+        } else if (showOsd && activeDrawer == TvPlayerDrawer.NONE && (!wasOsdVisible || wasDrawerOpen != TvPlayerDrawer.NONE)) {
+            runCatching { primaryOsdFocus.requestFocus() }
+        } else if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
+            runCatching { rootFocus.requestFocus() }
         }
+        wasOsdVisible = showOsd
+        wasDrawerOpen = activeDrawer
     }
 
     // Auto-clear brief seek / action toast
     LaunchedEffect(seekToast) {
         if (seekToast != null) {
-            delay(2_200L)
+            delay(2_000L)
             seekToast = null
         }
     }
 
-    // Auto-hide OSD after 6s of uninterrupted playback (never while a drawer is open or paused)
-    LaunchedEffect(showOsd, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame) {
-        if (showOsd && activeDrawer == TvPlayerDrawer.NONE && actionMenuGame == null && state.isPlaying && state.errorMessage == null) {
-            delay(6_000L)
+    // Auto-hide OSD only after 7s of NO D-pad input (never hides/jumps while scrolling options!)
+    LaunchedEffect(showOsd, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame, interactionTick, seekBarFocused) {
+        if (showOsd && activeDrawer == TvPlayerDrawer.NONE && actionMenuGame == null && !seekBarFocused && state.isPlaying && state.errorMessage == null) {
+            delay(7_000L)
             showOsd = false
         }
     }
@@ -249,34 +260,68 @@ fun TvPlayerScreen(
         }
     }
 
-    // Smart Replay Seek: uses native ExoPlayer seek first; if provider's .ts archive is unseekable,
-    // shifts the Xtream /timeshift/.../{YYYY-MM-DD:HH-mm}/ URL so rewind & fast-forward ALWAYS work!
-    val performReplaySeek: (Long) -> Unit = { deltaMs ->
-        val label = if (deltaMs > 0) "+${deltaMs / 1000}s" else "${deltaMs / 1000}s"
-        val seekable = player.isCurrentMediaItemSeekable && player.duration > 0L
+    // Smart accelerated Replay Seek: updates preview immediately; commits ONE debounced seek
+    // so rapid D-pad presses scrub super fast without restarting or thrashing the stream!
+    val commitSeekTarget: (Long) -> Unit = { targetMs ->
+        val safeTarget = targetMs.coerceAtLeast(0L)
+        val clamped = if (durationMs > 0L) safeTarget.coerceAtMost(durationMs) else safeTarget
+        val seekable = player.isCurrentMediaItemSeekable && durationMs > 0L
         if (seekable) {
-            playbackManager.seekBy(deltaMs)
-            positionMs = (player.currentPosition + deltaMs).coerceAtLeast(0L)
-            seekToast = "Seek $label"
+            playbackManager.seekTo(clamped)
+            positionMs = clamped
+            seekToast = "Jumped to ${formatTimeMs(clamped)}"
         } else {
-            val shiftedUrl = shiftXtreamTimeshiftUrl(state.activeUrl, deltaMs / 1000L)
+            val deltaSec = (clamped - positionMs) / 1000L
+            val shiftedUrl = if (deltaSec != 0L) shiftXtreamTimeshiftUrl(state.activeUrl, deltaSec) else null
             if (shiftedUrl != null && state.currentChannel != null) {
-                replayUrlOffsetSec = (replayUrlOffsetSec + deltaMs / 1000L).coerceAtLeast(0L)
+                replayUrlOffsetSec = (replayUrlOffsetSec + deltaSec).coerceAtLeast(0L)
                 playbackManager.playChannel(
                     channel = state.currentChannel!!.copy(streamUrl = shiftedUrl, fallbackStreamUrl = null),
                     queue = state.queue,
                     queueLabel = state.queueLabel,
                     isReplay = true,
                     resetTriedSet = true,
-                    bannerMessage = "Jumped $label"
+                    bannerMessage = "Jumped ${if (deltaSec > 0) "+" else ""}${deltaSec}s"
                 )
-                seekToast = "Jumped $label"
             } else {
-                playbackManager.seekBy(deltaMs)
-                seekToast = "Seeking $label (provider archive may limit scrubbing)"
+                playbackManager.seekTo(clamped)
             }
         }
+        pendingSeekMs = -1L
+        consecutiveSeekCount = 0L
+    }
+
+    val performFastScrub: (Int) -> Unit = { direction ->
+        val now = System.currentTimeMillis()
+        consecutiveSeekCount = if (now - lastSeekKeyMs < 450L) consecutiveSeekCount + 1L else 1L
+        lastSeekKeyMs = now
+        val stepMs = when {
+            consecutiveSeekCount >= 8L -> 60_000L
+            consecutiveSeekCount >= 4L -> 30_000L
+            else -> 15_000L
+        }
+        val base = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+        val next = (base + direction * stepMs).coerceAtLeast(0L)
+        pendingSeekMs = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
+        val sign = if (direction > 0) "+" else "-"
+        seekToast = "${formatTimeMs(pendingSeekMs)} ($sign${stepMs / 1000}s)"
         showOsd = true
+        interactionTick++
+    }
+
+    // Auto-commit fast scrub 650ms after the user stops holding/tapping Left or Right
+    LaunchedEffect(pendingSeekMs) {
+        if (pendingSeekMs >= 0L) {
+            delay(650L)
+            commitSeekTarget(pendingSeekMs)
+        }
+    }
+
+    val performReplaySeek: (Long) -> Unit = { deltaMs ->
+        val base = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+        commitSeekTarget(base + deltaMs)
+        showOsd = true
+        interactionTick++
     }
 
     val matchedGameForStats = remember(statsFocusGame, liveGames, state.queueLabel) {
@@ -339,6 +384,7 @@ fun TvPlayerScreen(
             .focusable()
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                interactionTick++
                 val code = ev.key.nativeKeyCode
 
                 // Global double-Up (↑↑) toggles the Live Score Ticker ON/OFF anytime!
@@ -351,6 +397,26 @@ fun TvPlayerScreen(
                         return@onPreviewKeyEvent true
                     }
                     lastUpPressMs = now
+                }
+
+                // When the Seek Bar is highlighted, Left/Right scrubs fast & OK commits immediately!
+                if (seekBarFocused && showOsd && activeDrawer == TvPlayerDrawer.NONE) {
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            performFastScrub(-1)
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            performFastScrub(1)
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_CENTER,
+                        KeyEvent.KEYCODE_ENTER -> {
+                            if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
+                            else playbackManager.togglePlayPause()
+                            return@onPreviewKeyEvent true
+                        }
+                    }
                 }
 
                 when (code) {
@@ -564,29 +630,58 @@ fun TvPlayerScreen(
                     }
                 }
 
-                // Timeline Scrubber Row (always shown! Live badge or Replay elapsed/total)
+                // Focusable Seek Bar Row (highlight with Up from OSD buttons, hold/tap Left/Right for fast scrubbing!)
+                val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+                val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                else if (state.isReplay) 0.5f else 1f
+                val seekBarInteraction = remember { MutableInteractionSource() }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (seekBarFocused) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .border(
+                            width = if (seekBarFocused) 1.5.dp else 0.dp,
+                            color = if (seekBarFocused) Color.White else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .onFocusChanged { seekBarFocused = it.isFocused }
+                        .clickable(interactionSource = seekBarInteraction, indication = null) {
+                            if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
+                            else playbackManager.togglePlayPause()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = formatTimeMs(positionMs + (replayUrlOffsetSec * 1000L)),
+                        text = formatTimeMs(displayPosMs + (replayUrlOffsetSec * 1000L)),
                         style = TabularTextStyles.clock,
                         fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.85f)
+                        fontWeight = if (seekBarFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.85f)
                     )
-                    val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    else if (state.isReplay) 0.5f else 1f
-                    LinearProgressIndicator(
-                        progress = { progress },
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.25f)
-                    )
+                            .height(if (seekBarFocused) 12.dp else 6.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (seekBarFocused) 8.dp else 5.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.White.copy(alpha = 0.25f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .height(if (seekBarFocused) 8.dp else 5.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (seekBarFocused) Color(0xFFFF3B30) else Color.White)
+                        )
+                    }
                     if (durationMs > 0L) {
                         Text(
                             text = formatTimeMs(durationMs),
@@ -596,7 +691,7 @@ fun TvPlayerScreen(
                         )
                     }
                     Text(
-                        text = if (state.isReplay) "REPLAY" else "LIVE",
+                        text = if (state.isReplay) (if (seekBarFocused) "SCRUB ◄►" else "REPLAY") else "LIVE",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,
@@ -607,7 +702,7 @@ fun TvPlayerScreen(
                     )
                 }
 
-                // Horizontal scrollable row of bold high-contrast D-pad action pills (matching screenshot #7!)
+                // Clean high-contrast D-pad action pills (no -10s/+10s, no Fit/Stretch/Zoom, Restart at the end!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -623,12 +718,9 @@ fun TvPlayerScreen(
 
                     if (state.isReplay) {
                         TvOsdPill("-30s", Icons.Rounded.FastRewind) { performReplaySeek(-30_000L) }
-                        TvOsdPill("-10s", null) { performReplaySeek(-10_000L) }
-                        TvOsdPill("+10s", null) { performReplaySeek(10_000L) }
                         TvOsdPill("+30s", Icons.Rounded.FastForward) { performReplaySeek(30_000L) }
                     }
 
-                    TvOsdPill("Restart Stream", Icons.Rounded.Refresh) { playbackManager.reloadStream() }
                     TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
                     TvOsdPill("Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
                     TvOsdPill("Game Stats", Icons.Rounded.SportsScore) { activeDrawer = TvPlayerDrawer.GAME_STATS }
@@ -640,28 +732,15 @@ fun TvPlayerScreen(
                     if (state.currentChannel?.fallbackStreamUrl != null) {
                         TvOsdPill("Switch TS/HLS", null) { playbackManager.toggleStreamFormat() }
                     }
-                    TvOsdPill(
-                        when (resizeMode) {
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
-                            AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Stretch"
-                            else -> "Fit"
-                        },
-                        null
-                    ) {
-                        resizeMode = when (resizeMode) {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
-                    }
+                    TvOsdPill("Restart", Icons.Rounded.Refresh) { playbackManager.reloadStream() }
                 }
 
-                // Bottom remote shortcut description strip (matching screenshot #7!)
+                // Bottom remote shortcut description strip
                 Text(
                     text = if (state.isReplay) {
-                        "←/→ Seek ±10s   •   ↓ Channels   •   ↑ Live Scores   •   ↑↑ Score Ticker   •   OK Controls   •   Back Hide/Exit"
+                        "Up to Seek Bar (hold ◄/► fast scrub)   •   ↓ Channels   •   ↑ Live Scores   •   ↑↑ Ticker   •   Back Hide/Exit"
                     } else {
-                        "↓ Channels   •   ↑ Live Scores   •   ← Recent   •   → Last Channel   •   ↑↑ Score Ticker   •   OK Controls   •   Back Hide/Exit"
+                        "↓ Channels   •   ↑ Live Scores   •   ← Recent   •   → Last Channel   •   ↑↑ Ticker   •   OK Controls   •   Back Hide/Exit"
                     },
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.68f),

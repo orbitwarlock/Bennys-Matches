@@ -63,6 +63,7 @@ import com.apexsports.app.ui.channels.ChannelsScreen
 import com.apexsports.app.ui.channels.ChannelsViewModel
 import com.apexsports.app.ui.components.EventDetailSheet
 import com.apexsports.app.ui.components.PulsingLiveDot
+import com.apexsports.app.ui.components.UpdateAvailableDialog
 import com.apexsports.app.ui.multiview.MultiviewScreen
 import com.apexsports.app.ui.player.PlayerScreen
 import com.apexsports.app.ui.replays.ReplaysScreen
@@ -101,7 +102,6 @@ fun ApexNavGraph(
 
     val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
     val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
-    val availableUpdate by com.apexsports.app.core.AppUpdater.availableUpdate.collectAsStateWithLifecycle()
     val appTheme by container.settingsRepository.appTheme.collectAsStateWithLifecycle(
         initialValue = com.apexsports.app.domain.model.AppThemeOption.MIDNIGHT
     )
@@ -162,38 +162,6 @@ fun ApexNavGraph(
                         .background(ApexColors.TrueBlack.copy(alpha = 0.96f))
                         .navigationBarsPadding()
                 ) {
-                    val updManifest = availableUpdate?.takeIf { it.updateAvailable }?.manifest
-                    if (updManifest != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(ApexColors.SuccessGreenSoft)
-                                .border(0.5.dp, ApexColors.SuccessGreen)
-                                .clickable {
-                                    com.apexsports.app.core.AppUpdater.dismissBanner()
-                                    navigateToTab(TopDestination.SETTINGS)
-                                }
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Update v${updManifest.versionName} available — tap to open Settings",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ApexColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { com.apexsports.app.core.AppUpdater.dismissBanner() },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, "Dismiss", tint = ApexColors.TextSecondary, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
                     playbackState.currentChannel?.let { activeChannel ->
                         MiniNowPlayingBar(
                             channelName = activeChannel.name,
@@ -321,6 +289,8 @@ fun ApexNavGraph(
         }
         }
     }
+
+    UpdateAvailableDialog()
 
     detailGame?.let { game ->
         EventDetailSheet(

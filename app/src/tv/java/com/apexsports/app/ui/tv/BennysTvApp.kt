@@ -45,6 +45,7 @@ import com.apexsports.app.domain.model.IptvChannel
 import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.channels.ChannelsViewModel
 import com.apexsports.app.ui.components.MatchupBottomSheet
+import com.apexsports.app.ui.components.UpdateAvailableDialog
 import com.apexsports.app.ui.multiview.MultiviewScreen
 import com.apexsports.app.ui.scores.ScoresViewModel
 import kotlinx.coroutines.launch
@@ -74,17 +75,10 @@ fun BennysTvApp(container: AppContainer) {
 
     val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
     val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
-    val availableUpdate by com.apexsports.app.core.AppUpdater.availableUpdate.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(availableUpdate?.manifest?.versionCode) {
-        val m = availableUpdate?.manifest
-        if (availableUpdate?.updateAvailable == true && m != null) {
-            tvToastMessage = "Update v${m.versionName} available — Settings → Storage & Updates"
-        }
-    }
     val leagueOrder by container.settingsRepository.leagueOrder.collectAsStateWithLifecycle(League.concreteLeagues)
     val hiddenLeagues by container.settingsRepository.hiddenLeagues.collectAsStateWithLifecycle(emptySet())
     val pinnedLeagues = remember(leagueOrder, hiddenLeagues) {
-        leagueOrder.filter { it !in hiddenLeagues && it != League.ALL }
+        leagueOrder.filter { it !in hiddenLeagues && it != League.ALL && it != League.SOCCER_ALL }
     }
 
     val scoresVm: ScoresViewModel = viewModel(
@@ -342,6 +336,9 @@ fun BennysTvApp(container: AppContainer) {
             }
         }
     }
+
+    // Automatic Update / Later popup on TV (no need to dig into Settings!)
+    UpdateAvailableDialog()
 
     selectedGame?.let { game ->
         val matches = scoresState.matchedByGameId[game.id].orEmpty()

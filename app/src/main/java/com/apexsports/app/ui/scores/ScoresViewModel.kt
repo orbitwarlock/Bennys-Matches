@@ -99,8 +99,8 @@ class ScoresViewModel(
         settingsRepository.leagueOrder,
         settingsRepository.hiddenLeagues
     ) { order, hidden ->
-        val visible = order.filter { it !in hidden && it != League.ALL }
-        visible.ifEmpty { League.concreteLeagues }
+        val visible = order.filter { it !in hidden && it != League.ALL && it != League.SOCCER_ALL }
+        visible.ifEmpty { League.selectableLeagues }
     }
 
     private val favoriteKeysFlow = combine(
