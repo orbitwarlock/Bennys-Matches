@@ -134,7 +134,7 @@ private fun Color.blendOver(bg: Color): Color {
 /**
  * Single-focus-stop D-pad clickable modifier for Android TV.
  * Compose's `.clickable(...)` is natively focusable and fires `onClick` EXACTLY ONCE on
- * DPAD_CENTER / Enter / NumPadEnter / tap â€” eliminating the previous double-focus-stop
+ * DPAD_CENTER / Enter / NumPadEnter / tap — eliminating the previous double-focus-stop
  * and double-click bugs caused by stacking manual `.onKeyEvent` + `.focusable()`.
  */
 @Composable
@@ -421,11 +421,11 @@ fun TvTopBar(
                 color = ApexColors.TextSecondary
             )
             if (onRefresh != null) {
-                TvTopActionChip("â†»", onClick = onRefresh)
+                TvTopActionChip("↻", onClick = onRefresh)
             }
             TvTopActionChip("Live TV", onClick = onOpenLiveTv)
             if (onOpenPlayer != null) {
-                TvTopActionChip("â–· Player", onClick = onOpenPlayer)
+                TvTopActionChip("▷ Player", onClick = onOpenPlayer)
             }
             Text(
                 text = nowLabel,
@@ -500,13 +500,13 @@ fun TvGameCard(
                 logoUrl = game.awayTeam.logoUrl,
                 name = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
                 isFavorite = isFavorite,
-                score = if (game.isUpcoming) null else if (hideScores) "â€¢â€¢" else game.awayTeam.score
+                score = if (game.isUpcoming) null else if (hideScores) "••" else game.awayTeam.score
             )
             TvTeamLine(
                 logoUrl = game.homeTeam.logoUrl,
                 name = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
                 isFavorite = false,
-                score = if (game.isUpcoming) null else if (hideScores) "â€¢â€¢" else game.homeTeam.score
+                score = if (game.isUpcoming) null else if (hideScores) "••" else game.homeTeam.score
             )
             Spacer(modifier = Modifier.height(1.dp))
             Row(
@@ -541,19 +541,21 @@ fun TvGameCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val showReplayPill = game.isFinal
+                val highlightPill = hasMatchedChannel || showReplayPill
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             when {
-                                focused && hasMatchedChannel -> ApexColors.TextPrimary
-                                hasMatchedChannel -> ApexColors.TrueBlack.copy(alpha = 0.45f)
+                                focused && highlightPill -> ApexColors.TextPrimary
+                                highlightPill -> ApexColors.TrueBlack.copy(alpha = 0.45f)
                                 else -> Color.Transparent
                             }
                         )
                         .border(
                             0.75.dp,
-                            if (hasMatchedChannel) ApexColors.TextPrimary.copy(alpha = 0.45f) else ApexColors.HairlineBorder,
+                            if (highlightPill) ApexColors.TextPrimary.copy(alpha = 0.45f) else ApexColors.HairlineBorder,
                             RoundedCornerShape(8.dp)
                         )
                         .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -563,14 +565,18 @@ fun TvGameCard(
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = if (focused && hasMatchedChannel) ApexColors.TrueBlack else ApexColors.TextPrimary,
+                        tint = if (focused && highlightPill) ApexColors.TrueBlack else ApexColors.TextPrimary,
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
-                        text = if (hasMatchedChannel) "Watch" else "Details",
+                        text = when {
+                            showReplayPill -> "Replay"
+                            hasMatchedChannel -> "Watch"
+                            else -> "Details"
+                        },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (focused && hasMatchedChannel) ApexColors.TrueBlack else ApexColors.TextPrimary
+                        color = if (focused && highlightPill) ApexColors.TrueBlack else ApexColors.TextPrimary
                     )
                 }
             }
@@ -626,7 +632,7 @@ private fun TvTeamLine(
 }
 
 /**
- * Downsampled 64x64 logo loader â€” keeps RAM usage minimal on low-end TV boxes.
+ * Downsampled 64x64 logo loader — keeps RAM usage minimal on low-end TV boxes.
  */
 @Composable
 fun TvSmallLogo(logoUrl: String?, size: Dp = 24.dp) {
@@ -720,7 +726,7 @@ fun TvSettingsRow(
                 modifier = Modifier.padding(end = 8.dp)
             )
         }
-        Text("â€º", fontSize = 20.sp, fontWeight = FontWeight.Light, color = secondary)
+        Text("›", fontSize = 20.sp, fontWeight = FontWeight.Light, color = secondary)
     }
 }
 

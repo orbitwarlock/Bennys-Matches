@@ -178,7 +178,7 @@ fun ApexNavGraph(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Update v${updManifest.versionName} available â€” tap to open Settings",
+                                text = "Update v${updManifest.versionName} available — tap to open Settings",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ApexColors.TextPrimary,
@@ -236,6 +236,16 @@ fun ApexNavGraph(
                 ScoresScreen(
                     viewModel = vm,
                     onWatchChannel = openPlayer,
+                    onWatchReplay = { channel, queue, label ->
+                        container.playbackManager.playChannel(
+                            channel = channel,
+                            queue = queue,
+                            queueLabel = label,
+                            isReplay = true,
+                            resetTriedSet = true
+                        )
+                        navController.navigate(PLAYER_ROUTE)
+                    },
                     onNavigateToSettings = { navigateToTab(TopDestination.SETTINGS) }
                 )
             }
@@ -352,7 +362,7 @@ private fun MiniNowPlayingBar(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (isPlaying) "Playing in background â€¢ Tap to return" else "Paused",
+                text = if (isPlaying) "Playing in background • Tap to return" else "Paused",
                 fontSize = 10.sp,
                 color = ApexColors.TextSecondary,
                 maxLines = 1

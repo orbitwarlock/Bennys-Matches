@@ -77,7 +77,7 @@ fun BennysTvApp(container: AppContainer) {
     androidx.compose.runtime.LaunchedEffect(availableUpdate?.manifest?.versionCode) {
         val m = availableUpdate?.manifest
         if (availableUpdate?.updateAvailable == true && m != null) {
-            tvToastMessage = "Update v${m.versionName} available â€” Settings â†’ Storage & Updates"
+            tvToastMessage = "Update v${m.versionName} available — Settings → Storage & Updates"
         }
     }
     val leagueOrder by container.settingsRepository.leagueOrder.collectAsStateWithLifecycle(League.concreteLeagues)
@@ -335,6 +335,10 @@ fun BennysTvApp(container: AppContainer) {
             onWatchChannel = { ch, q, label ->
                 selectedGame = null
                 openPlayer(ch, q, label, false)
+            },
+            onWatchReplay = { ch, q, label ->
+                selectedGame = null
+                openPlayer(ch, q, label, true)
             },
             onOpenSettings = {
                 selectedGame = null

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,16 +42,21 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,11 +83,39 @@ fun MatchupBottomSheet(
     onTogglePinChannel: (broadcast: String, channelId: String, currentlyPinned: Boolean) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
+    onWatchReplay: ((IptvChannel, List<IptvChannel>, String) -> Unit)? = null,
     onOpenSettings: () -> Unit
 ) {
+    val ctx = LocalContext.current
+    val appContainer = remember(ctx) { (ctx.applicationContext as com.apexsports.app.ApexSportsApp).container }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val primaryActionFocus = remember { FocusRequester() }
     var searchQuery by remember { mutableStateOf("") }
     var showManualSearch by remember { mutableStateOf(false) }
+
+    // Individual-game Replay discovery when game.isFinal
+    var replayCandidates by remember(game.compositeKey) {
+        mutableStateOf<List<com.apexsports.app.domain.model.ReplayCandidate>>(emptyList())
+    }
+    var isSearchingReplays by remember(game.compositeKey) { mutableStateOf(game.isFinal && allChannels.isNotEmpty()) }
+    var replayFromKickoff by remember(game.compositeKey) { mutableStateOf(true) }
+
+    LaunchedEffect(game.compositeKey, game.isFinal, allChannels.isNotEmpty()) {
+        if (game.isFinal && allChannels.isNotEmpty()) {
+            isSearchingReplays = true
+            replayCandidates = runCatching {
+                appContainer.replayRepository.findReplaysForGame(game)
+            }.getOrDefault(emptyList())
+            isSearchingReplays = false
+        }
+    }
+
+    // On Android TV (and keyboard navigation), land initial focus straight on the Watch/Replay button — NOT the favorite star!
+    LaunchedEffect(game.compositeKey, matchedChannels.isNotEmpty(), replayCandidates.isNotEmpty(), isSearchingReplays) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { primaryActionFocus.requestFocus() }
+    }
 
     val awayTint = parseHexColor(game.awayTeam.colorHex, ApexColors.SecondarySurface)
     val homeTint = parseHexColor(game.homeTeam.colorHex, ApexColors.SecondarySurface)
@@ -240,7 +274,7 @@ fun MatchupBottomSheet(
                                         ApexColors.TextSecondary else ApexColors.TextPrimary
                                 )
                                 Text(
-                                    text = "â€“",
+                                    text = "–",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = ApexColors.TextTertiary
                                 )
@@ -303,7 +337,7 @@ fun MatchupBottomSheet(
                 }
                 if (metaParts.isNotEmpty()) {
                     Text(
-                        text = metaParts.joinToString("  â€¢  "),
+                        text = metaParts.joinToString("  •  "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = ApexColors.TextSecondary,
                         textAlign = TextAlign.Center,
@@ -350,7 +384,9 @@ fun MatchupBottomSheet(
                                 contentColor = ApexColors.TrueBlack
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(primaryActionFocus)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
@@ -359,6 +395,176 @@ fun MatchupBottomSheet(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Manage Playlists", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                game.isFinal -> {
+                    if (isSearchingReplays) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(ApexColors.SecondarySurface)
+                                .padding(vertical = 18.dp, horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = ApexColors.TextPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Searching replays for this game…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ApexColors.TextPrimary
+                            )
+                        }
+                    } else if (replayCandidates.isNotEmpty()) {
+                        val topReplay = replayCandidates.first()
+                        val replayQueue = remember(replayCandidates, replayFromKickoff) {
+                            replayCandidates.map { cand ->
+                                val url = appContainer.replayRepository.buildCatchupUrlForMode(
+                                    cand,
+                                    fromKickoff = replayFromKickoff,
+                                    gameStartEpochMillis = game.startEpochMillis
+                                )
+                                cand.channel.copy(streamUrl = url, fallbackStreamUrl = null)
+                            }
+                        }
+                        val launchReplay: (com.apexsports.app.domain.model.ReplayCandidate, Int) -> Unit = { cand, idx ->
+                            val chosen = replayQueue[idx]
+                            val label = "Replay: ${game.displayMatchup}"
+                            if (onWatchReplay != null) onWatchReplay(chosen, replayQueue, label)
+                            else onWatchChannel(chosen, replayQueue, label)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(true to "From kickoff", false to "Whole broadcast").forEach { (isKickoff, title) ->
+                                val sel = replayFromKickoff == isKickoff
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sel) ApexColors.TextPrimary else ApexColors.SecondarySurface)
+                                        .clickable { replayFromKickoff = isKickoff }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (sel) ApexColors.TrueBlack else ApexColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { launchReplay(topReplay, 0) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ApexColors.TextPrimary,
+                                contentColor = ApexColors.TrueBlack
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .focusRequester(primaryActionFocus)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Replay on ${topReplay.channel.name}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (replayCandidates.size > 1) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "REPLAY ARCHIVES (${replayCandidates.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ApexColors.TextSecondary,
+                                letterSpacing = 0.7.sp
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(replayCandidates, key = { idx, c -> "rp_${c.channel.id}_$idx" }) { idx, cand ->
+                                    val sub = buildString {
+                                        append(cand.reason)
+                                        if (cand.channel.playlistName.isNotBlank()) append(" • ${cand.channel.playlistName}")
+                                    }
+                                    SheetChannelRow(
+                                        channel = cand.channel,
+                                        subtitle = sub,
+                                        qualityTag = if (cand.isConfirmed) "EPG" else null,
+                                        isPinned = false,
+                                        onTogglePin = {},
+                                        onClick = { launchReplay(cand, idx) }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showManualSearch = !showManualSearch },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ApexColors.TertiarySurface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = ApexColors.TextPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (showManualSearch) "Hide Manual Search" else "Search Another Channel", color = ApexColors.TextPrimary)
+                        }
+                    } else {
+                        Text(
+                            text = "No replay archive found for this completed game yet. You can still search your IPTV channels manually:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ApexColors.TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (primaryMatch != null) {
+                            Button(
+                                onClick = {
+                                    onWatchChannel(
+                                        primaryMatch.channel,
+                                        matchedQueue,
+                                        "${game.awayTeam.abbreviation} @ ${game.homeTeam.abbreviation}"
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ApexColors.TextPrimary,
+                                    contentColor = ApexColors.TrueBlack
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .focusRequester(primaryActionFocus)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open ${primaryMatch.channel.name}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
                 }
@@ -380,6 +586,7 @@ fun MatchupBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(54.dp)
+                            .focusRequester(primaryActionFocus)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
@@ -438,7 +645,7 @@ fun MatchupBottomSheet(
                                 val sub = buildString {
                                     append(match.matchReason ?: "Matches ${match.matchedBroadcast}")
                                     if (match.channel.playlistName.isNotBlank()) {
-                                        append(" â€¢ ${match.channel.playlistName}")
+                                        append(" • ${match.channel.playlistName}")
                                     }
                                 }
                                 SheetChannelRow(
@@ -500,7 +707,12 @@ fun MatchupBottomSheet(
                 }
             }
 
-            if (allChannels.isNotEmpty() && (primaryMatch == null || showManualSearch)) {
+            val showSearchBox = allChannels.isNotEmpty() && (
+                showManualSearch ||
+                    (!game.isFinal && primaryMatch == null) ||
+                    (game.isFinal && !isSearchingReplays && replayCandidates.isEmpty())
+                )
+            if (showSearchBox) {
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = searchQuery,
@@ -544,7 +756,7 @@ fun MatchupBottomSheet(
                 ) {
                     itemsIndexed(manualResults, key = { idx, ch -> "r_${ch.id}_$idx" }) { _, channel ->
                         val sub = if (channel.playlistName.isNotBlank()) {
-                            "${channel.groupTitle} â€¢ ${channel.playlistName}"
+                            "${channel.groupTitle} • ${channel.playlistName}"
                         } else {
                             channel.groupTitle
                         }

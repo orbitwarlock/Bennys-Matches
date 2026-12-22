@@ -26,9 +26,9 @@ import kotlin.math.abs
  *
  * Uses inverted token indexes over catch-up IPTV channels and filtered historical XMLTV
  * listings so scanning 40+ games against 10,000+ catch-up channels takes milliseconds instead
- * of scanning O(games Ã— channels Ã— programs).
+ * of scanning O(games × channels × programs).
  *
- * Results are cached for 15 minutes and shared across concurrent callers.
+ * Results are cached on disk and auto-refresh every 6 hours (or immediately on manual rescan).
  */
 class ReplayRepository(
     private val espnRepository: EspnRepository,
@@ -107,14 +107,21 @@ class ReplayRepository(
         return cachedGroups
     }
 
-    /** True once a scan has already completed (in memory or loaded from disk) for the current playlists & visible leagues. */
+    /** True once a scan has already completed within the last 6 hours for the current playlists & visible leagues. */
     fun hasValidCache(visibleLeagues: List<League>): Boolean {
         ensureDiskLoaded()
         val key = "${iptvRepository.playlistVersion.value}_${visibleLeagues.joinToString(",") { it.id }}"
-        return hasScanned && (
+        val isFresh = (System.currentTimeMillis() - cachedAtMillis) < CACHE_TTL_MILLIS
+        return hasScanned && isFresh && (
             cachedKey == key ||
                 (iptvRepository.playlistVersion.value == 0L && cachedGroups.isNotEmpty() && cachedKey.endsWith("_${visibleLeagues.joinToString(",") { it.id }}"))
             )
+    }
+
+    /** Timestamp of the last completed replay scan (0 if never scanned). */
+    fun getLastScannedMillis(): Long {
+        ensureDiskLoaded()
+        return cachedAtMillis
     }
 
     suspend fun getReplays(
@@ -125,11 +132,12 @@ class ReplayRepository(
             ensureDiskLoaded()
             val key = "${iptvRepository.playlistVersion.value}_${visibleLeagues.joinToString(",") { it.id }}"
             val now = System.currentTimeMillis()
-            // Keep cached results across tab visits AND app restarts until user manually rescans
+            val isFresh = (now - cachedAtMillis) < CACHE_TTL_MILLIS
+            // Keep cached results across tab visits & app restarts for 6 hours (auto-refreshes after 6h or on manual rescan)
             val matchesDiskSession = iptvRepository.playlistVersion.value == 0L &&
                 cachedGroups.isNotEmpty() &&
                 cachedKey.endsWith("_${visibleLeagues.joinToString(",") { it.id }}")
-            if (!forceRefresh && hasScanned && (cachedKey == key || matchesDiskSession)) {
+            if (!forceRefresh && hasScanned && isFresh && (cachedKey == key || matchesDiskSession)) {
                 return@withContext cachedGroups
             }
 
@@ -231,6 +239,63 @@ class ReplayRepository(
         val endMillis = candidate.endEpochMillis.coerceAtLeast(startMillis + 60 * 60_000L)
         val durationMin = ((endMillis - startMillis) / 60_000L).toInt().coerceIn(60, 240)
         return iptvRepository.buildCatchupUrl(candidate.channel, startMillis, durationMin)
+    }
+
+    /**
+     * Fast single-game replay lookup used by MatchupBottomSheet when a user opens a finished game.
+     * Reuses cached replay candidates immediately when fresh; otherwise indexes catch-up channels
+     * and historical EPG strictly for that single event.
+     */
+    suspend fun findReplaysForGame(game: Game): List<ReplayCandidate> = withContext(Dispatchers.IO) {
+        ensureDiskLoaded()
+        val cachedMatch = cachedGroups.firstOrNull { it.game.compositeKey == game.compositeKey }
+        if (cachedMatch != null && (System.currentTimeMillis() - cachedAtMillis) < CACHE_TTL_MILLIS && cachedMatch.candidates.isNotEmpty()) {
+            return@withContext cachedMatch.candidates
+        }
+        val gameStart = game.startEpochMillis ?: return@withContext emptyList()
+        val enabledIds = iptvRepository.getEnabledPlaylistIds()
+        val catchupChannels = database.getCatchupChannels(enabledIds)
+        if (catchupChannels.isEmpty()) return@withContext emptyList()
+
+        val channelsByTvg = HashMap<String, MutableList<IndexedChannel>>()
+        val channelsByToken = HashMap<String, MutableList<IndexedChannel>>()
+        val catchupTvgSet = HashSet<String>(catchupChannels.size)
+        for (ch in catchupChannels) {
+            val tvgLower = ch.tvgId?.lowercase().orEmpty()
+            val nameNorm = normalizeText(ch.name)
+            val indexed = IndexedChannel(ch, nameNorm, tvgLower)
+            if (tvgLower.isNotEmpty()) {
+                catchupTvgSet.add(tvgLower)
+                channelsByTvg.getOrPut(tvgLower) { ArrayList(2) }.add(indexed)
+            }
+            for (tok in tokenize(nameNorm)) {
+                if (tok.length >= 2) {
+                    channelsByToken.getOrPut(tok) { ArrayList() }.add(indexed)
+                }
+            }
+        }
+
+        val windowStart = gameStart - 6 * 3600_000L
+        val windowEnd = (gameStart + 8 * 3600_000L).coerceAtMost(System.currentTimeMillis())
+        val epgHistory = database.getProgramsForTvgIds(catchupTvgSet, windowStart, windowEnd)
+        val programsByToken = HashMap<String, MutableList<IndexedProgram>>()
+        for (prog in epgHistory) {
+            val titleNorm = normalizeText(prog.title)
+            if (excludedShowKeywords.any { titleNorm.contains(it) }) continue
+            val indexedProg = IndexedProgram(prog, titleNorm)
+            for (tok in tokenize(titleNorm)) {
+                if (tok.length >= 3 && tok !in stopTokens) {
+                    programsByToken.getOrPut(tok) { ArrayList() }.add(indexedProg)
+                }
+            }
+        }
+
+        findCandidatesIndexed(
+            game = game,
+            channelsByTvg = channelsByTvg,
+            channelsByToken = channelsByToken,
+            programsByToken = programsByToken
+        )
     }
 
     fun invalidate() {
@@ -369,7 +434,7 @@ class ReplayRepository(
         if (normalized.isEmpty()) emptyList() else normalized.split(' ').filter { it.isNotEmpty() }
 
     companion object {
-        private const val CACHE_TTL_MILLIS = 15 * 60_000L
+        const val CACHE_TTL_MILLIS = 6 * 3600_000L // Auto-refresh every 6 hours
         private const val MAX_CANDIDATES_PER_GAME = 30
         private val MULTI_SPACE_REGEX = Regex("\\s+")
     }

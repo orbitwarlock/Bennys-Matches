@@ -1,8 +1,8 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.0.0.apk",
-  "sha256": "444c13f4ff6ff4d2324a13561fd5b7e32c69fe13da1975b8ee2275b5b8b8ae94",
-  "releaseNotes": "Initial public GitHub release of Benny's Matches (Mobile) with automatic OTA update checks and notifications.",
+  "versionCode": 2,
+  "versionName": "1.0.1",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.0.1.apk",
+  "sha256": "d1ecefe6e614e5913af90bc5d28adcd51df4ee74f5e55671be3756262f750f90",
+  "releaseNotes": "Final games now show Replay with single-game archive search in the same event sheet, and Replays auto-refresh every 6 hours.",
   "minAndroidSdk": 26
 }

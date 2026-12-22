@@ -87,6 +87,7 @@ import java.time.format.DateTimeFormatter
 fun ScoresScreen(
     viewModel: ScoresViewModel,
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
+    onWatchReplay: ((IptvChannel, List<IptvChannel>, String) -> Unit)? = null,
     onNavigateToSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -169,7 +170,7 @@ fun ScoresScreen(
                         val formatted = Instant.ofEpochMilli(millis)
                             .atZone(ZoneId.systemDefault())
                             .format(LAST_UPDATED_FORMATTER)
-                        append("  â€¢  Updated $formatted")
+                        append("  •  Updated $formatted")
                     }
                 }
                 Text(
@@ -250,7 +251,7 @@ fun ScoresScreen(
                     onValueChange = viewModel::updateSearchQuery,
                     placeholder = {
                         Text(
-                            "Search teams, leagues, matchupsâ€¦",
+                            "Search teams, leagues, matchups…",
                             color = ApexColors.TextTertiary,
                             fontSize = 14.sp
                         )
@@ -287,7 +288,7 @@ fun ScoresScreen(
                 )
                 Text(
                     text = if (state.searchQuery.isBlank()) "Searching yesterday, today & upcoming games"
-                    else "${state.games.size} matching games â€¢ Yesterday, Today & Upcoming",
+                    else "${state.games.size} matching games • Yesterday, Today & Upcoming",
                     style = MaterialTheme.typography.labelSmall,
                     color = ApexColors.TextSecondary,
                     modifier = Modifier.padding(horizontal = 4.dp)
@@ -529,7 +530,7 @@ fun ScoresScreen(
                             }
                         } else null
                         val displayGame = if (dayTag != null) {
-                            game.copy(leagueSubtitle = "${game.leagueSubtitle ?: game.league.label} â€¢ $dayTag")
+                            game.copy(leagueSubtitle = "${game.leagueSubtitle ?: game.league.label} • $dayTag")
                         } else game
                         val hideScore = when {
                             game.isFinal && state.spoilerSettings.hideCompletedScores -> true
@@ -686,6 +687,11 @@ fun ScoresScreen(
             onWatchChannel = { channel, queue, label ->
                 viewModel.dismissGameSheet()
                 onWatchChannel(channel, queue, label)
+            },
+            onWatchReplay = { channel, queue, label ->
+                viewModel.dismissGameSheet()
+                if (onWatchReplay != null) onWatchReplay(channel, queue, label)
+                else onWatchChannel(channel, queue, label)
             },
             onOpenSettings = {
                 viewModel.dismissGameSheet()

@@ -172,7 +172,7 @@ fun TvHomeScreen(
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = scoresViewModel::updateSearchQuery,
-                        placeholder = { Text("Search teams, leagues, matchups (Yesterday, Today & Upcoming)â€¦", color = ApexColors.TextTertiary) },
+                        placeholder = { Text("Search teams, leagues, matchups (Yesterday, Today & Upcoming)…", color = ApexColors.TextTertiary) },
                         leadingIcon = { Icon(Icons.Rounded.Search, null, tint = ApexColors.TextSecondary) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -413,6 +413,7 @@ private fun TvReplaysContent(
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             TvDatePill(if (hideScore) "Show scores" else "Hide scores", !hideScore) { showScores = !showScores }
@@ -426,6 +427,12 @@ private fun TvReplaysContent(
                     loading = false
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = "Auto-refreshes every 6h",
+                fontSize = 11.sp,
+                color = ApexColors.TextSecondary
+            )
         }
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -445,11 +452,11 @@ private fun TvReplaysContent(
                     val title = if (hideScore) {
                         "${group.game.awayTeam.shortDisplayName} vs ${group.game.homeTeam.shortDisplayName}"
                     } else {
-                        "${group.game.awayTeam.shortDisplayName} ${group.game.awayTeam.score} â€“ ${group.game.homeTeam.score} ${group.game.homeTeam.shortDisplayName}"
+                        "${group.game.awayTeam.shortDisplayName} ${group.game.awayTeam.score} – ${group.game.homeTeam.score} ${group.game.homeTeam.shortDisplayName}"
                     }
                     TvSettingsRow(
                         title = title,
-                        subtitle = "${group.game.leagueSubtitle ?: group.game.league.label} â€¢ ${group.airedLabel} â€¢ ${group.candidates.size} streams",
+                        subtitle = "${group.game.leagueSubtitle ?: group.game.league.label} • ${group.airedLabel} • ${group.candidates.size} streams",
                         trailing = if (top != null) "Play" else "No archive",
                         icon = if (top != null) Icons.Rounded.PlayArrow else Icons.Rounded.History,
                         onClick = {

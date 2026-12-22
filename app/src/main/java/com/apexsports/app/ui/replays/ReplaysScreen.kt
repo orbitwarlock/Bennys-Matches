@@ -189,12 +189,20 @@ fun ReplaysScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                BennysBrandIcon(size = 32.dp)
-                Text("Replays", style = MaterialTheme.typography.displayLarge)
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BennysBrandIcon(size = 32.dp)
+                    Text("Replays", style = MaterialTheme.typography.displayLarge)
+                }
+                Text(
+                    text = "Cached • Auto-refreshes every 6 hours",
+                    fontSize = 11.sp,
+                    color = ApexColors.TextSecondary,
+                    modifier = Modifier.padding(start = 42.dp)
+                )
             }
             IconButton(
                 onClick = { scan(force = true) },
@@ -308,9 +316,9 @@ fun ReplaysScreen(
             Text(
                 text = buildString {
                     append("${filteredGroups.size} matches")
-                    if (withStreams > 0) append(" â€¢ $withStreams with streams")
-                    append(" â€¢ Newest first")
-                    if (isRescanning) append(" â€¢ Refreshingâ€¦")
+                    if (withStreams > 0) append(" • $withStreams with streams")
+                    append(" • Newest first")
+                    if (isRescanning) append(" • Refreshing…")
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = ApexColors.TextSecondary,
@@ -326,7 +334,7 @@ fun ReplaysScreen(
                 ) {
                     CircularProgressIndicator(color = ApexColors.TextPrimary, strokeWidth = 2.5.dp)
                     Text(
-                        "Scanning archived broadcastsâ€¦",
+                        "Scanning archived broadcasts…",
                         style = MaterialTheme.typography.labelSmall,
                         color = ApexColors.TextSecondary
                     )
@@ -742,7 +750,7 @@ private fun ReplayDetailSheet(
                             color = Color.White.copy(alpha = 0.78f)
                         )
                         Text(
-                            text = if (hideScore) "â€“ : â€“" else "${game.awayTeam.score} : ${game.homeTeam.score}",
+                            text = if (hideScore) "– : –" else "${game.awayTeam.score} : ${game.homeTeam.score}",
                             style = TabularTextStyles.scoreLarge,
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
@@ -872,7 +880,7 @@ private fun ReplayDetailSheet(
 
                 // Archive list header
                 Text(
-                    text = "IN YOUR CHANNELS' ARCHIVE â€¢ ${group.candidates.size}",
+                    text = "IN YOUR CHANNELS' ARCHIVE • ${group.candidates.size}",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.8.sp,
@@ -888,9 +896,9 @@ private fun ReplayDetailSheet(
                     group.candidates.forEach { candidate ->
                         val ch = candidate.channel
                         val subtitle = buildString {
-                            if (ch.playlistName.isNotBlank()) append(ch.playlistName).append(" â€¢ ")
+                            if (ch.playlistName.isNotBlank()) append(ch.playlistName).append(" • ")
                             append(formatTimeWindow(candidate.startEpochMillis, candidate.endEpochMillis))
-                            if (ch.catchupDays > 0) append(" â€¢ ${ch.catchupDays}d archive")
+                            if (ch.catchupDays > 0) append(" • ${ch.catchupDays}d archive")
                         }
                         Row(
                             modifier = Modifier
@@ -1020,7 +1028,7 @@ private fun formatTimeWindow(startMillis: Long, endMillis: Long): String {
     val zone = ZoneId.systemDefault()
     val startZdt = Instant.ofEpochMilli(startMillis).atZone(zone)
     val endZdt = Instant.ofEpochMilli(endMillis).atZone(zone)
-    return "${DATE_SHORT_FMT.format(startZdt)} â€¢ ${TIME_SHORT_FMT.format(startZdt)} â€“ ${TIME_SHORT_FMT.format(endZdt)}"
+    return "${DATE_SHORT_FMT.format(startZdt)} • ${TIME_SHORT_FMT.format(startZdt)} – ${TIME_SHORT_FMT.format(endZdt)}"
 }
 
 private val DATE_SHORT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d")

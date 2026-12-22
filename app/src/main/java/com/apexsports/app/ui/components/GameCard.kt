@@ -137,17 +137,19 @@ fun GameCard(
                     }
                 }
 
-                // Broadcast network / one-tap Watch pill
+                // Broadcast network / one-tap Watch or Replay pill
                 val broadcastText = matchedChannelLabel
                     ?: game.broadcasts.firstOrNull()
-                if (!broadcastText.isNullOrBlank()) {
-                    val canQuickWatch = hasMatchedChannel && onQuickWatch != null
+                if (game.isFinal || !broadcastText.isNullOrBlank()) {
+                    val canQuickWatch = hasMatchedChannel && onQuickWatch != null && !game.isFinal
+                    val isReplayPill = game.isFinal
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(
                                 when {
                                     canQuickWatch && game.isLive -> ApexColors.SuccessGreen
+                                    isReplayPill -> ApexColors.SecondarySurface
                                     hasMatchedChannel -> ApexColors.SuccessGreenSoft
                                     else -> ApexColors.SecondarySurface
                                 }
@@ -156,30 +158,33 @@ fun GameCard(
                                 if (canQuickWatch) Modifier.clickable { onQuickWatch?.invoke() }
                                 else Modifier
                             )
-                            .padding(horizontal = if (canQuickWatch) 8.dp else 7.dp, vertical = 3.dp),
+                            .padding(horizontal = if (canQuickWatch || isReplayPill) 8.dp else 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
-                            imageVector = if (canQuickWatch) Icons.Rounded.PlayArrow else Icons.Rounded.Tv,
-                            contentDescription = if (canQuickWatch) "Watch live" else null,
+                            imageVector = if (canQuickWatch || isReplayPill) Icons.Rounded.PlayArrow else Icons.Rounded.Tv,
+                            contentDescription = if (isReplayPill) "Replay" else if (canQuickWatch) "Watch live" else null,
                             tint = when {
                                 canQuickWatch && game.isLive -> ApexColors.TrueBlack
+                                isReplayPill -> ApexColors.TextPrimary
                                 hasMatchedChannel -> ApexColors.SuccessGreen
                                 else -> ApexColors.TextSecondary
                             },
-                            modifier = Modifier.size(if (canQuickWatch) 12.dp else 11.dp)
+                            modifier = Modifier.size(if (canQuickWatch || isReplayPill) 12.dp else 11.dp)
                         )
                         Text(
                             text = when {
-                                canQuickWatch && game.isLive -> "Watch Â· $broadcastText"
-                                hasMatchedChannel -> broadcastText
+                                isReplayPill -> "Replay"
+                                canQuickWatch && game.isLive -> "Watch · $broadcastText"
+                                hasMatchedChannel -> broadcastText.orEmpty()
                                 else -> game.broadcasts.take(2).joinToString(" / ")
                             },
                             fontSize = 10.sp,
-                            fontWeight = if (canQuickWatch && game.isLive) FontWeight.Bold else FontWeight.SemiBold,
+                            fontWeight = if ((canQuickWatch && game.isLive) || isReplayPill) FontWeight.Bold else FontWeight.SemiBold,
                             color = when {
                                 canQuickWatch && game.isLive -> ApexColors.TrueBlack
+                                isReplayPill -> ApexColors.TextPrimary
                                 hasMatchedChannel -> ApexColors.SuccessGreen
                                 else -> ApexColors.TextSecondary
                             },
@@ -215,7 +220,7 @@ fun GameCard(
                     )
                     if (!game.oddsSummary.isNullOrBlank() || !game.weatherSummary.isNullOrBlank()) {
                         Text(
-                            text = listOfNotNull(game.oddsSummary, game.weatherSummary).joinToString("  â€¢  "),
+                            text = listOfNotNull(game.oddsSummary, game.weatherSummary).joinToString("  •  "),
                             fontSize = 10.sp,
                             color = ApexColors.TextTertiary,
                             maxLines = 1,
@@ -338,7 +343,7 @@ private fun TeamRowItem(
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Text(
-                    text = if (hideScore) "â€¢â€¢" else team.score,
+                    text = if (hideScore) "••" else team.score,
                     style = TabularTextStyles.scoreLarge,
                     color = if (hideScore) ApexColors.TextTertiary
                     else ApexColors.TextPrimary.copy(alpha = contentAlpha),
