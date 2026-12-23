@@ -30,6 +30,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -750,12 +761,19 @@ fun MultiviewScreen(
                             }
                         }
 
+                        val mvFocusManager = LocalFocusManager.current
+                        val mvKeyboard = LocalSoftwareKeyboardController.current
                         OutlinedTextField(
                             value = pickerQuery,
                             onValueChange = { pickerQuery = it },
                             placeholder = { Text("Search channels...", color = Color(0xFF8E8E93)) },
                             leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color(0xFF8E8E93)) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                mvKeyboard?.hide()
+                                mvFocusManager.moveFocus(FocusDirection.Down)
+                            }),
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -766,7 +784,22 @@ fun MultiviewScreen(
                                 unfocusedContainerColor = Color(0xFF151921),
                                 cursorColor = Color.White
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (ev.key.nativeKeyCode) {
+                                        android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                            mvKeyboard?.hide()
+                                            mvFocusManager.moveFocus(FocusDirection.Down)
+                                        }
+                                        android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                            mvKeyboard?.hide()
+                                            mvFocusManager.moveFocus(FocusDirection.Up)
+                                        }
+                                        else -> false
+                                    }
+                                }
                         )
 
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {

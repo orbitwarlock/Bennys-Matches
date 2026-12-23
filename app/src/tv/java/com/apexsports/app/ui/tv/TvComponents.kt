@@ -45,7 +45,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -82,7 +90,6 @@ sealed class TvDestination(val id: String, val label: String) {
     data object LiveNow : TvDestination("live", "Live Now")
     data object Upcoming : TvDestination("upcoming", "Upcoming")
     data object MyTeams : TvDestination("my_teams", "My Teams")
-    data object FindGame : TvDestination("find", "Find a Game")
     data object Replays : TvDestination("replays", "Replays")
     data object AllLeagues : TvDestination("all_leagues", "All Leagues")
     data class LeagueView(val league: League) : TvDestination("league_${league.id}", league.label)
@@ -137,6 +144,26 @@ private fun Color.blendOver(bg: Color): Color {
  * DPAD_CENTER / Enter / NumPadEnter / tap — eliminating the previous double-focus-stop
  * and double-click bugs caused by stacking manual `.onKeyEvent` + `.focusable()`.
  */
+@Composable
+fun Modifier.tvTextFieldDpadEscape(): Modifier {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    return this.onPreviewKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (ev.key.nativeKeyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                keyboard?.hide()
+                focusManager.moveFocus(FocusDirection.Down)
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                keyboard?.hide()
+                focusManager.moveFocus(FocusDirection.Up)
+            }
+            else -> false
+        }
+    }
+}
+
 @Composable
 fun Modifier.tvFocusableClick(
     onClick: () -> Unit,
@@ -201,9 +228,6 @@ fun TvSidebar(
             }
             item(key = "nav_myteams") {
                 TvNavPill("My Teams", Icons.Rounded.Star, active == TvDestination.MyTeams) { onSelect(TvDestination.MyTeams) }
-            }
-            item(key = "nav_find") {
-                TvNavPill("Find a Game", Icons.Rounded.Search, active == TvDestination.FindGame) { onSelect(TvDestination.FindGame) }
             }
             item(key = "nav_replays") {
                 TvNavPill("Replays", Icons.Rounded.History, active == TvDestination.Replays) { onSelect(TvDestination.Replays) }

@@ -17,7 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Search
@@ -26,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +69,14 @@ fun TvLiveTvScreen(
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val channelsListState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // Always jump back to the very top of the channel list when picking a new category or playlist!
+    LaunchedEffect(state.selectedCategory, state.selectedPlaylistId) {
+        channelsListState.scrollToItem(0)
+    }
 
     val playlistChoices = remember(state.enabledPlaylists) {
         listOf(ChannelsUiState.PLAYLIST_ALL to "All Playlists") +
@@ -121,6 +137,11 @@ fun TvLiveTvScreen(
                 placeholder = { Text("Search channels", color = ApexColors.TextTertiary, fontSize = 12.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Search, null, tint = ApexColors.TextSecondary, modifier = Modifier.size(16.dp)) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    keyboard?.hide()
+                    focusManager.moveFocus(FocusDirection.Down)
+                }),
                 shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = ApexColors.TextPrimary,
@@ -130,7 +151,7 @@ fun TvLiveTvScreen(
                     focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.6f),
                     unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.45f)
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape()
             )
 
             // Sort toggle: Playlist Default | A-Z
@@ -160,7 +181,7 @@ fun TvLiveTvScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (mode == CategorySortMode.PLAYLIST_DEFAULT) "Default" else "Aâ€“Z",
+                            text = if (mode == CategorySortMode.PLAYLIST_DEFAULT) "Default" else "A–Z",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (sortFocused) ApexColors.TrueBlack else ApexColors.TextPrimary
@@ -185,7 +206,7 @@ fun TvLiveTvScreen(
                 }
                 item(key = "tv_cat_fav") {
                     TvCategoryItem(
-                        name = "â˜… Favorites",
+                        name = "★ Favorites",
                         count = state.favoriteIds.size,
                         selected = state.selectedCategory == ChannelsUiState.CATEGORY_FAVORITES,
                         onClick = { viewModel.selectCategory(ChannelsUiState.CATEGORY_FAVORITES) }
@@ -251,7 +272,7 @@ fun TvLiveTvScreen(
             if (state.visibleChannels.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (state.allChannelsCount == 0) "No playlist connected. Go to Settings â†’ Profile & IPTV Account."
+                        text = if (state.allChannelsCount == 0) "No playlist connected. Go to Settings → Profile & IPTV Account."
                         else "No channels match this filter.",
                         color = ApexColors.TextSecondary,
                         fontSize = 14.sp
@@ -259,6 +280,7 @@ fun TvLiveTvScreen(
                 }
             } else {
                 LazyColumn(
+                    state = channelsListState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 20.dp)
@@ -362,12 +384,12 @@ private fun TvChannelRow(
         if (nowProgram != null) {
             val s = Instant.ofEpochMilli(nowProgram.startEpochMillis).atZone(ZoneId.systemDefault()).format(TV_EPG_FMT)
             val e = Instant.ofEpochMilli(nowProgram.endEpochMillis).atZone(ZoneId.systemDefault()).format(TV_EPG_FMT)
-            "${nowProgram.title} â€¢ $s â€“ $e"
+            "${nowProgram.title} • $s – $e"
         } else {
             listOfNotNull(
                 channel.playlistName.takeIf { it.isNotBlank() },
                 channel.groupTitle
-            ).joinToString(" â€¢ ")
+            ).joinToString(" • ")
         }
     }
 

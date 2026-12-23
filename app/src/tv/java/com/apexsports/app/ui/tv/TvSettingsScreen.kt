@@ -1131,7 +1131,7 @@ fun TvSettingsScreen(
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                     keyboardActions = KeyboardActions(onDone = { runCatching { ickxSaveFocus.requestFocus() } }),
                                     colors = tvFieldColors(),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).tvTextFieldDpadEscape()
                                 )
                                 TvApiActionButton("Save", modifier = Modifier.focusRequester(ickxSaveFocus)) {
                                     scope.launch {
@@ -1178,7 +1178,7 @@ fun TvSettingsScreen(
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                     keyboardActions = KeyboardActions(onDone = { runCatching { bbSaveFocus.requestFocus() } }),
                                     colors = tvFieldColors(),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).tvTextFieldDpadEscape()
                                 )
                                 TvApiActionButton(
                                     label = if (bbInput.isBlank()) "Test" else "Save",
@@ -1228,7 +1228,7 @@ fun TvSettingsScreen(
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                     keyboardActions = KeyboardActions(onDone = { runCatching { tsdbSaveFocus.requestFocus() } }),
                                     colors = tvFieldColors(),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).tvTextFieldDpadEscape()
                                 )
                                 TvApiActionButton(
                                     label = if (tsdbInput.isBlank()) "Test Free" else "Save",
@@ -1447,14 +1447,14 @@ private fun TvDirectPlaylistForm(
             Box(Modifier.weight(1f)) { TvSettingsRow("Xtream Codes", trailing = if (!isM3u) "✓" else null) { isM3u = false } }
             Box(Modifier.weight(1f)) { TvSettingsRow("M3U URL", trailing = if (isM3u) "✓" else null) { isM3u = true } }
         }
-        OutlinedTextField(name, { name = it }, label = { Text("Playlist Name") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(name, { name = it }, label = { Text("Playlist Name") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape())
         if (!isM3u) {
-            OutlinedTextField(server, { server = it }, label = { Text("Server URL (http://example.com:8080)") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(server, { server = it }, label = { Text("Server URL (http://example.com:8080)") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape())
+            OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape())
+            OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape())
         } else {
-            OutlinedTextField(m3uUrl, { m3uUrl = it }, label = { Text("M3U / M3U8 URL") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(epgUrl, { epgUrl = it }, label = { Text("EPG URL (Optional)") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(m3uUrl, { m3uUrl = it }, label = { Text("M3U / M3U8 URL") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape())
+            OutlinedTextField(epgUrl, { epgUrl = it }, label = { Text("EPG URL (Optional)") }, singleLine = true, colors = tvFieldColors(), modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape())
         }
         error?.let { Text(it, color = ApexColors.LiveRed, fontSize = 12.sp) }
         TvSettingsRow(

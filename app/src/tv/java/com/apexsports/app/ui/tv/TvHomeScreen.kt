@@ -16,6 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.GridView
@@ -91,25 +97,31 @@ fun TvHomeScreen(
         when (destination) {
             TvDestination.Home -> {
                 scoresViewModel.setSearchActive(false)
+                scoresViewModel.updateSearchQuery("")
                 scoresViewModel.selectLeague(League.ALL)
             }
             TvDestination.Upcoming -> {
                 scoresViewModel.setSearchActive(false)
+                scoresViewModel.updateSearchQuery("")
                 scoresViewModel.selectLeague(League.ALL)
+                // Default straight to Tomorrow / Upcoming games instead of staying on Today!
+                val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
+                val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
+                scoresViewModel.selectDate(tmrwIdx)
             }
             TvDestination.LiveNow -> {
                 scoresViewModel.setSearchActive(false)
+                scoresViewModel.updateSearchQuery("")
                 scoresViewModel.showLiveOnly()
             }
             TvDestination.MyTeams -> {
                 scoresViewModel.setSearchActive(false)
+                scoresViewModel.updateSearchQuery("")
                 scoresViewModel.showFavoritesOnly()
-            }
-            TvDestination.FindGame -> {
-                scoresViewModel.setSearchActive(true)
             }
             is TvDestination.LeagueView -> {
                 scoresViewModel.setSearchActive(false)
+                scoresViewModel.updateSearchQuery("")
                 scoresViewModel.selectLeague(destination.league)
             }
             else -> Unit
@@ -120,7 +132,6 @@ fun TvHomeScreen(
         TvDestination.Home -> Icons.Rounded.Home
         TvDestination.Upcoming -> Icons.Rounded.AccessTime
         TvDestination.MyTeams -> Icons.Rounded.Star
-        TvDestination.FindGame -> Icons.Rounded.Search
         TvDestination.Replays -> Icons.Rounded.History
         TvDestination.AllLeagues -> Icons.Rounded.GridView
         else -> null
@@ -154,48 +165,60 @@ fun TvHomeScreen(
             }
 
             else -> {
-                // Yesterday | Today | Upcoming date selector tabs (matching screenshot #3!)
-                if (destination != TvDestination.FindGame) {
-                    val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
-                    val yestIdx = (todayIdx - 1).coerceAtLeast(0)
-                    val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
+                // Yesterday | Today | Upcoming date selector tabs
+                val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
+                val yestIdx = (todayIdx - 1).coerceAtLeast(0)
+                val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TvDatePill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
-                        TvDatePill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
-                        TvDatePill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Text(
-                            text = state.selectedDate.date.format(TV_DAY_FMT),
-                            fontSize = 12.sp,
-                            color = ApexColors.TextSecondary
-                        )
-                    }
-                } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvDatePill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
+                    TvDatePill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
+                    TvDatePill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = state.selectedDate.date.format(TV_DAY_FMT),
+                        fontSize = 12.sp,
+                        color = ApexColors.TextSecondary
+                    )
+                }
+
+                // Inline Search Bar directly on Home (with D-pad Up/Down focus escape!)
+                if (destination == TvDestination.Home) {
+                    val focusManager = LocalFocusManager.current
+                    val keyboard = LocalSoftwareKeyboardController.current
                     OutlinedTextField(
                         value = state.searchQuery,
-                        onValueChange = scoresViewModel::updateSearchQuery,
-                        placeholder = { Text("Search teams, leagues, matchups (Yesterday, Today & Upcoming)…", color = ApexColors.TextTertiary) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, null, tint = ApexColors.TextSecondary) },
+                        onValueChange = { q ->
+                            scoresViewModel.setSearchActive(q.isNotBlank())
+                            scoresViewModel.updateSearchQuery(q)
+                        },
+                        placeholder = { Text("Search teams, leagues, matchups…", color = ApexColors.TextTertiary, fontSize = 13.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, null, tint = ApexColors.TextSecondary, modifier = Modifier.size(18.dp)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            keyboard?.hide()
+                            focusManager.moveFocus(FocusDirection.Down)
+                        }),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = ApexColors.TextPrimary,
                             unfocusedBorderColor = ApexColors.HairlineBorder,
                             focusedTextColor = ApexColors.TextPrimary,
                             unfocusedTextColor = ApexColors.TextPrimary,
-                            focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.7f),
+                            focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.72f),
                             unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.55f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .tvTextFieldDpadEscape()
                     )
                 }
 

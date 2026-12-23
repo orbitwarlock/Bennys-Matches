@@ -157,7 +157,7 @@ fun TvPlayerScreen(
     var showOsd by remember { mutableStateOf(true) }
     var activeDrawer by remember { mutableStateOf(TvPlayerDrawer.NONE) }
     var showTicker by remember { mutableStateOf(false) }
-    var lastUpPressMs by remember { mutableLongStateOf(0L) }
+    var pendingUpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var lastChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var currentChannelTrack by remember { mutableStateOf<IptvChannel?>(null) }
     var actionMenuGame by remember { mutableStateOf<Game?>(null) }
@@ -400,16 +400,23 @@ fun TvPlayerScreen(
                 interactionTick++
                 val code = ev.key.nativeKeyCode
 
-                // Global double-Up (↑↑) toggles the Live Score Ticker ON/OFF anytime!
-                if (code == KeyEvent.KEYCODE_DPAD_UP) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastUpPressMs in 50L..420L) {
+                // Distinguish double-Up (↑↑ -> Ticker ONLY) from single-Up (↑ -> Live Scores) with a 320ms window!
+                if (code == KeyEvent.KEYCODE_DPAD_UP && !showOsd && activeDrawer == TvPlayerDrawer.NONE) {
+                    if (pendingUpJob?.isActive == true) {
+                        pendingUpJob?.cancel()
+                        pendingUpJob = null
                         showTicker = !showTicker
-                        lastUpPressMs = 0L
                         seekToast = if (showTicker) "Score Ticker ON (↑↑ to hide)" else "Score Ticker OFF"
                         return@onPreviewKeyEvent true
                     }
-                    lastUpPressMs = now
+                    pendingUpJob = scope.launch {
+                        delay(320L)
+                        pendingUpJob = null
+                        if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
+                            activeDrawer = TvPlayerDrawer.LIVE_SCORES
+                        }
+                    }
+                    return@onPreviewKeyEvent true
                 }
 
                 // When the Seek Bar is highlighted, Left/Right scrubs fast & OK commits immediately!
@@ -455,12 +462,6 @@ fun TvPlayerScreen(
                         playbackManager.skipPrevious()
                         showOsd = true
                         true
-                    }
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            activeDrawer = TvPlayerDrawer.LIVE_SCORES
-                            true
-                        } else false
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
@@ -616,16 +617,8 @@ fun TvPlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xE60B0E14))
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                teamAccentColor.copy(alpha = if (matchedGameForStats != null) 0.14f else 0f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                    .background(Color(0xEE090B0F))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
                     .padding(horizontal = 22.dp, vertical = 16.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -819,25 +812,27 @@ fun TvPlayerScreen(
                         TvOsdPill("Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
                         TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
                         TvOsdPill("More", Icons.Rounded.MoreHoriz) { activeDrawer = TvPlayerDrawer.MORE }
+                    }
 
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        // Minimal contextual keycap shortcut badges
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (state.isReplay) {
-                                TvKeycapHint("▲", "Seek")
-                                TvKeycapHint("▼", "Channels")
-                                TvKeycapHint("▲▲", "Ticker")
-                                TvKeycapHint("Back", "Hide")
-                            } else {
-                                TvKeycapHint("▼", "Channels")
-                                TvKeycapHint("▲", "Scores")
-                                TvKeycapHint("▲▲", "Ticker")
-                                TvKeycapHint("◄", "Recent")
-                            }
+                    // Dedicated clean row UNDERNEATH the pills so remote hints never get clipped!
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (state.isReplay) {
+                            TvKeycapHint("▲", "Seek Bar (hold ◄/► fast scrub)")
+                            TvKeycapHint("▼", "Channels")
+                            TvKeycapHint("▲▲", "Score Ticker")
+                            TvKeycapHint("OK", "Controls")
+                            TvKeycapHint("Back", "Hide / Exit")
+                        } else {
+                            TvKeycapHint("▼", "Channels")
+                            TvKeycapHint("▲", "Live Scores")
+                            TvKeycapHint("▲▲", "Score Ticker")
+                            TvKeycapHint("◄", "Recent")
+                            TvKeycapHint("►", "Last Channel")
+                            TvKeycapHint("Back", "Hide / Exit")
                         }
                     }
                 }
