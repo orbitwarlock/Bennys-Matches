@@ -98,6 +98,12 @@ class SettingsRepository(private val context: Context) {
         AppThemeOption.fromId(prefs[KEY_APP_THEME])
     }
 
+    val multiviewLayout: Flow<com.apexsports.app.domain.model.MultiviewLayout> = context.settingsDataStore.data.map { prefs ->
+        val raw = prefs[KEY_MULTIVIEW_LAYOUT]
+        com.apexsports.app.domain.model.MultiviewLayout.entries.firstOrNull { it.name == raw }
+            ?: com.apexsports.app.domain.model.MultiviewLayout.AUTO
+    }
+
     val autoFailoverEnabled: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_AUTO_FAILOVER] ?: true
     }
@@ -292,6 +298,10 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[KEY_APP_THEME] = theme.id }
     }
 
+    suspend fun setMultiviewLayout(layout: com.apexsports.app.domain.model.MultiviewLayout) {
+        context.settingsDataStore.edit { it[KEY_MULTIVIEW_LAYOUT] = layout.name }
+    }
+
     suspend fun setAutoFailoverEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_AUTO_FAILOVER] = enabled }
     }
@@ -408,6 +418,7 @@ class SettingsRepository(private val context: Context) {
         private val KEY_SPOILERS_JSON = stringPreferencesKey("spoilers_json")
         private val KEY_NOTIFICATIONS_JSON = stringPreferencesKey("notifications_json")
         private val KEY_APP_THEME = stringPreferencesKey("app_theme_id")
+        private val KEY_MULTIVIEW_LAYOUT = stringPreferencesKey("multiview_layout")
         private val KEY_AUTO_FAILOVER = booleanPreferencesKey("auto_failover_enabled")
         private val KEY_STALL_TIMEOUT_SECONDS = intPreferencesKey("stall_timeout_seconds")
         private val KEY_BACKGROUND_PLAY = booleanPreferencesKey("background_play_enabled")

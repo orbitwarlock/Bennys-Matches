@@ -63,6 +63,11 @@ fun BennysTvApp(container: AppContainer) {
     var isMultiviewOpen by remember { mutableStateOf(false) }
     var multiviewPrimaryChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var multiviewSecondaryChannel by remember { mutableStateOf<IptvChannel?>(null) }
+    var multiviewSecondaryGameId by remember { mutableStateOf<String?>(null) }
+    var multiviewSecondaryBackups by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
+    val savedMultiviewLayout by container.settingsRepository.multiviewLayout.collectAsStateWithLifecycle(
+        initialValue = com.apexsports.app.domain.model.MultiviewLayout.AUTO
+    )
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
@@ -239,6 +244,8 @@ fun BennysTvApp(container: AppContainer) {
                         container.playbackManager.stop()
                         multiviewPrimaryChannel = currentPlaying ?: second
                         multiviewSecondaryChannel = if (currentPlaying != null) second else null
+                        multiviewSecondaryGameId = if (currentPlaying != null) game.id else null
+                        multiviewSecondaryBackups = matches.map { it.channel }
                         isPlayerOpen = false
                         isMultiviewOpen = true
                     }
@@ -259,12 +266,27 @@ fun BennysTvApp(container: AppContainer) {
             MultiviewScreen(
                 initialChannel = multiviewPrimaryChannel,
                 secondaryInitialChannel = multiviewSecondaryChannel,
+                secondaryInitialGameId = multiviewSecondaryGameId,
+                secondaryBackupQueue = multiviewSecondaryBackups,
                 allChannels = allChannels,
+                liveGames = scoresState.games,
+                initialLayout = savedMultiviewLayout,
+                onLayoutChanged = { layout -> scope.launch { container.settingsRepository.setMultiviewLayout(layout) } },
+                onExpandToFullscreen = { ch, q, label ->
+                    isMultiviewOpen = false
+                    multiviewPrimaryChannel = null
+                    multiviewSecondaryChannel = null
+                    multiviewSecondaryGameId = null
+                    multiviewSecondaryBackups = emptyList()
+                    openPlayer(ch, q, label, false)
+                },
                 maxProviderConnections = container.iptvRepository.getMaxActiveConnectionsAllowed(),
                 onBack = {
                     isMultiviewOpen = false
                     multiviewPrimaryChannel = null
                     multiviewSecondaryChannel = null
+                    multiviewSecondaryGameId = null
+                    multiviewSecondaryBackups = emptyList()
                 }
             )
         }

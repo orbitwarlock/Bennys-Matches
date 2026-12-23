@@ -102,13 +102,13 @@ fun TvBackdrop(
 ) {
     val base = ApexColors.TrueBlack
     val card = ApexColors.CardSurface
-    val accent = ApexColors.AccentBlue
-    val brush = remember(base, card, accent) {
-        Brush.linearGradient(
+    val secondary = ApexColors.SecondarySurface
+    val brush = remember(base, card, secondary) {
+        Brush.verticalGradient(
             colors = listOf(
-                accent.copy(alpha = 0.22f).blendOver(card),
-                base.copy(alpha = 0.92f).blendOver(card),
-                base
+                secondary.copy(alpha = 0.55f).blendOver(card),
+                base,
+                base.copy(alpha = 0.88f).blendOver(Color.Black)
             )
         )
     }

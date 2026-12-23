@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.5",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.5.apk",
-  "sha256": "b1178816ff809ea7fcf82bdd2b3c8615a56615e3ecf63e9314fd1ee47a24e35e",
-  "releaseNotes": "Smart playlist & EPG refreshes (no more refreshing every time the app opens; adds staleness guard, 304 conditional HTTP, active-playback deferral & 30-min backoff) plus major TV Multiview fixes: releases single-player decoder first, Play in Multiview opens both games side-by-side, full D-pad focus highlights & OK action menu, BackHandler fix, UID-keyed players, and off-UI-thread 60k-channel search.",
+  "versionCode": 7,
+  "versionName": "1.0.6",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.6.apk",
+  "sha256": "93907e744e7e7f9fc5513304a5a0135f0679e0dcc117b7427e2eb84d110ea44c",
+  "releaseNotes": "All 5 TV Multiview upgrades (Live Games picker tab, saved layout, per-tile live score badges, decoder guardrail + Audio Only, auto-failover & Expand to Fullscreen), fixed TV API Settings with inline Save/Test/Clear + Boxerbook & TheSportsDB key inputs, TheSportsDB free broadcast enrichment, and new brighter themes led by Pitch Emerald.",
   "minAndroidSdk": 26
 }

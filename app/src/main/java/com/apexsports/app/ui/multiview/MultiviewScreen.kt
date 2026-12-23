@@ -36,7 +36,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -79,7 +82,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.apexsports.app.BuildConfig
 import com.apexsports.app.core.NetworkModule
+import com.apexsports.app.domain.matcher.BroadcastMatcher
+import com.apexsports.app.domain.model.ChannelMatch
+import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
 import com.apexsports.app.domain.model.MultiviewLayout
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +96,11 @@ import java.util.UUID
 
 private data class MultiviewSlot(
     val uid: String = UUID.randomUUID().toString().take(8),
-    val channel: IptvChannel
+    val channel: IptvChannel,
+    val backupQueue: List<IptvChannel> = emptyList(),
+    val backupAttemptIndex: Int = 0,
+    val gameId: String? = null,
+    val audioOnly: Boolean = false
 )
 
 @OptIn(UnstableApi::class)
@@ -97,7 +108,13 @@ private data class MultiviewSlot(
 fun MultiviewScreen(
     initialChannel: IptvChannel?,
     secondaryInitialChannel: IptvChannel? = null,
+    secondaryInitialGameId: String? = null,
+    secondaryBackupQueue: List<IptvChannel> = emptyList(),
     allChannels: List<IptvChannel>,
+    liveGames: List<Game> = emptyList(),
+    initialLayout: MultiviewLayout = MultiviewLayout.AUTO,
+    onLayoutChanged: (MultiviewLayout) -> Unit = {},
+    onExpandToFullscreen: ((IptvChannel, List<IptvChannel>, String) -> Unit)? = null,
     maxProviderConnections: Int?,
     onBack: () -> Unit
 ) {
@@ -109,17 +126,29 @@ fun MultiviewScreen(
         mutableStateListOf<MultiviewSlot>().apply {
             if (initialChannel != null) add(MultiviewSlot(channel = initialChannel))
             if (secondaryInitialChannel != null && secondaryInitialChannel.id != initialChannel?.id) {
-                add(MultiviewSlot(channel = secondaryInitialChannel))
+                add(
+                    MultiviewSlot(
+                        channel = secondaryInitialChannel,
+                        backupQueue = secondaryBackupQueue,
+                        gameId = secondaryInitialGameId
+                    )
+                )
             }
         }
     }
     var activeAudioIndex by remember { mutableIntStateOf(0) }
-    var layout by remember { mutableStateOf(MultiviewLayout.AUTO) }
+    var layout by remember(initialLayout) { mutableStateOf(initialLayout) }
     var pickingSlotIndex by remember { mutableStateOf<Int?>(null) } // null = closed, -1 = add new
-    var slotActionIndex by remember { mutableStateOf<Int?>(null) } // TV OK action popup for a slot
+    var pickerTabIsLive by remember { mutableStateOf(liveGames.isNotEmpty()) }
+    var slotActionIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingDecoderWarning by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pickerQuery by remember { mutableStateOf("") }
     var pickerPlaylistId by remember { mutableStateOf("__ALL__") }
     var filteredChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
+    var liveMatchesMap by remember { mutableStateOf<Map<String, List<ChannelMatch>>>(emptyMap()) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
+
+    val channelIndex = remember(allChannels) { BroadcastMatcher.buildIndex(allChannels) }
 
     val availablePlaylists = remember(allChannels) {
         allChannels
@@ -130,9 +159,17 @@ fun MultiviewScreen(
             .sortedBy { it.second.lowercase() }
     }
 
+    LaunchedEffect(statusBanner) {
+        if (statusBanner != null) {
+            delay(2_600L)
+            statusBanner = null
+        }
+    }
+
     // Proper Back navigation on both TV remotes and Mobile!
     BackHandler {
         when {
+            pendingDecoderWarning != null -> pendingDecoderWarning = null
             slotActionIndex != null -> slotActionIndex = null
             pickingSlotIndex != null -> {
                 pickingSlotIndex = null
@@ -142,9 +179,23 @@ fun MultiviewScreen(
         }
     }
 
+    // Off-UI-thread matching for the Live Games picker tab
+    LaunchedEffect(pickingSlotIndex, pickerTabIsLive, liveGames, channelIndex) {
+        if (pickingSlotIndex == null || !pickerTabIsLive) return@LaunchedEffect
+        if (channelIndex.isEmpty || liveGames.isEmpty()) {
+            liveMatchesMap = emptyMap()
+            return@LaunchedEffect
+        }
+        liveMatchesMap = withContext(Dispatchers.Default) {
+            liveGames.filter { it.isLive || it.isUpcoming }
+                .take(30)
+                .associate { g -> g.id to BroadcastMatcher.matchGameIndexed(g, channelIndex) }
+        }
+    }
+
     // Off-UI-thread debounced channel filtering so 60k+ playlists stay silky smooth on Onn 4K TV boxes!
-    LaunchedEffect(pickingSlotIndex, pickerQuery, pickerPlaylistId, allChannels) {
-        if (pickingSlotIndex == null) return@LaunchedEffect
+    LaunchedEffect(pickingSlotIndex, pickerTabIsLive, pickerQuery, pickerPlaylistId, allChannels) {
+        if (pickingSlotIndex == null || pickerTabIsLive) return@LaunchedEffect
         if (pickerQuery.isNotBlank()) delay(140L)
         filteredChannels = withContext(Dispatchers.Default) {
             val byPlaylist = if (pickerPlaylistId == "__ALL__") allChannels
@@ -162,19 +213,23 @@ fun MultiviewScreen(
         }
     }
 
-    // Map of slot UID -> independent ExoPlayer so switching 1 stream never restarts the others
-    // and adding the same channel twice never collides or leaks a hardware decoder!
     val players = remember { mutableMapOf<String, ExoPlayer>() }
+    val trackSelectors = remember { mutableMapOf<String, DefaultTrackSelector>() }
 
     fun getOrCreatePlayerFor(slot: MultiviewSlot, isSecondary: Boolean): ExoPlayer {
         players[slot.uid]?.let { return it }
         val channel = slot.channel
         val trackSelector = DefaultTrackSelector(context).apply {
-            if (isSecondary) {
+            val builder = buildUponParameters()
+            if (slot.audioOnly) {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+            } else if (isSecondary) {
                 // Prefer <=720p on secondary streams to stay well within low-RAM TV decoder limits
-                setParameters(buildUponParameters().setMaxVideoSize(1280, 720))
+                builder.setMaxVideoSize(1280, 720)
             }
+            setParameters(builder)
         }
+        trackSelectors[slot.uid] = trackSelector
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(2_000, 8_000, 1_000, 1_800)
             .build()
@@ -204,6 +259,58 @@ fun MultiviewScreen(
         return player
     }
 
+    fun releaseSlotPlayer(uid: String) {
+        players.remove(uid)?.release()
+        trackSelectors.remove(uid)
+    }
+
+    fun setSlotAudioOnly(idx: Int, audioOnly: Boolean) {
+        if (idx !in slots.indices) return
+        val slot = slots[idx]
+        trackSelectors[slot.uid]?.let { sel ->
+            sel.setParameters(
+                sel.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+            )
+        }
+        slots[idx] = slot.copy(audioOnly = audioOnly)
+        statusBanner = if (audioOnly) "${slot.channel.name}: Audio Only" else "${slot.channel.name}: Video restored"
+    }
+
+    fun tryFailoverSlot(uid: String) {
+        val idx = slots.indexOfFirst { it.uid == uid }
+        if (idx < 0) return
+        val slot = slots[idx]
+        val nextIdx = slot.backupAttemptIndex + 1
+        val candidates = slot.backupQueue.filter { it.id != slot.channel.id }
+        val nextChannel = candidates.getOrNull(nextIdx - 1) ?: return
+        releaseSlotPlayer(uid)
+        slots[idx] = slot.copy(
+            channel = nextChannel,
+            backupAttemptIndex = nextIdx
+        )
+        statusBanner = "Failover → ${nextChannel.name}"
+    }
+
+    fun addOrReplaceSlotWithGuard(targetIdx: Int, newSlot: MultiviewSlot) {
+        val applyAction = {
+            if (targetIdx == -1 && slots.size < 4) {
+                slots.add(newSlot)
+            } else if (targetIdx in slots.indices) {
+                val old = slots[targetIdx]
+                releaseSlotPlayer(old.uid)
+                slots[targetIdx] = newSlot
+            }
+            pickingSlotIndex = null
+            pickerQuery = ""
+        }
+        // Hardware decoder guardrail on Android TV when adding a 3rd or 4th simultaneous video stream
+        if (BuildConfig.IS_TV && targetIdx == -1 && slots.size >= 2) {
+            pendingDecoderWarning = applyAction
+        } else {
+            applyAction()
+        }
+    }
+
     // Keep audio strictly on the selected slot
     LaunchedEffect(activeAudioIndex, slots.toList()) {
         slots.forEachIndexed { idx, slot ->
@@ -218,13 +325,14 @@ fun MultiviewScreen(
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             players.values.forEach { runCatching { it.release() } }
             players.clear()
+            trackSelectors.clear()
         }
     }
 
     fun removeSlotAt(idx: Int) {
         if (idx !in slots.indices) return
         val removed = slots.removeAt(idx)
-        players.remove(removed.uid)?.release()
+        releaseSlotPlayer(removed.uid)
         if (activeAudioIndex >= slots.size) activeAudioIndex = (slots.size - 1).coerceAtLeast(0)
         slotActionIndex = null
     }
@@ -237,6 +345,7 @@ fun MultiviewScreen(
         }
     }
 
+    val gamesById = remember(liveGames) { liveGames.associateBy { it.id } }
     val overConnectionLimit = maxProviderConnections != null && slots.size > maxProviderConnections
 
     Column(
@@ -245,7 +354,7 @@ fun MultiviewScreen(
             .background(Color.Black)
             .safeDrawingPadding()
     ) {
-        // Top floating-style toolbar with crisp D-pad focus highlights
+        // Top toolbar with crisp D-pad focus highlights
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -264,9 +373,14 @@ fun MultiviewScreen(
                     fontSize = 15.sp
                 )
                 Text(
-                    text = if (overConnectionLimit) "Exceeds provider limit ($maxProviderConnections conn.)"
-                    else "OK selects audio • OK again for Swap / Pause / Remove",
-                    color = if (overConnectionLimit) Color(0xFFFFD60A) else Color(0xFF8E8E93),
+                    text = statusBanner
+                        ?: if (overConnectionLimit) "Exceeds provider limit ($maxProviderConnections conn.)"
+                        else "OK selects audio • OK again for Menu / Fullscreen / Audio Only",
+                    color = when {
+                        statusBanner != null -> Color(0xFF34D399)
+                        overConnectionLimit -> Color(0xFFFFD60A)
+                        else -> Color(0xFF8E8E93)
+                    },
                     fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -274,10 +388,13 @@ fun MultiviewScreen(
             }
             MvFocusPill(icon = Icons.Rounded.GridView, label = layout.label) {
                 val all = MultiviewLayout.entries
-                layout = all[(all.indexOf(layout) + 1) % all.size]
+                val next = all[(all.indexOf(layout) + 1) % all.size]
+                layout = next
+                onLayoutChanged(next)
             }
             if (slots.size < 4) {
                 MvFocusPill(icon = Icons.Rounded.Add, label = "Add Stream", emphasized = true) {
+                    pickerTabIsLive = liveGames.isNotEmpty()
                     pickingSlotIndex = -1
                 }
             }
@@ -302,7 +419,8 @@ fun MultiviewScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text("Add up to 4 live streams", color = Color(0xFFAEAEB2), fontSize = 15.sp)
-                            MvFocusPill(icon = Icons.Rounded.Add, label = "Add Channel", emphasized = true) {
+                            MvFocusPill(icon = Icons.Rounded.Add, label = "Add Stream", emphasized = true) {
+                                pickerTabIsLive = liveGames.isNotEmpty()
                                 pickingSlotIndex = -1
                             }
                         }
@@ -314,11 +432,13 @@ fun MultiviewScreen(
                         slots.forEachIndexed { idx, slot ->
                             MultiviewTile(
                                 slot = slot,
+                                liveGame = slot.gameId?.let { gamesById[it] },
                                 player = getOrCreatePlayerFor(slot, idx > 0),
                                 hasAudio = idx == activeAudioIndex,
                                 borderWidth = borderDp,
                                 onOk = { handleTileOk(idx) },
                                 onOpenMenu = { slotActionIndex = idx },
+                                onAutoFailover = { tryFailoverSlot(slot.uid) },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                             )
                         }
@@ -330,11 +450,13 @@ fun MultiviewScreen(
                         slots.forEachIndexed { idx, slot ->
                             MultiviewTile(
                                 slot = slot,
+                                liveGame = slot.gameId?.let { gamesById[it] },
                                 player = getOrCreatePlayerFor(slot, idx > 0),
                                 hasAudio = idx == activeAudioIndex,
                                 borderWidth = borderDp,
                                 onOk = { handleTileOk(idx) },
                                 onOpenMenu = { slotActionIndex = idx },
+                                onAutoFailover = { tryFailoverSlot(slot.uid) },
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         }
@@ -347,11 +469,13 @@ fun MultiviewScreen(
                     Column(Modifier.fillMaxSize()) {
                         MultiviewTile(
                             slot = mainSlot,
+                            liveGame = mainSlot.gameId?.let { gamesById[it] },
                             player = getOrCreatePlayerFor(mainSlot, false),
                             hasAudio = true,
                             borderWidth = borderDp,
                             onOk = { slotActionIndex = safeMainIdx },
                             onOpenMenu = { slotActionIndex = safeMainIdx },
+                            onAutoFailover = { tryFailoverSlot(mainSlot.uid) },
                             modifier = Modifier.weight(2f).fillMaxWidth()
                         )
                         Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -359,11 +483,13 @@ fun MultiviewScreen(
                                 if (idx != safeMainIdx) {
                                     MultiviewTile(
                                         slot = slot,
+                                        liveGame = slot.gameId?.let { gamesById[it] },
                                         player = getOrCreatePlayerFor(slot, true),
                                         hasAudio = false,
                                         borderWidth = borderDp,
                                         onOk = { activeAudioIndex = idx },
                                         onOpenMenu = { slotActionIndex = idx },
+                                        onAutoFailover = { tryFailoverSlot(slot.uid) },
                                         modifier = Modifier.weight(1f).fillMaxHeight()
                                     )
                                 }
@@ -373,7 +499,6 @@ fun MultiviewScreen(
                 }
 
                 else -> {
-                    // 2x2 Grid
                     Column(Modifier.fillMaxSize()) {
                         val top = slots.take(2)
                         val bottom = slots.drop(2)
@@ -381,11 +506,13 @@ fun MultiviewScreen(
                             top.forEachIndexed { idx, slot ->
                                 MultiviewTile(
                                     slot = slot,
+                                    liveGame = slot.gameId?.let { gamesById[it] },
                                     player = getOrCreatePlayerFor(slot, idx > 0),
                                     hasAudio = idx == activeAudioIndex,
                                     borderWidth = borderDp,
                                     onOk = { handleTileOk(idx) },
                                     onOpenMenu = { slotActionIndex = idx },
+                                    onAutoFailover = { tryFailoverSlot(slot.uid) },
                                     modifier = Modifier.weight(1f).fillMaxHeight()
                                 )
                             }
@@ -396,14 +523,57 @@ fun MultiviewScreen(
                                     val idx = i + 2
                                     MultiviewTile(
                                         slot = slot,
+                                        liveGame = slot.gameId?.let { gamesById[it] },
                                         player = getOrCreatePlayerFor(slot, true),
                                         hasAudio = idx == activeAudioIndex,
                                         borderWidth = borderDp,
                                         onOk = { handleTileOk(idx) },
                                         onOpenMenu = { slotActionIndex = idx },
+                                        onAutoFailover = { tryFailoverSlot(slot.uid) },
                                         modifier = Modifier.weight(1f).fillMaxHeight()
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Hardware Decoder Guardrail Warning (TV boxes adding 3rd or 4th stream)
+            pendingDecoderWarning?.let { proceed ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(400.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xF511151C))
+                            .border(1.dp, Color(0xFFFFD60A).copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Adding stream #${slots.size + 1}",
+                            color = Color(0xFFFFD60A),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Many budget Android TV boxes (such as Onn 4K) only decode 2–3 smooth video streams at once. You can switch any tile to Audio Only from its OK menu if decoding slows down.",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.5.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MvFocusPill(Icons.Rounded.Add, "Add Anyway", emphasized = true) {
+                                pendingDecoderWarning = null
+                                proceed()
+                            }
+                            MvFocusPill(Icons.Rounded.Close, "Cancel") {
+                                pendingDecoderWarning = null
                             }
                         }
                     }
@@ -415,6 +585,7 @@ fun MultiviewScreen(
                 val targetSlot = slots[idx]
                 val targetPlayer = players[targetSlot.uid]
                 val isPaused = targetPlayer?.playWhenReady == false
+                val linkedGame = targetSlot.gameId?.let { gamesById[it] }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -426,7 +597,7 @@ fun MultiviewScreen(
                 ) {
                     Column(
                         modifier = Modifier
-                            .width(340.dp)
+                            .width(350.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0xF511151C))
                             .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
@@ -434,24 +605,36 @@ fun MultiviewScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = targetSlot.channel.name,
+                            text = linkedGame?.displayMatchup ?: targetSlot.channel.name,
                             color = Color.White,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (targetSlot.channel.playlistName.isNotBlank()) {
-                            Text(
-                                text = targetSlot.channel.playlistName,
-                                color = Color(0xFF60A5FA),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Text(
+                            text = listOfNotNull(
+                                targetSlot.channel.name,
+                                targetSlot.channel.playlistName.takeIf { it.isNotBlank() }
+                            ).joinToString(" • "),
+                            color = Color(0xFF60A5FA),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Spacer(Modifier.height(2.dp))
-                        MvMenuRow(Icons.Rounded.SwapHoriz, "Replace Channel") {
+                        onExpandToFullscreen?.let { expand ->
+                            MvMenuRow(Icons.Rounded.Fullscreen, "Expand to Fullscreen") {
+                                val queue = (listOf(targetSlot.channel) + targetSlot.backupQueue).distinctBy { it.id }
+                                val label = linkedGame?.displayMatchup ?: targetSlot.channel.name
+                                slotActionIndex = null
+                                expand(targetSlot.channel, queue, label)
+                            }
+                        }
+                        MvMenuRow(Icons.Rounded.SwapHoriz, "Replace Channel / Game") {
                             slotActionIndex = null
+                            pickerTabIsLive = liveGames.isNotEmpty()
                             pickingSlotIndex = idx
                         }
                         MvMenuRow(
@@ -461,10 +644,18 @@ fun MultiviewScreen(
                             if (isPaused) targetPlayer?.play() else targetPlayer?.pause()
                             slotActionIndex = null
                         }
+                        MvMenuRow(
+                            if (targetSlot.audioOnly) Icons.Rounded.LiveTv else Icons.AutoMirrored.Rounded.VolumeUp,
+                            if (targetSlot.audioOnly) "Restore Video" else "Audio Only (Saves Decoder)"
+                        ) {
+                            setSlotAudioOnly(idx, !targetSlot.audioOnly)
+                            slotActionIndex = null
+                        }
                         if (slots.size >= 2) {
                             MvMenuRow(Icons.Rounded.GridView, "Focus Layout (Make Main)") {
                                 activeAudioIndex = idx
                                 layout = MultiviewLayout.FOCUS
+                                onLayoutChanged(MultiviewLayout.FOCUS)
                                 slotActionIndex = null
                             }
                         }
@@ -478,7 +669,7 @@ fun MultiviewScreen(
                 }
             }
 
-            // Channel Picker Overlay with Playlist Switcher Pills & Legible TV Focus!
+            // Channel & Live Games Picker Overlay!
             if (pickingSlotIndex != null) {
                 Column(
                     modifier = Modifier
@@ -487,7 +678,7 @@ fun MultiviewScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             if (pickingSlotIndex == -1) "Add Stream to Multiview" else "Replace Stream",
                             color = Color.White,
@@ -501,61 +692,138 @@ fun MultiviewScreen(
                         }
                     }
 
-                    if (availablePlaylists.size > 1) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item(key = "mv_pl_all") {
-                                MvPlaylistChip(
-                                    label = "All (${allChannels.size})",
-                                    selected = pickerPlaylistId == "__ALL__"
-                                ) { pickerPlaylistId = "__ALL__" }
-                            }
-                            items(availablePlaylists, key = { "mv_pl_${it.first}" }) { (id, name, count) ->
-                                MvPlaylistChip(
-                                    label = "$name ($count)",
-                                    selected = pickerPlaylistId == id
-                                ) { pickerPlaylistId = id }
-                            }
-                        }
+                    // Live Games vs All Channels tabs
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MvPlaylistChip(
+                            label = "Live Games (${liveGames.count { it.isLive }})",
+                            selected = pickerTabIsLive
+                        ) { pickerTabIsLive = true }
+                        MvPlaylistChip(
+                            label = "All Channels (${allChannels.size})",
+                            selected = !pickerTabIsLive
+                        ) { pickerTabIsLive = false }
                     }
 
-                    OutlinedTextField(
-                        value = pickerQuery,
-                        onValueChange = { pickerQuery = it },
-                        placeholder = { Text("Search channels...", color = Color(0xFF8E8E93)) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color(0xFF8E8E93)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color.White,
-                            unfocusedBorderColor = Color(0xFF2C2C2E),
-                            focusedContainerColor = Color(0xFF151921),
-                            unfocusedContainerColor = Color(0xFF151921),
-                            cursorColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
-                        itemsIndexed(filteredChannels, key = { idx, c -> "mv_${c.id}_$idx" }) { _, ch ->
-                            MvChannelPickerRow(ch) {
-                                val targetIdx = pickingSlotIndex ?: -1
-                                if (targetIdx == -1 && slots.size < 4) {
-                                    slots.add(MultiviewSlot(channel = ch))
-                                } else if (targetIdx in slots.indices) {
-                                    val old = slots[targetIdx]
-                                    players.remove(old.uid)?.release()
-                                    slots[targetIdx] = MultiviewSlot(channel = ch)
+                    if (pickerTabIsLive) {
+                        val activeLive = remember(liveGames) { liveGames.filter { it.isLive || it.isUpcoming }.take(30) }
+                        if (activeLive.isEmpty()) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text("No live games loaded right now. Switch to All Channels.", color = Color(0xFF8E8E93))
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                itemsIndexed(activeLive, key = { i, g -> "mvg_${g.compositeKey}_$i" }) { _, g ->
+                                    val matches = liveMatchesMap[g.id].orEmpty()
+                                    val best = matches.firstOrNull()
+                                    MvLiveGamePickerRow(g, best?.channel?.name) {
+                                        if (best != null) {
+                                            addOrReplaceSlotWithGuard(
+                                                targetIdx = pickingSlotIndex ?: -1,
+                                                newSlot = MultiviewSlot(
+                                                    channel = best.channel,
+                                                    backupQueue = matches.map { it.channel },
+                                                    gameId = g.id
+                                                )
+                                            )
+                                        } else {
+                                            statusBanner = "No matching IPTV channel for ${g.displayMatchup}"
+                                        }
+                                    }
                                 }
-                                pickingSlotIndex = null
-                                pickerQuery = ""
+                            }
+                        }
+                    } else {
+                        if (availablePlaylists.size > 1) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item(key = "mv_pl_all") {
+                                    MvPlaylistChip(
+                                        label = "All (${allChannels.size})",
+                                        selected = pickerPlaylistId == "__ALL__"
+                                    ) { pickerPlaylistId = "__ALL__" }
+                                }
+                                items(availablePlaylists, key = { "mv_pl_${it.first}" }) { (id, name, count) ->
+                                    MvPlaylistChip(
+                                        label = "$name ($count)",
+                                        selected = pickerPlaylistId == id
+                                    ) { pickerPlaylistId = id }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = pickerQuery,
+                            onValueChange = { pickerQuery = it },
+                            placeholder = { Text("Search channels...", color = Color(0xFF8E8E93)) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color(0xFF8E8E93)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = Color(0xFF2C2C2E),
+                                focusedContainerColor = Color(0xFF151921),
+                                unfocusedContainerColor = Color(0xFF151921),
+                                cursorColor = Color.White
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                            itemsIndexed(filteredChannels, key = { idx, c -> "mv_${c.id}_$idx" }) { _, ch ->
+                                MvChannelPickerRow(ch) {
+                                    addOrReplaceSlotWithGuard(
+                                        targetIdx = pickingSlotIndex ?: -1,
+                                        newSlot = MultiviewSlot(channel = ch)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MvLiveGamePickerRow(game: Game, matchedChannelName: String?, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) Color.White else Color(0xFF151921)
+    val fg = if (focused) Color.Black else Color.White
+    val sub = if (focused) Color.Black.copy(alpha = 0.72f) else if (game.isLive) Color(0xFFFF6B4A) else Color(0xFF8E8E93)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(if (focused) 2.dp else 1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (game.isUpcoming) game.displayMatchup else "${game.awayTeam.abbreviation} ${game.awayTeam.score} – ${game.homeTeam.score} ${game.homeTeam.abbreviation}",
+                color = fg,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${game.league.label} • ${if (game.isLive) game.shortDetail else game.formattedLocalStartTime()}" +
+                    (matchedChannelName?.let { " • $it" } ?: " • No channel match"),
+                color = sub,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(Icons.Rounded.Add, null, tint = if (matchedChannelName != null) fg else fg.copy(alpha = 0.35f))
     }
 }
 
@@ -681,24 +949,29 @@ private fun MvChannelPickerRow(ch: IptvChannel, onClick: () -> Unit) {
 @Composable
 private fun MultiviewTile(
     slot: MultiviewSlot,
+    liveGame: Game?,
     player: ExoPlayer,
     hasAudio: Boolean,
     borderWidth: androidx.compose.ui.unit.Dp,
     onOk: () -> Unit,
     onOpenMenu: () -> Unit,
+    onAutoFailover: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val channel = slot.channel
     var focused by remember { mutableStateOf(false) }
-    var tileError by remember(slot.uid) { mutableStateOf<String?>(null) }
+    var tileError by remember(slot.uid, slot.channel.id) { mutableStateOf<String?>(null) }
 
-    DisposableEffect(player, slot.uid) {
+    DisposableEffect(player, slot.uid, slot.channel.id) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                tileError = if (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) {
-                    "Hardware decoder limit reached"
+                if (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED) {
+                    tileError = "Decoder limit — open OK menu → Audio Only"
                 } else {
-                    "Stream error — press OK for options"
+                    if (slot.backupQueue.size > 1) {
+                        onAutoFailover()
+                    }
+                    tileError = "Stream error — press OK for options"
                 }
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -723,22 +996,55 @@ private fun MultiviewTile(
             .focusable()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOk)
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    this.player = player
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
+        if (!slot.audioOnly) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        this.player = player
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { view -> if (view.player !== player) view.player = player },
+                onRelease = { view -> view.player = null },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Color(0xFF0E141C)), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color(0xFF34D399), modifier = Modifier.size(30.dp))
+                    Text("Audio Only", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-            },
-            update = { view -> if (view.player !== player) view.player = player },
-            onRelease = { view -> view.player = null },
-            modifier = Modifier.fillMaxSize()
-        )
+            }
+        }
+
+        // Live Score Overlay Badge per tile (top-left) when linked to a game
+        liveGame?.let { g ->
+            val scoreText = if (g.isUpcoming) {
+                "${g.awayTeam.abbreviation} @ ${g.homeTeam.abbreviation} • ${g.formattedLocalStartTime()}"
+            } else {
+                "${g.awayTeam.abbreviation} ${g.awayTeam.score} – ${g.homeTeam.score} ${g.homeTeam.abbreviation} • ${if (g.isLive) g.shortDetail else "Final"}"
+            }
+            Text(
+                text = scoreText,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0xC90B0E14))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(7.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
 
         tileError?.let { errText ->
             Box(
@@ -753,7 +1059,7 @@ private fun MultiviewTile(
             }
         }
 
-        // Sleek bottom status strip showing active audio + playlist source + quick menu cue
+        // Sleek bottom status strip showing active audio + channel + OK cue
         Row(
             modifier = Modifier
                 .fillMaxWidth()

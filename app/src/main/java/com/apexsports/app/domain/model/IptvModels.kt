@@ -241,20 +241,24 @@ enum class PreferredRegion(val code: String, val label: String) {
 
 enum class AppThemeOption(val id: String, val label: String, val subtitle: String) {
     MIDNIGHT("midnight", "Midnight", "Apple Sports true black"),
-    SLATE("slate", "Slate", "Deep navy broadcast"),
-    EMERALD("emerald", "Pitch", "Stadium dark emerald"),
-    SUNSET("sunset", "Obsidian", "Warm court amber"),
-    CHRISTMAS("christmas", "Holiday", "Evergreen, crimson & gold"),
-    SNOWFALL("snowfall", "Snowfall", "Winter night with falling snow"),
-    CANDYCANE("candycane", "Candy Cane", "Velvet crimson & peppermint"),
-    ROYAL("royal", "Royal", "Imperial violet dark"),
-    ARCTIC("arctic", "Arctic", "Glacier steel cyan"),
-    CRIMSON("crimson", "Arena", "Carbon & scarlet"),
+    PITCH_EMERALD("emerald", "Pitch Emerald", "Vibrant stadium turf green"),
+    COBALT("cobalt", "Royal Cobalt", "Bright broadcast arena blue"),
+    CORAL("coral", "Sunset Coral", "Warm energetic terracotta"),
+    TEAL("teal", "Alpine Teal", "Crisp ocean teal glow"),
+    VIOLET("violet", "Championship", "Bright royal court violet"),
     LIGHT("light", "Daylight", "Crisp light mode");
 
     companion object {
-        fun fromId(id: String?): AppThemeOption =
-            entries.firstOrNull { it.id == id } ?: MIDNIGHT
+        fun fromId(id: String?): AppThemeOption = when (id?.lowercase()) {
+            "midnight", "slate", "arctic" -> MIDNIGHT
+            "emerald", "christmas", "pitch" -> PITCH_EMERALD
+            "cobalt", "snowfall" -> COBALT
+            "coral", "sunset", "crimson", "candycane" -> CORAL
+            "teal" -> TEAL
+            "violet", "royal" -> VIOLET
+            "light", "daylight" -> LIGHT
+            else -> entries.firstOrNull { it.id == id } ?: MIDNIGHT
+        }
     }
 }
 

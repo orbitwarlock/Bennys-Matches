@@ -72,7 +72,6 @@ import com.apexsports.app.ui.scores.ScoresViewModel
 import com.apexsports.app.ui.settings.SettingsScreen
 import com.apexsports.app.ui.settings.SettingsViewModel
 import com.apexsports.app.ui.theme.ApexColors
-import com.apexsports.app.ui.theme.SnowfallOverlay
 import kotlinx.coroutines.launch
 
 enum class TopDestination(
@@ -102,9 +101,6 @@ fun ApexNavGraph(
 
     val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
     val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
-    val appTheme by container.settingsRepository.appTheme.collectAsStateWithLifecycle(
-        initialValue = com.apexsports.app.domain.model.AppThemeOption.MIDNIGHT
-    )
 
     var multiviewSeedChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var detailGame by remember { mutableStateOf<Game?>(null) }
@@ -276,16 +272,22 @@ fun ApexNavGraph(
             }
 
             composable(MULTIVIEW_ROUTE) {
+                val savedLayout by container.settingsRepository.multiviewLayout.collectAsStateWithLifecycle(
+                    initialValue = com.apexsports.app.domain.model.MultiviewLayout.AUTO
+                )
                 MultiviewScreen(
                     initialChannel = multiviewSeedChannel,
                     allChannels = allChannels,
+                    initialLayout = savedLayout,
+                    onLayoutChanged = { layout -> scope.launch { container.settingsRepository.setMultiviewLayout(layout) } },
+                    onExpandToFullscreen = { ch, q, label ->
+                        navController.popBackStack()
+                        openPlayer(ch, q, label)
+                    },
                     maxProviderConnections = container.iptvRepository.getMaxActiveConnectionsAllowed(),
                     onBack = { navController.popBackStack() }
                 )
             }
-        }
-        if (showBottomBar && appTheme == com.apexsports.app.domain.model.AppThemeOption.SNOWFALL) {
-            SnowfallOverlay()
         }
         }
     }

@@ -1,8 +1,8 @@
 {
-  "versionCode": 6,
-  "versionName": "1.0.5",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.0.5.apk",
-  "sha256": "3e06e2a70f44e76db89180dffabfb8c1b276a761ac43e28389b8bad39943fc63",
-  "releaseNotes": "Smart playlist & EPG refreshes (stops resetting the JobScheduler timer on every launch, skips fresh playlists/guides, adds ETag/Last-Modified 304 support, active-playback deferral, and 30-min error backoff), plus a prominent Live Games button & Today toggle inside the Mobile player dock with off-UI-thread matching.",
+  "versionCode": 7,
+  "versionName": "1.0.6",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.0.6.apk",
+  "sha256": "1ec88bb27985cc6a7ed92420bc52c519bef31dda84cabfbe5c2644736fe54fd1",
+  "releaseNotes": "Brighter theme lineup (Midnight, Daylight, Pitch Emerald, Royal Cobalt, Sunset Coral, Alpine Teal & Championship), TheSportsDB free broadcast lookup wired into scores, and all 5 Multiview enhancements (Live Games tab, saved layout, live score badges, decoder guardrail + Audio Only, auto-failover & Expand to Fullscreen).",
   "minAndroidSdk": 26
 }

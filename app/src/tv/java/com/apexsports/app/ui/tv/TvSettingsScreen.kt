@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
@@ -448,7 +451,7 @@ fun TvSettingsScreen(
                     item(key = "hub_theme") {
                         TvSettingsRow(
                             title = "Appearance",
-                            subtitle = "All themes from mobile including Snowfall, Holiday & Candy Cane",
+                            subtitle = "Midnight, Daylight, Pitch Emerald, Royal Cobalt & brighter themes",
                             trailing = theme.label,
                             icon = Icons.Rounded.Palette,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APPEARANCE)),
@@ -495,8 +498,13 @@ fun TvSettingsScreen(
                     item(key = "hub_apis") {
                         TvSettingsRow(
                             title = "APIs & Integrations",
-                            subtitle = if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX connected • Boxerbook active"
-                            else "ICKX Sports API & Boxerbook boxing data",
+                            subtitle = buildString {
+                                append(if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX ✓" else "ICKX")
+                                append(" • ")
+                                append(if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) "Boxerbook ✓" else "Boxerbook")
+                                append(" • ")
+                                append(if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "TheSportsDB ✓" else "TheSportsDB (free)")
+                            },
                             icon = Icons.Rounded.Sync,
                             modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APIS)),
                             onClick = { openHubSection(TvSettingsSection.APIS) }
@@ -1098,43 +1106,147 @@ fun TvSettingsScreen(
                 }
 
                 TvSettingsSection.APIS -> {
-                    item {
+                    item(key = "api_ickx") {
                         var ickxInput by remember { mutableStateOf("") }
                         var ickxStatus by remember {
                             mutableStateOf(if (container.secureStorage.getIckxToken().isNotBlank()) "Connected (encrypted)" else "Not configured")
                         }
+                        val ickxSaveFocus = remember { FocusRequester() }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("ICKX Sports API — $ickxStatus", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            OutlinedTextField(
-                                value = ickxInput,
-                                onValueChange = { ickxInput = it },
-                                placeholder = { Text("Paste token or transfer from phone", color = ApexColors.TextTertiary) },
-                                singleLine = true,
-                                colors = tvFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
+                            Text(
+                                "Enriches live broadcasts, international channels, EPG listings & combat sports schedules.",
+                                color = ApexColors.TextSecondary, fontSize = 11.5.sp
                             )
-                            TvSettingsRow("Save & Validate ICKX Token") {
-                                scope.launch {
-                                    ickxStatus = container.supplementarySportsClient.validateIckxToken(ickxInput).fold(
-                                        onSuccess = { c -> ickxInput = ""; "Connected ($c channels)" },
-                                        onFailure = { "Error: ${it.localizedMessage}" }
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = ickxInput,
+                                    onValueChange = { ickxInput = it },
+                                    placeholder = { Text("Paste token or transfer from phone", color = ApexColors.TextTertiary) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { runCatching { ickxSaveFocus.requestFocus() } }),
+                                    colors = tvFieldColors(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TvApiActionButton("Save", modifier = Modifier.focusRequester(ickxSaveFocus)) {
+                                    scope.launch {
+                                        ickxStatus = container.supplementarySportsClient.validateIckxToken(ickxInput).fold(
+                                            onSuccess = { c -> ickxInput = ""; "Connected ($c channels)" },
+                                            onFailure = { "Error: ${it.localizedMessage}" }
+                                        )
+                                    }
+                                }
+                                if (container.secureStorage.getIckxToken().isNotBlank()) {
+                                    TvApiActionButton("Clear", danger = true) {
+                                        container.secureStorage.clearIckxToken()
+                                        ickxStatus = "Disconnected"
+                                    }
                                 }
                             }
                         }
                     }
-                    item {
-                        var bbStatus by remember { mutableStateOf("Open Boxerbook API v1 active (no key required)") }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
-                            Text("Boxerbook (Boxing Schedule & Results)", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                "Provides boxing fight dates, UTC start times, undercards, results & where_to_watch channels automatically.",
-                                color = ApexColors.TextSecondary, fontSize = 12.sp
+                    item(key = "api_boxerbook") {
+                        var bbInput by remember { mutableStateOf("") }
+                        var bbStatus by remember {
+                            mutableStateOf(
+                                if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) "Connected (custom key encrypted)"
+                                else "Open API v1 active (optional key)"
                             )
-                            TvSettingsRow("Test Boxerbook Connection", subtitle = bbStatus, icon = Icons.Rounded.SportsMma) {
-                                scope.launch {
-                                    bbStatus = container.supplementarySportsClient.validateBoxerbookApiKey("")
-                                        .getOrElse { "Error: ${it.localizedMessage}" }
+                        }
+                        val bbSaveFocus = remember { FocusRequester() }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                            Text("Boxerbook API — $bbStatus", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Provides boxing fight dates, UTC start times, undercards, results & where_to_watch channels. Works free without a key; add an optional key for ID lookups & higher limits.",
+                                color = ApexColors.TextSecondary, fontSize = 11.5.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = bbInput,
+                                    onValueChange = { bbInput = it },
+                                    placeholder = { Text("Optional Boxerbook API key", color = ApexColors.TextTertiary) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { runCatching { bbSaveFocus.requestFocus() } }),
+                                    colors = tvFieldColors(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TvApiActionButton(
+                                    label = if (bbInput.isBlank()) "Test" else "Save",
+                                    modifier = Modifier.focusRequester(bbSaveFocus)
+                                ) {
+                                    scope.launch {
+                                        bbStatus = container.supplementarySportsClient.validateBoxerbookApiKey(bbInput).fold(
+                                            onSuccess = { msg -> bbInput = ""; msg },
+                                            onFailure = { "Error: ${it.localizedMessage}" }
+                                        )
+                                    }
+                                }
+                                if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) {
+                                    TvApiActionButton("Clear", danger = true) {
+                                        container.secureStorage.clearBoxerbookApiKey()
+                                        bbStatus = "Open API v1 active (no key)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "api_tsdb") {
+                        var tsdbInput by remember { mutableStateOf("") }
+                        var tsdbStatus by remember {
+                            mutableStateOf(
+                                if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "Connected (custom key encrypted)"
+                                else "Free public key (3) active"
+                            )
+                        }
+                        val tsdbSaveFocus = remember { FocusRequester() }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                            Text("TheSportsDB API — $tsdbStatus", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Fills missing TV broadcast networks on events when ESPN doesn't list them. Uses the free public key automatically; paste your own key for higher rate limits.",
+                                color = ApexColors.TextSecondary, fontSize = 11.5.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = tsdbInput,
+                                    onValueChange = { tsdbInput = it },
+                                    placeholder = { Text("Optional key (defaults to free key 3)", color = ApexColors.TextTertiary) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { runCatching { tsdbSaveFocus.requestFocus() } }),
+                                    colors = tvFieldColors(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TvApiActionButton(
+                                    label = if (tsdbInput.isBlank()) "Test Free" else "Save",
+                                    modifier = Modifier.focusRequester(tsdbSaveFocus)
+                                ) {
+                                    scope.launch {
+                                        val keyToTest = tsdbInput.ifBlank { "3" }
+                                        tsdbStatus = container.supplementarySportsClient.validateTheSportsDbApiKey(keyToTest).fold(
+                                            onSuccess = { msg -> tsdbInput = ""; msg },
+                                            onFailure = { "Error: ${it.localizedMessage}" }
+                                        )
+                                    }
+                                }
+                                if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) {
+                                    TvApiActionButton("Clear", danger = true) {
+                                        container.secureStorage.clearTheSportsDbApiKey()
+                                        tsdbStatus = "Free public key (3) active"
+                                    }
                                 }
                             }
                         }
@@ -1449,6 +1561,42 @@ private fun TvLeagueLogoTile(
             )
         }
     }
+}
+
+@Composable
+private fun TvApiActionButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> Color.White
+        danger -> ApexColors.LiveRed.copy(alpha = 0.2f)
+        else -> ApexColors.SecondarySurface
+    }
+    val fg = when {
+        focused -> Color.Black
+        danger -> ApexColors.LiveRed
+        else -> ApexColors.TextPrimary
+    }
+    Text(
+        text = label,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        color = fg,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else if (danger) ApexColors.LiveRed.copy(alpha = 0.45f) else ApexColors.HairlineBorder,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    )
 }
 
 @Composable

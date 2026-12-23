@@ -250,7 +250,23 @@ class EspnRepository(
             }
         }
 
-        val sorted = sortGames(collectedGames.distinctBy { it.compositeKey })
+        // Enrich up to 6 games missing ESPN broadcast networks using TheSportsDB (free key 3 or user key, cached 60m)
+        val enrichedGames = if (supplementary != null && collectedGames.any { it.broadcasts.isEmpty() }) {
+            val missing = collectedGames.filter { it.broadcasts.isEmpty() && !it.isFinal }.take(6)
+            val tsdbMap = HashMap<String, List<String>>()
+            for (g in missing) {
+                val query = "${g.homeTeam.shortDisplayName.ifBlank { g.homeTeam.displayName }} vs ${g.awayTeam.shortDisplayName.ifBlank { g.awayTeam.displayName }}"
+                val found = runCatching { supplementary.lookupBroadcastsFromTheSportsDb(query) }.getOrDefault(emptyList())
+                if (found.isNotEmpty()) tsdbMap[g.compositeKey] = found
+            }
+            if (tsdbMap.isEmpty()) collectedGames
+            else collectedGames.map { g ->
+                val extra = tsdbMap[g.compositeKey]
+                if (extra != null && g.broadcasts.isEmpty()) g.copy(broadcasts = extra) else g
+            }
+        } else collectedGames
+
+        val sorted = sortGames(enrichedGames.distinctBy { it.compositeKey })
         // Persist locally for instant Global Search & Replay discovery
         runCatching { database.upsertScheduleGames(sorted) }
 
@@ -571,8 +587,8 @@ class EspnRepository(
     private fun JsonElement?.asStr(): String? = (this as? JsonPrimitive)?.contentOrNull
 
     private fun formatFriendlyError(throwable: Throwable): String = when (throwable) {
-        is SerializationException -> "Feed format changed â€” unable to parse scores"
-        is IOException -> "Network error â€” check connection"
+        is SerializationException -> "Feed format changed — unable to parse scores"
+        is IOException -> "Network error — check connection"
         else -> throwable.localizedMessage?.take(100) ?: "Unable to load scores"
     }
 
@@ -671,11 +687,11 @@ class EspnRepository(
             buildList {
                 o.details?.takeIf { it.isNotBlank() }?.let(::add)
                 o.overUnder.asNumberStringOrNull()?.let { add("O/U $it") }
-            }.joinToString(" â€¢ ").takeIf { it.isNotBlank() }
+            }.joinToString(" • ").takeIf { it.isNotBlank() }
         }
         val weatherSummary = weather?.let { w ->
             buildList {
-                w.temperature.asNumberStringOrNull()?.toDoubleOrNull()?.let { add("${it.toInt()}Â°") }
+                w.temperature.asNumberStringOrNull()?.toDoubleOrNull()?.let { add("${it.toInt()}°") }
                 w.displayValue?.takeIf { it.isNotBlank() }?.let(::add)
             }.joinToString(" ").takeIf { it.isNotBlank() }
         }
