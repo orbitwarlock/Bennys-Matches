@@ -21,11 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SportsScore
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,9 +80,10 @@ enum class TopDestination(
     val label: String,
     val icon: ImageVector
 ) {
-    SCORES("scores", "Scores", Icons.Rounded.SportsScore),
+    SCORES("scores", "Home", Icons.Rounded.Home),
+    CHANNELS("channels", "Live TV", Icons.Rounded.LiveTv),
     REPLAYS("replays", "Replays", Icons.Rounded.History),
-    CHANNELS("channels", "Channels", Icons.Rounded.LiveTv),
+    MY_TEAMS("my_teams", "My Teams", Icons.Rounded.Star),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
 
@@ -247,6 +249,37 @@ fun ApexNavGraph(
                 )
             }
 
+            composable(TopDestination.MY_TEAMS.route) {
+                val vm: ScoresViewModel = viewModel(
+                    factory = simpleFactory {
+                        ScoresViewModel(
+                            espnRepository = container.espnRepository,
+                            iptvRepository = container.iptvRepository,
+                            settingsRepository = container.settingsRepository,
+                            playbackManager = container.playbackManager,
+                            gameAlertTracker = container.gameAlertTracker
+                        )
+                    }
+                )
+                androidx.compose.runtime.LaunchedEffect(Unit) { vm.showFavoritesOnly() }
+                ScoresScreen(
+                    viewModel = vm,
+                    isMyTeamsTab = true,
+                    onWatchChannel = openPlayer,
+                    onWatchReplay = { channel, queue, label ->
+                        container.playbackManager.playChannel(
+                            channel = channel,
+                            queue = queue,
+                            queueLabel = label,
+                            isReplay = true,
+                            resetTriedSet = true
+                        )
+                        navController.navigate(PLAYER_ROUTE)
+                    },
+                    onNavigateToSettings = { navigateToTab(TopDestination.SETTINGS) }
+                )
+            }
+
             composable(TopDestination.SETTINGS.route) {
                 val vm: SettingsViewModel = viewModel(
                     factory = simpleFactory {
@@ -369,14 +402,15 @@ private fun ApexBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
-                .padding(horizontal = 4.dp),
+                .height(66.dp)
+                .background(ApexColors.TrueBlack.copy(alpha = 0.96f))
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             TopDestination.entries.forEach { destination ->
                 val selected = currentRoute == destination.route
-                val tint = if (selected) ApexColors.TextPrimary else ApexColors.TextSecondary
+                val tint = if (selected) ApexColors.PrimaryCta else ApexColors.TextSecondary
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -384,16 +418,24 @@ private fun ApexBottomBar(
                             indication = null,
                             interactionSource = remember { MutableInteractionSource() }
                         ) { onSelect(destination) }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = destination.label,
-                        tint = tint,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) ApexColors.PrimaryCta.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = destination.label,
+                            tint = tint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = destination.label,

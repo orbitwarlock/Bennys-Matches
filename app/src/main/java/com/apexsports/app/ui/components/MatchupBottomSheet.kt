@@ -579,29 +579,41 @@ fun MatchupBottomSheet(
                             )
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (game.isLive) ApexColors.LiveRed else ApexColors.TextPrimary,
-                            contentColor = if (game.isLive) Color.White else ApexColors.TrueBlack
+                            containerColor = ApexColors.PrimaryCta,
+                            contentColor = ApexColors.OnPrimaryCta
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(58.dp)
                             .focusRequester(primaryActionFocus)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val prefix = if (game.isLive) "Watch Live on" else "Watch on"
-                        Text(
-                            text = "$prefix ${primaryMatch.channel.name}",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val prefix = if (game.isLive) "Watch Live on" else "Watch on"
+                                Text(
+                                    text = "$prefix ${primaryMatch.channel.name}",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (matchedQueue.size > 1) {
+                                Text(
+                                    text = "Auto-picks best feed • ${matchedQueue.size} backups ready",
+                                    fontSize = 10.sp,
+                                    color = ApexColors.OnPrimaryCta.copy(alpha = 0.72f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
 
                     // Live Timeshift: "Start from Beginning" when game is live & matched channel supports catch-up

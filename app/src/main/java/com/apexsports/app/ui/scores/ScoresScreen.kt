@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -35,6 +37,9 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiOff
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,16 +87,26 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private enum class HomeStatusFilter(val label: String) {
+    ALL("All"),
+    LIVE("Live"),
+    FAVORITES("Favorites"),
+    UPCOMING("Upcoming"),
+    FINISHED("Finished")
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ScoresScreen(
     viewModel: ScoresViewModel,
+    isMyTeamsTab: Boolean = false,
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
     onWatchReplay: ((IptvChannel, List<IptvChannel>, String) -> Unit)? = null,
     onNavigateToSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    var statusFilter by remember { mutableStateOf(if (isMyTeamsTab) HomeStatusFilter.FAVORITES else HomeStatusFilter.ALL) }
 
     LaunchedEffect(lifecycleOwner, state.refreshInterval) {
         if (state.refreshInterval == RefreshInterval.MANUAL) return@LaunchedEffect
@@ -122,14 +137,26 @@ fun ScoresScreen(
         emptyList()
     }
 
-    val liveGames = nonFavoriteGames.filter { it.isLive }
-    val upcomingGames = nonFavoriteGames.filter { it.isUpcoming }
-    val finalGames = nonFavoriteGames.filter { it.isFinal }
+    val liveGames = if (statusFilter == HomeStatusFilter.UPCOMING || statusFilter == HomeStatusFilter.FINISHED || statusFilter == HomeStatusFilter.FAVORITES) {
+        emptyList()
+    } else {
+        nonFavoriteGames.filter { it.isLive }
+    }
+    val upcomingGames = if (statusFilter == HomeStatusFilter.LIVE || statusFilter == HomeStatusFilter.FINISHED || statusFilter == HomeStatusFilter.FAVORITES) {
+        emptyList()
+    } else {
+        nonFavoriteGames.filter { it.isUpcoming }
+    }
+    val finalGames = if (statusFilter == HomeStatusFilter.LIVE || statusFilter == HomeStatusFilter.UPCOMING || statusFilter == HomeStatusFilter.FAVORITES) {
+        emptyList()
+    } else {
+        nonFavoriteGames.filter { it.isFinal }
+    }
 
-    // Remember Finished section collapse state per date; auto-expand when viewing past dates or no live/upcoming games
+    // Remember Finished section collapse state per date; auto-expand when viewing past dates or Finished filter
     val hasActiveOrUpcoming = favoriteGames.any { !it.isFinal } || liveGames.isNotEmpty() || upcomingGames.isNotEmpty()
     var finalsExpandedOverride by remember(state.selectedDateIndex, state.selectedLeague) { mutableStateOf<Boolean?>(null) }
-    val finalsExpanded = if (state.isSearchActive && state.searchQuery.isNotBlank()) true
+    val finalsExpanded = if ((state.isSearchActive && state.searchQuery.isNotBlank()) || statusFilter == HomeStatusFilter.FINISHED) true
     else finalsExpandedOverride ?: (!state.isTodaySelected || !hasActiveOrUpcoming)
     val nowMillis = System.currentTimeMillis()
 
@@ -140,61 +167,43 @@ fun ScoresScreen(
             .fillMaxSize()
             .background(ApexColors.TrueBlack)
     ) {
-        // Header
+        // Header matching approved mockup: Logo + "Benny's Matches" | Gold Search, Spoilers, Refresh
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(top = 14.dp, bottom = 8.dp),
+                .padding(top = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    BennysBrandIcon(size = 32.dp)
-                    Text(
-                        text = "Scores",
-                        style = MaterialTheme.typography.displayLarge
-                    )
-                }
-                val subtitle = buildString {
-                    if (state.liveCount > 0) {
-                        append("${state.liveCount} Live")
-                    } else {
-                        append(state.selectedDate.label)
-                    }
-                    state.lastUpdatedEpochMillis?.let { millis ->
-                        val formatted = Instant.ofEpochMilli(millis)
-                            .atZone(ZoneId.systemDefault())
-                            .format(LAST_UPDATED_FORMATTER)
-                        append("  •  Updated $formatted")
-                    }
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BennysBrandIcon(size = 30.dp)
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (state.liveCount > 0) ApexColors.LiveRed else ApexColors.TextSecondary
+                    text = if (isMyTeamsTab) "My Teams" else "Benny's Matches",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = ApexColors.TextPrimary
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 IconButton(
                     onClick = { viewModel.setSearchActive(!state.isSearchActive) },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(
-                            if (state.isSearchActive) ApexColors.TextPrimary
+                            if (state.isSearchActive) ApexColors.PrimaryCta
                             else ApexColors.CardSurface
                         )
                 ) {
                     Icon(
                         imageVector = if (state.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
                         contentDescription = if (state.isSearchActive) "Close search" else "Search games",
-                        tint = if (state.isSearchActive) ApexColors.TrueBlack else ApexColors.TextPrimary,
+                        tint = if (state.isSearchActive) ApexColors.OnPrimaryCta else ApexColors.PrimaryCta,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -202,33 +211,33 @@ fun ScoresScreen(
                 IconButton(
                     onClick = { viewModel.toggleQuickSpoilers() },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(
-                            if (state.anyScoreHidden) ApexColors.WarningAmber.copy(alpha = 0.2f)
+                            if (state.anyScoreHidden) ApexColors.PrimaryCta.copy(alpha = 0.22f)
                             else ApexColors.CardSurface
                         )
                 ) {
                     Icon(
                         imageVector = if (state.anyScoreHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = if (state.anyScoreHidden) "Show scores" else "Hide scores",
-                        tint = if (state.anyScoreHidden) ApexColors.WarningAmber else ApexColors.TextSecondary,
-                        modifier = Modifier.size(19.dp)
+                        tint = ApexColors.PrimaryCta,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
                 IconButton(
                     onClick = { viewModel.refresh(showPullIndicator = true) },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(ApexColors.CardSurface)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Refresh scores",
-                        tint = ApexColors.TextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        tint = ApexColors.PrimaryCta,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -295,124 +304,173 @@ fun ScoresScreen(
                 )
             }
         } else {
-        // Date selector row
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Segmented Yesterday | Today (solid white!) | Upcoming switcher + 2 filter rows + date stepper
+        val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
+        val yestIdx = (todayIdx - 1).coerceAtLeast(0)
+        val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
+        val ctx = LocalContext.current
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ApexColors.CardSurface)
+                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(24.dp))
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(state.dateOptions) { index, option ->
-                val selected = index == state.selectedDateIndex
+            listOf(
+                yestIdx to "Yesterday",
+                todayIdx to "Today",
+                tmrwIdx to "Upcoming"
+            ).forEach { (idx, label) ->
+                val sel = state.selectedDateIndex == idx
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (selected) ApexColors.SecondarySurface else ApexColors.TrueBlack
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) ApexColors.TertiarySurface else ApexColors.HairlineBorder,
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .clickable { viewModel.selectDate(index) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .weight(1f)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (sel) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable { viewModel.selectDate(idx) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = option.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) ApexColors.TextPrimary else ApexColors.TextSecondary
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (sel) androidx.compose.ui.graphics.Color(0xFF0A1F16) else ApexColors.TextSecondary
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Horizontal league filter chips: ALL, Favorites, + user-ordered visible leagues
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item(key = "chip_all") {
-                val selected = !state.favoritesOnly && !state.liveOnly && state.selectedLeague == League.ALL
-                LeagueChip(
-                    label = League.ALL.label,
-                    selected = selected,
-                    onClick = { viewModel.selectLeague(League.ALL) }
-                )
-            }
-
-            if (state.totalLiveCount > 0 || state.liveOnly) {
-                item(key = "chip_live") {
+        // Row 1: League filter pills WITH tiny real league logos
+        if (!isMyTeamsTab) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "chip_all_lg") {
+                    val selected = state.selectedLeague == League.ALL && !state.liveOnly
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                            .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(20.dp))
+                            .clickable { viewModel.selectLeague(League.ALL) }
+                            .padding(horizontal = 15.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "All leagues",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
+                        )
+                    }
+                }
+                items(state.visibleLeagues, key = { it.id }) { league ->
+                    val selected = league == state.selectedLeague && !state.liveOnly
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                if (state.liveOnly) ApexColors.LiveRed else ApexColors.LiveRed.copy(alpha = 0.14f)
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (state.liveOnly) ApexColors.LiveRed else ApexColors.LiveRed.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(20.dp)
-                            )
-                            .clickable { viewModel.selectLiveOnly() }
-                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                            .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                            .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(20.dp))
+                            .clickable { viewModel.selectLeague(league) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        PulsingLiveDot(
-                            size = 6.dp,
-                            color = if (state.liveOnly) ApexColors.TextPrimary else ApexColors.LiveRed
-                        )
+                        league.cdnLogoUrl?.let { url ->
+                            val req = remember(url, ctx) {
+                                ImageRequest.Builder(ctx).data(url).size(48).crossfade(false).build()
+                            }
+                            AsyncImage(model = req, contentDescription = league.label, modifier = Modifier.size(16.dp))
+                        }
                         Text(
-                            text = if (state.totalLiveCount > 0) "Live (${state.totalLiveCount})" else "Live",
-                            fontSize = 13.sp,
+                            text = league.label,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (state.liveOnly) ApexColors.TextPrimary else ApexColors.LiveRed
+                            color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
                         )
                     }
                 }
             }
+        }
 
-            if (state.favoriteTeamKeys.isNotEmpty() || state.favoritesOnly) {
-                item(key = "chip_favorites") {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                if (state.favoritesOnly) ApexColors.WarningAmber else ApexColors.CardSurface
-                            )
-                            .clickable { viewModel.selectFavoritesOnly() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            tint = if (state.favoritesOnly) ApexColors.TrueBlack else ApexColors.WarningAmber,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Following",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.favoritesOnly) ApexColors.TrueBlack else ApexColors.TextSecondary
-                        )
-                    }
+        // Row 2: Status filter pills (All | Live | Favorites | Upcoming | Finished)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(HomeStatusFilter.entries, key = { it.name }) { filter ->
+                val selected = statusFilter == filter
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                        .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                        .clickable {
+                            statusFilter = filter
+                            when (filter) {
+                                HomeStatusFilter.LIVE -> viewModel.selectLiveOnly()
+                                HomeStatusFilter.FAVORITES -> viewModel.selectFavoritesOnly()
+                                else -> viewModel.selectLeague(state.selectedLeague)
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = if (filter == HomeStatusFilter.LIVE && state.totalLiveCount > 0) "Live (${state.totalLiveCount})" else filter.label,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
+                    )
                 }
             }
+        }
 
-            items(state.visibleLeagues, key = { it.id }) { league ->
-                val selected = !state.favoritesOnly && !state.liveOnly && league == state.selectedLeague
-                LeagueChip(
-                    label = league.label,
-                    liveBadgeCount = state.liveCountsByLeague[league] ?: 0,
-                    selected = selected,
-                    onClick = { viewModel.selectLeague(league) }
+        // Centered date stepper row (<  Thursday, Dec 24 / Updated 10:51 AM  >)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = { if (state.selectedDateIndex > 0) viewModel.selectDate(state.selectedDateIndex - 1) },
+                enabled = state.selectedDateIndex > 0,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(Icons.Rounded.ChevronLeft, "Previous day", tint = if (state.selectedDateIndex > 0) ApexColors.PrimaryCta else ApexColors.TextTertiary)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = state.selectedDate.date.format(DAY_HEADER_FORMATTER),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ApexColors.TextPrimary
                 )
+                state.lastUpdatedEpochMillis?.let { millis ->
+                    val formatted = Instant.ofEpochMilli(millis)
+                        .atZone(ZoneId.systemDefault())
+                        .format(LAST_UPDATED_FORMATTER)
+                    Text(
+                        text = "Updated $formatted",
+                        fontSize = 10.5.sp,
+                        color = ApexColors.TextSecondary
+                    )
+                }
+            }
+            IconButton(
+                onClick = { if (state.selectedDateIndex < state.dateOptions.lastIndex) viewModel.selectDate(state.selectedDateIndex + 1) },
+                enabled = state.selectedDateIndex < state.dateOptions.lastIndex,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(Icons.Rounded.ChevronRight, "Next day", tint = if (state.selectedDateIndex < state.dateOptions.lastIndex) ApexColors.PrimaryCta else ApexColors.TextTertiary)
             }
         }
         }

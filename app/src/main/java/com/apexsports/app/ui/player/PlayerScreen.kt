@@ -1091,7 +1091,7 @@ fun PlayerScreen(
                     .fillMaxHeight()
                     .width(340.dp)
                     .background(Color(0xEB0B0E14))
-                    .border(1.dp, Color.White.copy(alpha = 0.10f))
+                    .border(1.dp, Color(0x5524523E))
                     .safeDrawingPadding()
                     .padding(14.dp)
                     .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {}

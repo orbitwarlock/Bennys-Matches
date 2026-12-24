@@ -22,7 +22,9 @@ data class ApexThemePalette(
     val successGreen: Color,
     val successGreenSoft: Color,
     val warningAmber: Color,
-    val swatchPreview: Color
+    val swatchPreview: Color,
+    val primaryCta: Color = textPrimary,
+    val onPrimaryCta: Color = background
 )
 
 object ApexPalettes {
@@ -47,21 +49,23 @@ object ApexPalettes {
 
     val PitchEmerald = ApexThemePalette(
         isLight = false,
-        background = Color(0xFF0E4228),
-        cardSurface = Color(0xFF1B5B3B),
-        secondarySurface = Color(0xFF256F49),
-        tertiarySurface = Color(0xFF33855A),
-        hairlineBorder = Color(0xFF39885E),
+        background = Color(0xFF082419),
+        cardSurface = Color(0xFF143326),
+        secondarySurface = Color(0xFF1C4232),
+        tertiarySurface = Color(0xFF285742),
+        hairlineBorder = Color(0xFF24523E),
         textPrimary = Color(0xFFFFFFFF),
-        textSecondary = Color(0xFFC2E2D1),
-        textTertiary = Color(0xFF8BB8A0),
-        liveRed = Color(0xFFFF453A),
-        liveRedSoft = Color(0x33FF453A),
-        accentBlue = Color(0xFF34D399),
-        successGreen = Color(0xFF4ADE80),
-        successGreenSoft = Color(0x2E4ADE80),
-        warningAmber = Color(0xFFFDE047),
-        swatchPreview = Color(0xFF1B5B3B)
+        textSecondary = Color(0xFF9BBBA9),
+        textTertiary = Color(0xFF6B8F7C),
+        liveRed = Color(0xFFFF3B30),
+        liveRedSoft = Color(0x33FF3B30),
+        accentBlue = Color(0xFFF6DC90),
+        successGreen = Color(0xFF34D399),
+        successGreenSoft = Color(0x2E34D399),
+        warningAmber = Color(0xFFF6DC90),
+        swatchPreview = Color(0xFF143326),
+        primaryCta = Color(0xFFF6DC90),
+        onPrimaryCta = Color(0xFF0B1F16)
     )
 
     val Cobalt = ApexThemePalette(
@@ -76,11 +80,13 @@ object ApexPalettes {
         textTertiary = Color(0xFF8EB4DE),
         liveRed = Color(0xFFFF453A),
         liveRedSoft = Color(0x33FF453A),
-        accentBlue = Color(0xFF60A5FA),
+        accentBlue = Color(0xFF93C5FD),
         successGreen = Color(0xFF34D399),
         successGreenSoft = Color(0x2A34D399),
         warningAmber = Color(0xFFFDE047),
-        swatchPreview = Color(0xFF1B4D8C)
+        swatchPreview = Color(0xFF1B4D8C),
+        primaryCta = Color(0xFF93C5FD),
+        onPrimaryCta = Color(0xFF0B1F3A)
     )
 
     val Coral = ApexThemePalette(
@@ -95,11 +101,13 @@ object ApexPalettes {
         textTertiary = Color(0xFFD9A39A),
         liveRed = Color(0xFFFF5252),
         liveRedSoft = Color(0x33FF5252),
-        accentBlue = Color(0xFFFB923C),
+        accentBlue = Color(0xFFFDBA74),
         successGreen = Color(0xFF4ADE80),
         successGreenSoft = Color(0x284ADE80),
         warningAmber = Color(0xFFFDE047),
-        swatchPreview = Color(0xFF763026)
+        swatchPreview = Color(0xFF763026),
+        primaryCta = Color(0xFFFDBA74),
+        onPrimaryCta = Color(0xFF32120E)
     )
 
     val Teal = ApexThemePalette(
@@ -114,11 +122,13 @@ object ApexPalettes {
         textTertiary = Color(0xFF8BC4CE),
         liveRed = Color(0xFFFF453A),
         liveRedSoft = Color(0x33FF453A),
-        accentBlue = Color(0xFF2DD4BF),
+        accentBlue = Color(0xFF5EEAD4),
         successGreen = Color(0xFF4ADE80),
         successGreenSoft = Color(0x2A4ADE80),
         warningAmber = Color(0xFFFDE047),
-        swatchPreview = Color(0xFF16616D)
+        swatchPreview = Color(0xFF16616D),
+        primaryCta = Color(0xFF5EEAD4),
+        onPrimaryCta = Color(0xFF082F36)
     )
 
     val Violet = ApexThemePalette(
@@ -133,11 +143,13 @@ object ApexPalettes {
         textTertiary = Color(0xFFB3A3E0),
         liveRed = Color(0xFFFF4D6D),
         liveRedSoft = Color(0x33FF4D6D),
-        accentBlue = Color(0xFFC4B5FD),
+        accentBlue = Color(0xFFDDD6FE),
         successGreen = Color(0xFF4ADE80),
         successGreenSoft = Color(0x284ADE80),
         warningAmber = Color(0xFFFDE047),
-        swatchPreview = Color(0xFF432B82)
+        swatchPreview = Color(0xFF432B82),
+        primaryCta = Color(0xFFDDD6FE),
+        onPrimaryCta = Color(0xFF1E123B)
     )
 
     val Light = ApexThemePalette(
@@ -201,6 +213,10 @@ object ApexColors {
         @Composable @ReadOnlyComposable get() = LocalApexPalette.current.successGreenSoft
     val WarningAmber: Color
         @Composable @ReadOnlyComposable get() = LocalApexPalette.current.warningAmber
+    val PrimaryCta: Color
+        @Composable @ReadOnlyComposable get() = LocalApexPalette.current.primaryCta
+    val OnPrimaryCta: Color
+        @Composable @ReadOnlyComposable get() = LocalApexPalette.current.onPrimaryCta
 }
 
 fun parseHexColor(hex: String?, fallback: Color = Color(0xFF2C2C2E)): Color {

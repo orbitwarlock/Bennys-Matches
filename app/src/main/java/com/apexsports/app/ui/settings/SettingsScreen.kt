@@ -172,7 +172,11 @@ fun SettingsScreen(
         // Header (Category Hub or Detail back header)
         item {
             if (activeCategory == null) {
-                Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -181,9 +185,15 @@ fun SettingsScreen(
                         Text("Settings", style = MaterialTheme.typography.displayLarge)
                     }
                     Text(
-                        "Organized by category • Tap any section to configure",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ApexColors.TextSecondary
+                        text = "v${com.apexsports.app.BuildConfig.VERSION_NAME}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ApexColors.TextSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ApexColors.CardSurface)
+                            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             } else {
@@ -311,68 +321,180 @@ fun SettingsScreen(
             }
         }
 
-        // --- HUB VIEW (6 clean compact category rows instead of one massive scroll!) ---
+        // --- HUB VIEW (Status Banner + Grouped Gold-Icon Cards + Inline Theme Swatches!) ---
         if (activeCategory == null) {
-            val totalChannels = state.playlists.filter { it.isEnabled }.sumOf { it.channelCount }
-            val visibleLeagueCount = state.leagueOrder.count { it !in state.hiddenLeagues }
+            val enabledPlaylists = state.playlists.filter { it.isEnabled }
+            val totalChannels = enabledPlaylists.sumOf { it.channelCount }
+            val avgEpg = enabledPlaylists.map { it.epgCoveragePercent }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.toInt() ?: 0
+            val visibleLeagueCount = state.leagueOrder.count { it !in state.hiddenLeagues && it != League.SOCCER_ALL }
+
+            item(key = "hub_playlist_banner") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(ApexColors.CardSurface)
+                        .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ApexColors.PrimaryCta.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.LiveTv, null, tint = ApexColors.PrimaryCta, modifier = Modifier.size(21.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (enabledPlaylists.isEmpty()) "No Playlists Connected"
+                                else "${enabledPlaylists.size} Playlist${if (enabledPlaylists.size == 1) "" else "s"} Connected",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = ApexColors.TextPrimary
+                            )
+                            Text(
+                                text = if (enabledPlaylists.isEmpty()) "Tap Playlists & Guide to add Xtream or M3U"
+                                else "$totalChannels ch • EPG $avgEpg% • Smart Sync ON",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ApexColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (enabledPlaylists.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(ApexColors.PrimaryCta)
+                                    .clickable {
+                                        scope.launch {
+                                            container.iptvRepository.syncAllEnabledPlaylists(state.preferredStreamFormat)
+                                        }
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
+                            ) {
+                                Text("Sync Now", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ApexColors.OnPrimaryCta)
+                            }
+                        }
+                    }
+                    if (enabledPlaylists.isNotEmpty()) {
+                        LinearProgressIndicator(
+                            progress = { (avgEpg / 100f).coerceIn(0.08f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                            color = ApexColors.PrimaryCta,
+                            trackColor = ApexColors.SecondarySurface
+                        )
+                    }
+                }
+            }
 
             val summaries = mapOf(
                 SettingsCategory.PLAYLISTS to if (state.playlists.isEmpty()) "Add Xtream Codes or M3U playlist"
-                else "${state.playlists.size} playlists • $totalChannels active channels",
-                SettingsCategory.LEAGUES to "$visibleLeagueCount leagues visible • reorder & hide",
+                else "Xtream Codes, M3U URLs, EPG & auto-sync",
+                SettingsCategory.LEAGUES to "$visibleLeagueCount enabled • Reorder & hide",
                 SettingsCategory.FAVORITES to if (state.favoriteTeams.isEmpty()) "Browse & follow teams across leagues"
-                else "${state.favoriteTeams.size} followed teams • tap to add more",
-                SettingsCategory.PLAYBACK to "Region ${state.preferredRegion.label} • Failover ${if (state.autoFailoverEnabled) "${state.stallTimeoutSeconds}s" else "Off"} • ${state.preferredStreamFormat.label}",
+                else "${state.favoriteTeams.size} teams followed",
+                SettingsCategory.PLAYBACK to "Failover ${if (state.autoFailoverEnabled) "${state.stallTimeoutSeconds}s" else "Off"} • ${state.preferredStreamFormat.label} • ${state.preferredRegion.label}",
                 SettingsCategory.APPEARANCE to "${state.appTheme.label} theme • Spoiler protection",
-                SettingsCategory.INTEGRATIONS to "ICKX API, Home widget, Backup & Android TV",
-                SettingsCategory.SYSTEM to "Cache sizes, redacted logs & OTA updates"
+                SettingsCategory.INTEGRATIONS to "ICKX • Boxerbook • TheSportsDB • TV",
+                SettingsCategory.SYSTEM to "Cache sizes, logs & OTA updates"
             )
 
             items(SettingsCategory.entries, key = { it.name }) { category ->
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(ApexColors.CardSurface)
                         .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
                         .clickable { activeCategory = category }
-                        .padding(horizontal = 16.dp, vertical = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ApexColors.SecondarySurface),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ApexColors.PrimaryCta.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = category.icon,
+                                contentDescription = null,
+                                tint = ApexColors.PrimaryCta,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = category.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = ApexColors.TextPrimary
+                            )
+                            Text(
+                                text = summaries[category].orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ApexColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Icon(
-                            imageVector = category.icon,
+                            imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = ApexColors.TextPrimary,
-                            modifier = Modifier.size(21.dp)
+                            tint = ApexColors.TextTertiary
                         )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = category.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = ApexColors.TextPrimary
-                        )
-                        Text(
-                            text = summaries[category].orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ApexColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    // Inline quick theme switcher pills right inside Themes & Spoilers card!
+                    if (category == SettingsCategory.APPEARANCE) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(AppThemeOption.entries, key = { "hubth_${it.id}" }) { opt ->
+                                val pal = ApexPalettes.forOption(opt)
+                                val sel = opt == state.appTheme
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.clickable { viewModel.setAppTheme(opt) }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(60.dp)
+                                            .height(22.dp)
+                                            .clip(RoundedCornerShape(11.dp))
+                                            .background(pal.background)
+                                            .border(
+                                                width = if (sel) 2.dp else 1.dp,
+                                                color = if (sel) ApexColors.PrimaryCta else ApexColors.HairlineBorder,
+                                                shape = RoundedCornerShape(11.dp)
+                                            )
+                                    )
+                                    Text(
+                                        text = opt.label.substringBefore(" "),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (sel) ApexColors.PrimaryCta else ApexColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = ApexColors.TextTertiary
-                    )
                 }
             }
 

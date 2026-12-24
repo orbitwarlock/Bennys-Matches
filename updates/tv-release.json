@@ -1,8 +1,8 @@
 {
-  "versionCode": 8,
-  "versionName": "1.0.7",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.7.apk",
-  "sha256": "ffc461e3751c16061887433fa94afe9f3dfbf8c2829a6f2092361e6f47d97199",
-  "releaseNotes": "Removed Find a Game from sidebar (search bar now lives on Home), fixed D-pad focus traps on every search & text field across the entire app, fixed Upcoming defaulting to tomorrow's games, Live TV jumps to top when switching categories, cleaner dark TV Player OSD with shortcut hints on their own row underneath the pills, and double-Up Score Ticker no longer opens Live Scores.",
+  "versionCode": 9,
+  "versionName": "1.0.8",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.8.apk",
+  "sha256": "ef0cf3d7c24314bdaa279b32f8ab15db5d17b9b6b580252ede55252026c70c33",
+  "releaseNotes": "Updated shared Pitch Emerald theme tokens to match the refined deep stadium-emerald (#082419) & champagne-gold (#F6DC90) palette plus elevated GameCard Watch CTAs.",
   "minAndroidSdk": 26
 }
