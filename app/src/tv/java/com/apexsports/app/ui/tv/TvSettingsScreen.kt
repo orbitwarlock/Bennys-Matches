@@ -74,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -215,8 +216,15 @@ fun TvSettingsScreen(
         pendingDeletePlaylistId = null
         if (section == TvSettingsSection.HUB) {
             val targetSection = if (returningFromSubpage) lastHubSection else TvSettingsSection.ACCOUNT
-            val rawIdx = hubOrder.indexOf(targetSection).coerceAtLeast(0)
-            val targetIdx = if (targetSection == TvSettingsSection.STORAGE) rawIdx + 1 else rawIdx
+            val targetIdx = when (targetSection) {
+                TvSettingsSection.ACCOUNT, TvSettingsSection.RECEIVE -> 1
+                TvSettingsSection.ADD_PLAYLIST, TvSettingsSection.WEB_REMOTE -> 2
+                TvSettingsSection.LEAGUES, TvSettingsSection.FAVORITES -> 3
+                TvSettingsSection.SCORES, TvSettingsSection.PLAYER -> 4
+                TvSettingsSection.APIS, TvSettingsSection.STORAGE -> 5
+                TvSettingsSection.APPEARANCE -> 6
+                else -> 1
+            }
             listState.scrollToItem(targetIdx)
             withFrameNanos { }
             runCatching { hubFocusRequesters[targetSection]?.requestFocus() }
@@ -411,123 +419,244 @@ fun TvSettingsScreen(
         ) {
             when (section) {
                 TvSettingsSection.HUB -> {
-                    item(key = "hub_account") {
-                        TvSettingsRow(
-                            title = "Profile & IPTV Account",
-                            subtitle = if (playlists.isEmpty()) "No playlist connected — add via QR or remote"
-                            else playlists.filter { it.isEnabled }.joinToString(" • ") { "${it.name} (${it.channelCount})" },
-                            icon = Icons.Rounded.AccountCircle,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ACCOUNT)),
-                            onClick = { openHubSection(TvSettingsSection.ACCOUNT) }
-                        )
-                    }
-                    item(key = "hub_qr") {
-                        TvSettingsRow(
-                            title = "Set up with phone (QR Code)",
-                            subtitle = "Scan QR to enter Xtream/M3U, then pick leagues & favorite teams",
-                            icon = Icons.Rounded.QrCode2,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ADD_PLAYLIST)),
-                            onClick = { openHubSection(TvSettingsSection.ADD_PLAYLIST) }
-                        )
-                    }
-                    item(key = "hub_receive") {
-                        TvSettingsRow(
-                            title = "Receive from phone",
-                            subtitle = "Transfer config from mobile app over local Wi-Fi (code: ${tvWebServer.pairingCode})",
-                            icon = Icons.Rounded.CloudDownload,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.RECEIVE)),
-                            onClick = { openHubSection(TvSettingsSection.RECEIVE) }
-                        )
-                    }
-                    item(key = "hub_remote") {
-                        TvSettingsRow(
-                            title = "Web Remote",
-                            subtitle = "Scan QR to pick games on your phone and play on this TV",
-                            icon = Icons.Rounded.QrCode2,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.WEB_REMOTE)),
-                            onClick = { openHubSection(TvSettingsSection.WEB_REMOTE) }
-                        )
-                    }
-                    item(key = "hub_theme") {
-                        TvSettingsRow(
-                            title = "Appearance",
-                            subtitle = "Midnight, Daylight, Pitch Emerald, Royal Cobalt & brighter themes",
-                            trailing = theme.label,
-                            icon = Icons.Rounded.Palette,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APPEARANCE)),
-                            onClick = { openHubSection(TvSettingsSection.APPEARANCE) }
-                        )
-                    }
-                    item(key = "hub_leagues") {
-                        TvSettingsRow(
-                            title = "Leagues",
-                            subtitle = "Logo grid — toggle leagues shown in sidebar & Home",
-                            trailing = "${leagueOrder.count { it !in hiddenLeagues }} visible",
-                            icon = Icons.Rounded.GridView,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.LEAGUES)),
-                            onClick = { openHubSection(TvSettingsSection.LEAGUES) }
-                        )
-                    }
-                    item(key = "hub_favs") {
-                        TvSettingsRow(
-                            title = "Favorite Teams",
-                            trailing = "${favorites.size}",
-                            icon = Icons.Rounded.Star,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.FAVORITES)),
-                            onClick = { openHubSection(TvSettingsSection.FAVORITES) }
-                        )
-                    }
-                    item(key = "hub_scores") {
-                        TvSettingsRow(
-                            title = "Scores",
-                            subtitle = "Spoiler-Free • Refresh ${refreshInterval.label} • ${if (groupByStatus) "Grouped" else "Chronological"}",
-                            icon = Icons.Rounded.LiveTv,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.SCORES)),
-                            onClick = { openHubSection(TvSettingsSection.SCORES) }
-                        )
-                    }
-                    item(key = "hub_player") {
-                        TvSettingsRow(
-                            title = "Player",
-                            subtitle = "${streamFormat.label} • Failover ${if (autoFailover) "${stallTimeout}s" else "Off"} • ${bufferProfile.label} • ${region.label}",
-                            icon = Icons.Rounded.PlayArrow,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.PLAYER)),
-                            onClick = { openHubSection(TvSettingsSection.PLAYER) }
-                        )
-                    }
-                    item(key = "hub_apis") {
-                        TvSettingsRow(
-                            title = "APIs & Integrations",
-                            subtitle = buildString {
-                                append(if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX ✓" else "ICKX")
-                                append(" • ")
-                                append(if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) "Boxerbook ✓" else "Boxerbook")
-                                append(" • ")
-                                append(if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "TheSportsDB ✓" else "TheSportsDB (free)")
-                            },
-                            icon = Icons.Rounded.Sync,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APIS)),
-                            onClick = { openHubSection(TvSettingsSection.APIS) }
-                        )
-                    }
-                    item(key = "hub_catsort") {
-                        TvSettingsRow(
-                            title = "Category Sort",
-                            trailing = categorySort.label,
-                            onClick = {
-                                val next = if (categorySort == CategorySortMode.PLAYLIST_DEFAULT) CategorySortMode.ALPHABETICAL else CategorySortMode.PLAYLIST_DEFAULT
-                                scope.launch { container.settingsRepository.setCategorySortMode(next) }
+                    val enabledPlaylists = playlists.filter { it.isEnabled }
+                    val totalChannels = enabledPlaylists.sumOf { it.channelCount }
+                    val avgEpg = enabledPlaylists.map { it.epgCoveragePercent }.filter { it > 0 }.average().takeIf { !it.isNaN() }?.toInt() ?: 0
+
+                    // Top Playlist Health Banner Card (matching Mockup #7!)
+                    item(key = "hub_banner") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ApexColors.CardSurface)
+                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ApexColors.PrimaryCta.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.LiveTv, null, tint = ApexColors.PrimaryCta, modifier = Modifier.size(22.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (enabledPlaylists.isEmpty()) "No Playlists Connected"
+                                        else "${enabledPlaylists.size} Playlist${if (enabledPlaylists.size == 1) "" else "s"} Connected",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = ApexColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = if (enabledPlaylists.isEmpty()) "Select Profile & IPTV Account below to connect"
+                                        else "$totalChannels channels • EPG $avgEpg% • Smart Sync ON",
+                                        fontSize = 12.sp,
+                                        color = ApexColors.TextSecondary
+                                    )
+                                }
+                                if (enabledPlaylists.isNotEmpty()) {
+                                    var syncFocused by remember { mutableStateOf(false) }
+                                    Text(
+                                        text = "Sync Now",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (syncFocused) Color.Black else ApexColors.OnPrimaryCta,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(if (syncFocused) Color.White else ApexColors.PrimaryCta)
+                                            .tvFocusableClick(
+                                                onClick = {
+                                                    scope.launch {
+                                                        container.iptvRepository.syncAllEnabledPlaylists(streamFormat)
+                                                    }
+                                                },
+                                                onFocusedChange = { syncFocused = it }
+                                            )
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
-                        )
+                            if (enabledPlaylists.isNotEmpty()) {
+                                LinearProgressIndicator(
+                                    progress = { (avgEpg / 100f).coerceIn(0.08f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                    color = ApexColors.PrimaryCta,
+                                    trackColor = ApexColors.SecondarySurface
+                                )
+                            }
+                        }
                     }
-                    item(key = "hub_storage") {
-                        TvSettingsRow(
-                            title = "Storage & Automatic Updates",
-                            subtitle = "TV storage breakdown, clear caches, crash log & OTA updates",
-                            icon = Icons.Rounded.Storage,
-                            modifier = Modifier.focusRequester(hubFocusRequesters.getValue(TvSettingsSection.STORAGE)),
-                            onClick = { openHubSection(TvSettingsSection.STORAGE) }
-                        )
+
+                    // 2-Column Settings Hub Grid (cuts vertical scrolling in half!)
+                    item(key = "hub_row_1") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvHubCard(
+                                title = "Profile & IPTV Account",
+                                subtitle = if (playlists.isEmpty()) "Add via QR or remote" else "${enabledPlaylists.size} active • $totalChannels ch",
+                                icon = Icons.Rounded.AccountCircle,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ACCOUNT)),
+                                onClick = { openHubSection(TvSettingsSection.ACCOUNT) }
+                            )
+                            TvHubCard(
+                                title = "Receive from phone",
+                                subtitle = "Local pairing code: ${tvWebServer.pairingCode}",
+                                icon = Icons.Rounded.CloudDownload,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.RECEIVE)),
+                                onClick = { openHubSection(TvSettingsSection.RECEIVE) }
+                            )
+                        }
+                    }
+                    item(key = "hub_row_2") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvHubCard(
+                                title = "Set up with phone (QR)",
+                                subtitle = "Xtream/M3U + leagues & teams",
+                                icon = Icons.Rounded.QrCode2,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ADD_PLAYLIST)),
+                                onClick = { openHubSection(TvSettingsSection.ADD_PLAYLIST) }
+                            )
+                            TvHubCard(
+                                title = "Web Remote",
+                                subtitle = "Control TV from phone browser",
+                                icon = Icons.Rounded.QrCode2,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.WEB_REMOTE)),
+                                onClick = { openHubSection(TvSettingsSection.WEB_REMOTE) }
+                            )
+                        }
+                    }
+                    item(key = "hub_row_3") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvHubCard(
+                                title = "Leagues",
+                                subtitle = "${leagueOrder.count { it !in hiddenLeagues && it != League.SOCCER_ALL }} visible • Toggle & order",
+                                icon = Icons.Rounded.GridView,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.LEAGUES)),
+                                onClick = { openHubSection(TvSettingsSection.LEAGUES) }
+                            )
+                            TvHubCard(
+                                title = "Favorite Teams",
+                                subtitle = "${favorites.size} teams followed",
+                                icon = Icons.Rounded.Star,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.FAVORITES)),
+                                onClick = { openHubSection(TvSettingsSection.FAVORITES) }
+                            )
+                        }
+                    }
+                    item(key = "hub_row_4") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvHubCard(
+                                title = "Scores & Spoilers",
+                                subtitle = "Refresh ${refreshInterval.label} • ${if (groupByStatus) "Grouped" else "Chronological"}",
+                                icon = Icons.Rounded.LiveTv,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.SCORES)),
+                                onClick = { openHubSection(TvSettingsSection.SCORES) }
+                            )
+                            TvHubCard(
+                                title = "Player & Failover",
+                                subtitle = "${streamFormat.label} • Failover ${if (autoFailover) "${stallTimeout}s" else "Off"} • ${region.label}",
+                                icon = Icons.Rounded.PlayArrow,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.PLAYER)),
+                                onClick = { openHubSection(TvSettingsSection.PLAYER) }
+                            )
+                        }
+                    }
+                    item(key = "hub_row_5") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvHubCard(
+                                title = "APIs & Integrations",
+                                subtitle = buildString {
+                                    append(if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX ✓" else "ICKX")
+                                    append(" • ")
+                                    append(if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) "Boxerbook ✓" else "Boxerbook")
+                                    append(" • ")
+                                    append(if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "TheSportsDB ✓" else "TheSportsDB")
+                                },
+                                icon = Icons.Rounded.Sync,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APIS)),
+                                onClick = { openHubSection(TvSettingsSection.APIS) }
+                            )
+                            TvHubCard(
+                                title = "Storage & Updates",
+                                subtitle = "Caches, logs & OTA updates",
+                                icon = Icons.Rounded.Storage,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.STORAGE)),
+                                onClick = { openHubSection(TvSettingsSection.STORAGE) }
+                            )
+                        }
+                    }
+                    // Bottom Full-Width Theme Preview Strip (all 7 color-filled pills right on Hub!)
+                    item(key = "hub_theme_strip") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ApexColors.CardSurface)
+                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Theme", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextSecondary)
+                                Text(
+                                    text = "Category Sort: ${categorySort.label} (select to cycle)",
+                                    fontSize = 11.sp,
+                                    color = ApexColors.TextTertiary,
+                                    modifier = Modifier.tvFocusableClick(onClick = {
+                                        val next = if (categorySort == CategorySortMode.PLAYLIST_DEFAULT) CategorySortMode.ALPHABETICAL else CategorySortMode.PLAYLIST_DEFAULT
+                                        scope.launch { container.settingsRepository.setCategorySortMode(next) }
+                                    })
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AppThemeOption.entries.forEach { opt ->
+                                    val pal = ApexPalettes.forOption(opt)
+                                    var focused by remember { mutableStateOf(false) }
+                                    val isActive = opt == theme
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(pal.background)
+                                            .border(
+                                                width = if (focused) 2.5.dp else if (isActive) 1.5.dp else 1.dp,
+                                                color = if (focused) Color.White else if (isActive) ApexColors.PrimaryCta else pal.hairlineBorder,
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .tvFocusableClick(
+                                                onClick = { scope.launch { container.settingsRepository.setAppTheme(opt) } },
+                                                onFocusedChange = { focused = it }
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 11.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = (if (isActive) "★ " else "") + opt.label.substringBefore(" "),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = pal.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1560,6 +1689,49 @@ private fun TvLeagueLogoTile(
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+@Composable
+private fun TvHubCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) Color.White else ApexColors.CardSurface
+    val primary = if (focused) Color.Black else ApexColors.TextPrimary
+    val secondary = if (focused) Color.Black.copy(alpha = 0.72f) else ApexColors.TextSecondary
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) Color.White else ApexColors.HairlineBorder,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (focused) Color.Black.copy(alpha = 0.1f) else ApexColors.PrimaryCta.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, tint = if (focused) Color.Black else ApexColors.PrimaryCta, modifier = Modifier.size(20.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = 11.sp, color = secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", fontSize = 19.sp, color = secondary)
     }
 }
 

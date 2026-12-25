@@ -259,6 +259,20 @@ fun TvHomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val heroGame = if (destination == TvDestination.Home || destination == TvDestination.LiveNow) {
+                            (myTeamGames.firstOrNull { it.isLive } ?: liveGames.firstOrNull())
+                        } else null
+                        if (heroGame != null) {
+                            item(key = "tv_hero_${heroGame.compositeKey}") {
+                                val heroMatches = state.matchedByGameId[heroGame.id].orEmpty()
+                                TvHeroMatchCard(
+                                    game = heroGame,
+                                    hideScores = spoilers.hideAllLiveScores || (spoilers.hideFavoriteLiveScores && heroGame.hasFavoriteTeam(state.favoriteTeamKeys)),
+                                    hasMatch = heroMatches.isNotEmpty(),
+                                    onWatch = { onOpenGame(heroGame) }
+                                )
+                            }
+                        }
                         if (myTeamGames.isNotEmpty()) {
                             item(key = "hdr_myteams") { TvSectionTitle("My Teams") }
                             itemsIndexed(myTeamGames.chunked(3), key = { i, r -> "mt_${r.first().id}_$i" }) { _, rowGames ->
@@ -326,14 +340,137 @@ private fun TvGameRow3(
 }
 
 @Composable
+private fun TvHeroMatchCard(
+    game: Game,
+    hideScores: Boolean,
+    hasMatch: Boolean,
+    onWatch: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val cardSurface = ApexColors.CardSurface
+    val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, cardSurface)
+    val homeTint = com.apexsports.app.ui.theme.parseHexColor(game.homeTeam.colorHex, cardSurface)
+    val shape = remember { RoundedCornerShape(20.dp) }
+    val gradient = remember(awayTint, homeTint, cardSurface) {
+        androidx.compose.ui.graphics.Brush.horizontalGradient(
+            listOf(
+                awayTint.copy(alpha = 0.34f),
+                cardSurface.copy(alpha = 0.72f),
+                homeTint.copy(alpha = 0.34f)
+            )
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(cardSurface)
+            .background(gradient)
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) Color.White else ApexColors.HairlineBorder,
+                shape = shape
+            )
+            .tvFocusableClick(onClick = onWatch, onFocusedChange = { focused = it })
+            .padding(horizontal = 26.dp, vertical = 20.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvSmallLogo(game.awayTeam.logoUrl, size = 48.dp)
+                    Text(
+                        text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.abbreviation },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ApexColors.TextPrimary
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ApexColors.LiveRed.copy(alpha = 0.2f))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(ApexColors.LiveRed))
+                        Text(
+                            text = "LIVE • ${game.shortDetail.ifBlank { "In Progress" }}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFFF6B63)
+                        )
+                    }
+                    Text(
+                        text = if (hideScores) "••  –  ••" else "${game.awayTeam.score}  –  ${game.homeTeam.score}",
+                        style = com.apexsports.app.ui.theme.TabularTextStyles.scoreSheet,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ApexColors.TextPrimary
+                    )
+                    val meta = buildList {
+                        add(game.leagueSubtitle ?: game.league.label)
+                        if (game.broadcasts.isNotEmpty()) add(game.broadcasts.take(2).joinToString(" • "))
+                    }.joinToString(" • ")
+                    Text(meta, fontSize = 11.5.sp, color = ApexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvSmallLogo(game.homeTeam.logoUrl, size = 48.dp)
+                    Text(
+                        text = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.abbreviation },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ApexColors.TextPrimary
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(if (focused) Color.White else ApexColors.PrimaryCta)
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = if (focused) Color.Black else ApexColors.OnPrimaryCta,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (hasMatch) "Watch Live" else "Open Match",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (focused) Color.Black else ApexColors.OnPrimaryCta
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TvDatePill(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> ApexColors.TextPrimary
-        selected -> ApexColors.SecondarySurface.copy(alpha = 0.95f)
-        else -> ApexColors.CardSurface.copy(alpha = 0.58f)
+        focused -> ApexColors.PrimaryCta
+        selected -> Color.White
+        else -> ApexColors.CardSurface.copy(alpha = 0.72f)
     }
-    val fg = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
+    val fg = if (focused || selected) Color(0xFF0A1F16) else ApexColors.TextPrimary
     Text(
         text = label,
         fontSize = 13.sp,

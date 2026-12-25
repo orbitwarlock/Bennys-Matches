@@ -376,9 +376,9 @@ private fun TvChannelRow(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = if (focused) ApexColors.TextPrimary else ApexColors.CardSurface.copy(alpha = 0.68f)
-    val primary = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
-    val secondary = if (focused) ApexColors.TrueBlack.copy(alpha = 0.72f) else ApexColors.TextSecondary
+    val bg = if (focused) ApexColors.CardSurface.copy(alpha = 0.96f) else ApexColors.CardSurface.copy(alpha = 0.72f)
+    val primary = ApexColors.TextPrimary
+    val secondary = ApexColors.TextSecondary
 
     val subtitle = remember(nowProgram, channel.playlistName, channel.groupTitle) {
         if (nowProgram != null) {
@@ -392,29 +392,47 @@ private fun TvChannelRow(
             ).joinToString(" • ")
         }
     }
+    val epgProgress = remember(nowProgram) {
+        nowProgram?.let { p ->
+            val dur = (p.endEpochMillis - p.startEpochMillis).coerceAtLeast(1L)
+            val elapsed = (System.currentTimeMillis() - p.startEpochMillis).coerceIn(0L, dur)
+            (elapsed.toFloat() / dur.toFloat()).coerceIn(0.03f, 1f)
+        }
+    }
+    val qualityBadge = remember(channel.name) {
+        val up = channel.name.uppercase()
+        when {
+            "4K" in up || "UHD" in up -> "4K"
+            "FHD" in up || "1080" in up || "60FPS" in up -> "FHD"
+            "HD" in up || "720" in up -> "HD"
+            else -> null
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .border(
-                1.dp,
-                if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.55f),
-                RoundedCornerShape(12.dp)
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) Color.White else ApexColors.HairlineBorder.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(14.dp)
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
             text = number.toString().padStart(2, '0'),
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = secondary,
-            modifier = Modifier.width(34.dp)
+            color = if (focused) Color.White else secondary,
+            modifier = Modifier.width(26.dp)
         )
-        Column(modifier = Modifier.weight(1f)) {
+        TvSmallLogo(logoUrl = channel.logoUrl, size = 34.dp, fallbackLabel = channel.name)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text = channel.name,
                 fontSize = 15.sp,
@@ -425,11 +443,58 @@ private fun TvChannelRow(
             )
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
-                color = if (nowProgram != null && !focused) ApexColors.TextPrimary.copy(alpha = 0.8f) else secondary,
+                fontSize = 11.5.sp,
+                color = if (nowProgram != null) ApexColors.TextPrimary.copy(alpha = 0.8f) else secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (epgProgress != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ApexColors.SecondarySurface)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(epgProgress)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(ApexColors.PrimaryCta)
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (channel.playlistName.isNotBlank()) {
+                Text(
+                    text = channel.playlistName.take(10),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ApexColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ApexColors.SecondarySurface.copy(alpha = 0.7f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+            qualityBadge?.let { q ->
+                Text(
+                    text = q,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (q == "4K") ApexColors.PrimaryCta else ApexColors.TextPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(
+                            0.8.dp,
+                            if (q == "4K") ApexColors.PrimaryCta.copy(alpha = 0.7f) else ApexColors.HairlineBorder,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

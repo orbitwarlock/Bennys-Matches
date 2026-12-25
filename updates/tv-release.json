@@ -1,8 +1,8 @@
 {
-  "versionCode": 9,
-  "versionName": "1.0.8",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.0.8.apk",
-  "sha256": "ef0cf3d7c24314bdaa279b32f8ab15db5d17b9b6b580252ede55252026c70c33",
-  "releaseNotes": "Updated shared Pitch Emerald theme tokens to match the refined deep stadium-emerald (#082419) & champagne-gold (#F6DC90) palette plus elevated GameCard Watch CTAs.",
+  "versionCode": 10,
+  "versionName": "1.1.0",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.1.0.apk",
+  "sha256": "1bb003591bc4399ce79edc3b9694f4be8d2aa104bd3c279770979974ed576db0",
+  "releaseNotes": "Full Android TV redesign: Stadium-emerald & champagne-gold aesthetic with crisp white D-pad focus, zero blur for Onn 4K boxes. Includes new featured Hero Match Card on Home/Live Now, upgraded Watch/Replay pills, Live TV channel rows with EPG progress bars & quality badges, 2-column Settings Hub with Playlist Health Banner + Sync Now + inline Theme strip, and a brand-new full-screen Team Stats, Period Breakdown, Play-by-Play & Standings view powered by live ESPN data.",
   "minAndroidSdk": 26
 }

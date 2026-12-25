@@ -1,8 +1,8 @@
 {
-  "versionCode": 9,
-  "versionName": "1.0.8",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.0.8.apk",
-  "sha256": "e3bdfaa0d35d71c132368c6b2d1877141691527f99c26d9b26eefbe1ab9436b6",
-  "releaseNotes": "Full Mobile redesign: deep stadium-emerald & champagne-gold Pitch Emerald theme, 5-tab soft-pill bottom navigation (Home, Live TV, Replays, My Teams, Settings), segmented Yesterday/Today/Upcoming switcher, logo league & status filter pills, centered date stepper, elevated Watch CTA cards & Match sheet, and Settings hub with playlist health banner, Sync Now & inline theme swatches.",
+  "versionCode": 10,
+  "versionName": "1.1.0",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.1.0.apk",
+  "sha256": "5ba000892fc171b70dbac5a10a633b8ed41b8b7754e6026aeb76249ebaf4321d",
+  "releaseNotes": "Synchronized v1.1.0 release matching Android TV redesign: adds optional Team Stats, Box Score & Standings action support on the shared MatchupBottomSheet (active on TV) with zero breaking changes on Mobile.",
   "minAndroidSdk": 26
 }

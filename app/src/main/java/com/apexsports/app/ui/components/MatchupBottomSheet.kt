@@ -84,6 +84,7 @@ fun MatchupBottomSheet(
     onDismiss: () -> Unit,
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
     onWatchReplay: ((IptvChannel, List<IptvChannel>, String) -> Unit)? = null,
+    onOpenStats: (() -> Unit)? = null,
     onOpenSettings: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -343,6 +344,27 @@ fun MatchupBottomSheet(
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (onOpenStats != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onOpenStats,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = ApexColors.SecondarySurface,
+                        contentColor = ApexColors.TextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Team Stats, Box Score & Standings",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ApexColors.TextPrimary
                     )
                 }
             }

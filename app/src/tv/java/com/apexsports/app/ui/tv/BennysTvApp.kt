@@ -69,6 +69,7 @@ fun BennysTvApp(container: AppContainer) {
         initialValue = com.apexsports.app.domain.model.MultiviewLayout.AUTO
     )
     var selectedGame by remember { mutableStateOf<Game?>(null) }
+    var statsGame by remember { mutableStateOf<Game?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
@@ -201,6 +202,23 @@ fun BennysTvApp(container: AppContainer) {
     }
 
     when {
+        statsGame != null -> {
+            val sg = statsGame!!
+            val sgMatches = scoresState.matchedByGameId[sg.id].orEmpty()
+            TvStatsScreen(
+                game = sg,
+                espnRepository = container.espnRepository,
+                hasMatchedChannel = sgMatches.isNotEmpty(),
+                onWatch = sgMatches.firstOrNull()?.let { best ->
+                    {
+                        statsGame = null
+                        openPlayer(best.channel, sgMatches.map { it.channel }, sg.displayMatchup, sg.isFinal)
+                    }
+                },
+                onBack = { statsGame = null }
+            )
+        }
+
         isPlayerOpen -> {
             TvPlayerScreen(
                 playbackManager = container.playbackManager,
@@ -403,6 +421,10 @@ fun BennysTvApp(container: AppContainer) {
             onOpenSettings = {
                 selectedGame = null
                 activeDestination = TvDestination.Settings
+            },
+            onOpenStats = {
+                selectedGame = null
+                statsGame = game
             }
         )
     }

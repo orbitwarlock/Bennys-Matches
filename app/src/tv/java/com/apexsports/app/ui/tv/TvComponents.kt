@@ -573,28 +573,34 @@ fun TvGameCard(
                 val highlightPill = hasMatchedChannel || showReplayPill
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
                             when {
-                                focused && highlightPill -> ApexColors.TextPrimary
-                                highlightPill -> ApexColors.TrueBlack.copy(alpha = 0.45f)
+                                focused && highlightPill -> Color.White
+                                highlightPill && !showReplayPill -> ApexColors.PrimaryCta
+                                showReplayPill -> ApexColors.SecondarySurface
                                 else -> Color.Transparent
                             }
                         )
                         .border(
                             0.75.dp,
-                            if (highlightPill) ApexColors.TextPrimary.copy(alpha = 0.45f) else ApexColors.HairlineBorder,
-                            RoundedCornerShape(8.dp)
+                            if (highlightPill) Color.Transparent else ApexColors.HairlineBorder,
+                            RoundedCornerShape(14.dp)
                         )
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    val pillFg = when {
+                        focused && highlightPill -> Color.Black
+                        highlightPill && !showReplayPill -> ApexColors.OnPrimaryCta
+                        else -> ApexColors.TextPrimary
+                    }
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = if (focused && highlightPill) ApexColors.TrueBlack else ApexColors.TextPrimary,
-                        modifier = Modifier.size(11.dp)
+                        tint = pillFg,
+                        modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = when {
@@ -602,9 +608,9 @@ fun TvGameCard(
                             hasMatchedChannel -> "Watch"
                             else -> "Details"
                         },
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (focused && highlightPill) ApexColors.TrueBlack else ApexColors.TextPrimary
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = pillFg
                     )
                 }
             }
