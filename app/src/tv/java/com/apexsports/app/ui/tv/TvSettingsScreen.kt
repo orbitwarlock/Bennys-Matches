@@ -30,6 +30,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -1052,6 +1054,103 @@ fun TvSettingsScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 } else Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    // Explicit Reorder Sidebar Leagues section (D-pad ↑ / ↓ pill buttons!)
+                    val enabledInOrder = leagueOrder.filter { it !in hiddenLeagues && it != League.SOCCER_ALL && it != League.ALL }
+                    if (enabledInOrder.size > 1) {
+                        item(key = "tvlg_reorder_hdr") {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "REORDER SIDEBAR LEAGUES",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.7.sp,
+                                color = ApexColors.PrimaryCta
+                            )
+                        }
+                        itemsIndexed(enabledInOrder, key = { _, lg -> "tvlg_ord_${lg.id}" }) { idx, lg ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ApexColors.CardSurface)
+                                    .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "${idx + 1}.",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ApexColors.TextTertiary,
+                                    modifier = Modifier.width(24.dp)
+                                )
+                                TvSmallLogo(lg.cdnLogoUrl, size = 22.dp, fallbackLabel = lg.label)
+                                Text(
+                                    text = lg.label,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ApexColors.TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (idx > 0) {
+                                    var upFocused by remember { mutableStateOf(false) }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (upFocused) Color.White else ApexColors.SecondarySurface)
+                                            .border(if (upFocused) 2.dp else 1.dp, if (upFocused) Color.White else ApexColors.HairlineBorder, RoundedCornerShape(8.dp))
+                                            .tvFocusableClick(
+                                                onClick = {
+                                                    val next = leagueOrder.toMutableList()
+                                                    val curPos = next.indexOf(lg)
+                                                    val prevPos = next.indexOf(enabledInOrder[idx - 1])
+                                                    if (curPos >= 0 && prevPos >= 0) {
+                                                        java.util.Collections.swap(next, curPos, prevPos)
+                                                        scope.launch { container.settingsRepository.setLeagueOrder(next) }
+                                                    }
+                                                },
+                                                onFocusedChange = { upFocused = it }
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowUpward, "Move up", tint = if (upFocused) Color.Black else ApexColors.TextPrimary, modifier = Modifier.size(14.dp))
+                                        Text("Up", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (upFocused) Color.Black else ApexColors.TextPrimary)
+                                    }
+                                }
+                                if (idx < enabledInOrder.lastIndex) {
+                                    var dnFocused by remember { mutableStateOf(false) }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (dnFocused) Color.White else ApexColors.SecondarySurface)
+                                            .border(if (dnFocused) 2.dp else 1.dp, if (dnFocused) Color.White else ApexColors.HairlineBorder, RoundedCornerShape(8.dp))
+                                            .tvFocusableClick(
+                                                onClick = {
+                                                    val next = leagueOrder.toMutableList()
+                                                    val curPos = next.indexOf(lg)
+                                                    val nextPos = next.indexOf(enabledInOrder[idx + 1])
+                                                    if (curPos >= 0 && nextPos >= 0) {
+                                                        java.util.Collections.swap(next, curPos, nextPos)
+                                                        scope.launch { container.settingsRepository.setLeagueOrder(next) }
+                                                    }
+                                                },
+                                                onFocusedChange = { dnFocused = it }
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (dnFocused) Color.Black else ApexColors.TextPrimary, modifier = Modifier.size(14.dp))
+                                        Text("Down", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (dnFocused) Color.Black else ApexColors.TextPrimary)
+                                    }
+                                }
                             }
                         }
                     }

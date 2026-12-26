@@ -315,16 +315,30 @@ fun TvHomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        val heroGame = if (destination == TvDestination.Home || destination == TvDestination.LiveNow) {
-                            (myTeamGames.firstOrNull { it.isLive } ?: liveGames.firstOrNull())
-                        } else null
-                        if (heroGame != null) {
-                            item(key = "tv_hero_${heroGame.compositeKey}") {
+                        // Rotating Featured Hero Live Match Card (auto-rotates every 7s across live games; pauses while focused!)
+                        val heroCandidates = if (destination == TvDestination.Home || destination == TvDestination.LiveNow) {
+                            (myTeamGames.filter { it.isLive } + liveGames).distinctBy { it.compositeKey }.take(8)
+                        } else emptyList()
+                        if (heroCandidates.isNotEmpty()) {
+                            item(key = "tv_hero_carousel") {
+                                var heroIndex by remember(heroCandidates.size) { mutableStateOf(0) }
+                                var heroFocused by remember { mutableStateOf(false) }
+                                LaunchedEffect(heroCandidates.size, heroFocused) {
+                                    if (heroCandidates.size <= 1 || heroFocused) return@LaunchedEffect
+                                    while (true) {
+                                        kotlinx.coroutines.delay(7_000L)
+                                        heroIndex = (heroIndex + 1) % heroCandidates.size
+                                    }
+                                }
+                                val heroGame = heroCandidates[heroIndex.coerceIn(heroCandidates.indices)]
                                 val heroMatches = state.matchedByGameId[heroGame.id].orEmpty()
                                 TvHeroMatchCard(
                                     game = heroGame,
                                     hideScores = spoilers.hideAllLiveScores || (spoilers.hideFavoriteLiveScores && heroGame.hasFavoriteTeam(state.favoriteTeamKeys)),
                                     hasMatch = heroMatches.isNotEmpty(),
+                                    dotCount = heroCandidates.size,
+                                    activeDot = heroIndex.coerceIn(heroCandidates.indices),
+                                    onFocusedChange = { heroFocused = it },
                                     onWatch = { onOpenGame(heroGame) }
                                 )
                             }
@@ -400,19 +414,27 @@ private fun TvHeroMatchCard(
     game: Game,
     hideScores: Boolean,
     hasMatch: Boolean,
+    dotCount: Int = 1,
+    activeDot: Int = 0,
+    onFocusedChange: (Boolean) -> Unit = {},
     onWatch: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val cardSurface = ApexColors.CardSurface
-    val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, cardSurface)
+    val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF1E4E82))
     val homeTint = com.apexsports.app.ui.theme.parseHexColor(game.homeTeam.colorHex, cardSurface)
     val shape = remember { RoundedCornerShape(20.dp) }
     val gradient = remember(awayTint, homeTint, cardSurface) {
-        androidx.compose.ui.graphics.Brush.horizontalGradient(
+        androidx.compose.ui.graphics.Brush.linearGradient(
             listOf(
-                awayTint.copy(alpha = 0.34f),
-                cardSurface.copy(alpha = 0.72f),
-                homeTint.copy(alpha = 0.34f)
+                awayTint.copy(alpha = 0.88f),
+                androidx.compose.ui.graphics.Color(
+                    red = (awayTint.red + homeTint.red) * 0.42f,
+                    green = (awayTint.green + homeTint.green) * 0.42f,
+                    blue = (awayTint.blue + homeTint.blue) * 0.42f,
+                    alpha = 0.85f
+                ),
+                homeTint.copy(alpha = 0.88f)
             )
         )
     }
@@ -423,14 +445,26 @@ private fun TvHeroMatchCard(
             .clip(shape)
             .background(cardSurface)
             .background(gradient)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.36f))
+                )
+            )
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) Color.White else ApexColors.HairlineBorder,
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.22f),
                 shape = shape
             )
-            .tvFocusableClick(onClick = onWatch, onFocusedChange = { focused = it })
-            .padding(horizontal = 26.dp, vertical = 20.dp)
+            .tvFocusableClick(
+                onClick = onWatch,
+                onFocusedChange = {
+                    focused = it
+                    onFocusedChange(it)
+                }
+            )
+            .padding(horizontal = 26.dp, vertical = 18.dp)
     ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -514,6 +548,25 @@ private fun TvHeroMatchCard(
                     color = if (focused) Color.Black else ApexColors.OnPrimaryCta
                 )
             }
+        }
+        if (dotCount > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (i in 0 until dotCount) {
+                    val active = i == activeDot
+                    Box(
+                        modifier = Modifier
+                            .height(5.dp)
+                            .size(width = if (active) 22.dp else 6.dp, height = 5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.38f))
+                    )
+                }
+            }
+        }
         }
     }
 }

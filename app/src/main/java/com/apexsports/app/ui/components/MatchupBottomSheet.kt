@@ -53,6 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -141,27 +144,12 @@ fun MatchupBottomSheet(
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = ApexColors.CardSurface,
-        contentColor = ApexColors.TextPrimary,
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 8.dp)
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(ApexColors.TertiarySurface)
-            )
-        }
-    ) {
+    val sheetContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(top = if (com.apexsports.app.BuildConfig.IS_TV) 18.dp else 0.dp, bottom = 22.dp)
         ) {
             // Matchup header card with rich brighter team-color gradient and favorite star toggles
             val headerBgBrush = Brush.linearGradient(
@@ -359,21 +347,28 @@ fun MatchupBottomSheet(
 
             if (onOpenStats != null) {
                 Spacer(modifier = Modifier.height(10.dp))
+                var statsBtnFocused by remember { mutableStateOf(false) }
                 OutlinedButton(
                     onClick = onOpenStats,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.5f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = ApexColors.SecondarySurface,
-                        contentColor = ApexColors.TextPrimary
+                    border = BorderStroke(
+                        width = if (statsBtnFocused) 2.5.dp else 1.dp,
+                        color = if (statsBtnFocused) Color.White else ApexColors.PrimaryCta.copy(alpha = 0.55f)
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (statsBtnFocused) Color.White else ApexColors.SecondarySurface,
+                        contentColor = if (statsBtnFocused) Color.Black else ApexColors.TextPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .onFocusChanged { statsBtnFocused = it.isFocused }
                 ) {
                     Text(
                         text = "Team Stats, Box Score & Standings",
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ApexColors.TextPrimary
+                        fontWeight = FontWeight.Bold,
+                        color = if (statsBtnFocused) Color.Black else ApexColors.TextPrimary
                     )
                 }
             }
@@ -603,6 +598,7 @@ fun MatchupBottomSheet(
                 }
 
                 primaryMatch != null -> {
+                    var watchBtnFocused by remember { mutableStateOf(false) }
                     Button(
                         onClick = {
                             onWatchChannel(
@@ -612,14 +608,16 @@ fun MatchupBottomSheet(
                             )
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ApexColors.PrimaryCta,
-                            contentColor = ApexColors.OnPrimaryCta
+                            containerColor = if (watchBtnFocused) Color.White else ApexColors.PrimaryCta,
+                            contentColor = if (watchBtnFocused) Color.Black else ApexColors.OnPrimaryCta
                         ),
+                        border = if (watchBtnFocused) BorderStroke(3.dp, Color.White) else null,
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(58.dp)
                             .focusRequester(primaryActionFocus)
+                            .onFocusChanged { watchBtnFocused = it.isFocused }
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -642,7 +640,7 @@ fun MatchupBottomSheet(
                                 Text(
                                     text = "Auto-picks best feed • ${matchedQueue.size} backups ready",
                                     fontSize = 10.sp,
-                                    color = ApexColors.OnPrimaryCta.copy(alpha = 0.72f),
+                                    color = (if (watchBtnFocused) Color.Black else ApexColors.OnPrimaryCta).copy(alpha = 0.72f),
                                     maxLines = 1
                                 )
                             }
@@ -842,6 +840,44 @@ fun MatchupBottomSheet(
             }
         }
     }
+
+    // On Android TV, render inside a rock-solid centered Dialog (ZERO ModalBottomSheet jump/bounce when scrolling feeds!)
+    if (com.apexsports.app.BuildConfig.IS_TV) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.68f)
+                    .heightIn(max = 580.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(ApexColors.CardSurface)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+            ) {
+                sheetContent()
+            }
+        }
+    } else {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = ApexColors.CardSurface,
+            contentColor = ApexColors.TextPrimary,
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 8.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ApexColors.TertiarySurface)
+                )
+            }
+        ) {
+            sheetContent()
+        }
+    }
 }
 
 @Composable
@@ -853,12 +889,16 @@ private fun SheetChannelRow(
     onTogglePin: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    var rowFocused by remember { mutableStateOf(false) }
+    val rowBg = if (rowFocused) Color.White.copy(alpha = 0.16f) else ApexColors.TrueBlack
+    val rowBorder = if (rowFocused) Color.White else ApexColors.HairlineBorder
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(ApexColors.TrueBlack)
-            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
+            .background(rowBg)
+            .border(if (rowFocused) 2.5.dp else 1.dp, rowBorder, RoundedCornerShape(12.dp))
+            .onFocusChanged { rowFocused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically

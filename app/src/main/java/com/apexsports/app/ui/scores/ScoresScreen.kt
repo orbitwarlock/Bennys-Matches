@@ -634,12 +634,21 @@ fun ScoresScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Featured Hero Live Match Card at top of Home
-                        val heroLive = if (!isMyTeamsTab && !state.isSearchActive && statusFilter in setOf(HomeStatusFilter.ALL, HomeStatusFilter.LIVE)) {
-                            favoriteGames.firstOrNull { it.isLive } ?: liveGames.firstOrNull()
-                        } else null
-                        if (heroLive != null) {
-                            item(key = "home_hero_${heroLive.compositeKey}") {
+                        // Rotating Featured Hero Live Match Card at top of Home
+                        val heroCandidates = if (!isMyTeamsTab && !state.isSearchActive && statusFilter in setOf(HomeStatusFilter.ALL, HomeStatusFilter.LIVE)) {
+                            (favoriteGames.filter { it.isLive } + liveGames).distinctBy { it.compositeKey }.take(8)
+                        } else emptyList()
+                        if (heroCandidates.isNotEmpty()) {
+                            item(key = "home_hero_carousel") {
+                                var heroIndex by remember(heroCandidates.size) { mutableStateOf(0) }
+                                LaunchedEffect(heroCandidates.size) {
+                                    if (heroCandidates.size <= 1) return@LaunchedEffect
+                                    while (true) {
+                                        kotlinx.coroutines.delay(7_000L)
+                                        heroIndex = (heroIndex + 1) % heroCandidates.size
+                                    }
+                                }
+                                val heroLive = heroCandidates[heroIndex.coerceIn(heroCandidates.indices)]
                                 val heroMatches = state.matchedByGameId[heroLive.id].orEmpty()
                                 val heroHideScore = state.spoilerSettings.hideAllLiveScores ||
                                     (state.spoilerSettings.hideFavoriteLiveScores && heroLive.hasFavoriteTeam(state.favoriteTeamKeys))
@@ -648,6 +657,9 @@ fun ScoresScreen(
                                     isFavorite = heroLive.hasFavoriteTeam(state.favoriteTeamKeys),
                                     matchCount = heroMatches.size,
                                     hideScore = heroHideScore,
+                                    dotCount = heroCandidates.size,
+                                    activeDot = heroIndex.coerceIn(heroCandidates.indices),
+                                    onSelectDot = { heroIndex = it },
                                     onWatch = {
                                         val best = heroMatches.firstOrNull()
                                         if (best != null) {
@@ -830,6 +842,9 @@ private fun HomeHeroLiveCard(
     isFavorite: Boolean,
     matchCount: Int,
     hideScore: Boolean,
+    dotCount: Int = 1,
+    activeDot: Int = 0,
+    onSelectDot: (Int) -> Unit = {},
     onWatch: () -> Unit,
     onChooseChannels: () -> Unit,
     onOpenDetail: () -> Unit
@@ -958,6 +973,25 @@ private fun HomeHeroLiveCard(
             ) {
                 Icon(Icons.Rounded.PlayArrow, null, tint = ApexColors.OnPrimaryCta, modifier = Modifier.size(16.dp))
                 Text("Watch Live", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.OnPrimaryCta)
+            }
+        }
+        if (dotCount > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (i in 0 until dotCount) {
+                    val active = i == activeDot
+                    Box(
+                        modifier = Modifier
+                            .height(5.dp)
+                            .width(if (active) 18.dp else 5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (active) ApexColors.PrimaryCta else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.32f))
+                            .clickable { onSelectDot(i) }
+                    )
+                }
             }
         }
     }
