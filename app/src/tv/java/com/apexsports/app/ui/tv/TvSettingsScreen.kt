@@ -624,7 +624,7 @@ fun TvSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                AppThemeOption.entries.chunked(6).forEach { rowOpts ->
+                                AppThemeOption.entries.chunked(3).forEach { rowOpts ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)

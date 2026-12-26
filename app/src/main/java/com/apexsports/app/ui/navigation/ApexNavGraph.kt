@@ -73,6 +73,7 @@ import com.apexsports.app.ui.scores.ScoresViewModel
 import com.apexsports.app.ui.settings.SettingsScreen
 import com.apexsports.app.ui.settings.SettingsViewModel
 import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.sportsTextureOverlay
 import kotlinx.coroutines.launch
 
 enum class TopDestination(
@@ -182,6 +183,7 @@ fun ApexNavGraph(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .sportsTextureOverlay(ApexColors.TextureStyle)
                 .padding(if (showBottomBar) innerPadding else PaddingValues(0.dp))
         ) {
         NavHost(

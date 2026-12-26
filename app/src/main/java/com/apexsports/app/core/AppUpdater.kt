@@ -17,6 +17,7 @@ import com.apexsports.app.R
 import com.apexsports.app.domain.model.UpdateCheckResult
 import com.apexsports.app.domain.model.UpdateManifest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,12 +52,7 @@ object AppUpdater {
         val installedCode = BuildConfig.VERSION_CODE
         val installedName = BuildConfig.VERSION_NAME
         val result = runCatching {
-            val req = Request.Builder()
-                .url(MANIFEST_URL)
-                .header("Cache-Control", "no-cache")
-                .build()
-            val body = NetworkModule.okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("Update check HTTP ${resp.code}")
+            val body = executeWithRetry(MANIFEST_URL, cacheBust = true) { resp ->
                 resp.body?.string() ?: throw IllegalStateException("Empty release manifest")
             }
             val manifest = NetworkModule.json.decodeFromString<UpdateManifest>(body)
@@ -67,18 +63,59 @@ object AppUpdater {
                 updateAvailable = manifest.versionCode > installedCode
             )
         }.getOrElse { err ->
+            val msg = err.localizedMessage ?: "Unable to check updates."
             UpdateCheckResult(
                 installedVersionName = installedName,
                 installedVersionCode = installedCode,
                 manifest = null,
                 updateAvailable = false,
-                error = err.localizedMessage ?: "Unable to check updates."
+                error = if (msg.contains("503")) "GitHub CDN temporarily busy (503). Please try again shortly." else msg
             )
         }
         if (result.error == null) {
             _availableUpdate.value = if (result.updateAvailable) result else null
         }
         result
+    }
+
+    private suspend fun <T> executeWithRetry(
+        baseUrl: String,
+        cacheBust: Boolean = false,
+        useStreamingClient: Boolean = false,
+        maxAttempts: Int = 4,
+        block: (okhttp3.Response) -> T
+    ): T {
+        val client = if (useStreamingClient) NetworkModule.streamingOkHttpClient else NetworkModule.okHttpClient
+        val retryDelaysMs = longArrayOf(0L, 1_200L, 2_500L, 4_500L)
+        var lastError: Throwable? = null
+        for (attempt in 0 until maxAttempts) {
+            val wait = retryDelaysMs.getOrElse(attempt) { 4_500L }
+            if (wait > 0L) delay(wait)
+            val url = if (cacheBust && attempt > 0) {
+                val sep = if (baseUrl.contains('?')) '&' else '?'
+                "$baseUrl${sep}cb=${System.currentTimeMillis()}"
+            } else baseUrl
+            val req = Request.Builder()
+                .url(url)
+                .header("Cache-Control", "no-cache")
+                .header("User-Agent", "BennysMatches/${BuildConfig.VERSION_NAME}")
+                .build()
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val code = resp.code
+                    if (resp.isSuccessful) {
+                        return block(resp)
+                    }
+                    val retryable = code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+                    lastError = IllegalStateException("Update request failed (HTTP $code)")
+                    if (!retryable || attempt == maxAttempts - 1) throw lastError!!
+                }
+            } catch (e: java.io.IOException) {
+                lastError = e
+                if (attempt == maxAttempts - 1) throw e
+            }
+        }
+        throw (lastError ?: IllegalStateException("Update request failed"))
     }
 
     /**
@@ -140,7 +177,7 @@ object AppUpdater {
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_bennys_matches)
                 .setContentTitle("$appLabel v${manifest.versionName} Available")
-                .setContentText(manifest.releaseNotes.ifBlank { "Open Settings â†’ Updates to install." })
+                .setContentText(manifest.releaseNotes.ifBlank { "Open Settings → Updates to install." })
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
@@ -159,9 +196,7 @@ object AppUpdater {
             val outDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val apkFile = File(outDir, "matchday-update-${manifest.versionCode}.apk")
 
-            val req = Request.Builder().url(manifest.apkUrl).build()
-            NetworkModule.streamingOkHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("Download failed (HTTP ${resp.code})")
+            executeWithRetry(manifest.apkUrl, cacheBust = true, useStreamingClient = true) { resp ->
                 val total = resp.body?.contentLength() ?: -1L
                 val input = resp.body?.byteStream() ?: throw IllegalStateException("Empty APK stream")
                 val digest = MessageDigest.getInstance("SHA-256")

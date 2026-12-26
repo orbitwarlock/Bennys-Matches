@@ -75,6 +75,7 @@ import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.components.BennysBrandIcon
 import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.sportsTextureOverlay
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
 import kotlinx.coroutines.delay
@@ -123,6 +124,7 @@ fun TvBackdrop(
         modifier = modifier
             .fillMaxSize()
             .background(brush)
+            .sportsTextureOverlay(ApexColors.TextureStyle)
     ) {
         content()
     }
@@ -222,12 +224,6 @@ fun TvSidebar(
             }
             item(key = "nav_live") {
                 TvNavPill("Live Now", null, active == TvDestination.LiveNow, showLiveDot = true) { onSelect(TvDestination.LiveNow) }
-            }
-            item(key = "nav_up") {
-                TvNavPill("Upcoming", Icons.Rounded.AccessTime, active == TvDestination.Upcoming) { onSelect(TvDestination.Upcoming) }
-            }
-            item(key = "nav_myteams") {
-                TvNavPill("My Teams", Icons.Rounded.Star, active == TvDestination.MyTeams) { onSelect(TvDestination.MyTeams) }
             }
             item(key = "nav_replays") {
                 TvNavPill("Replays", Icons.Rounded.History, active == TvDestination.Replays) { onSelect(TvDestination.Replays) }
@@ -497,13 +493,21 @@ fun TvGameCard(
     var focused by remember { mutableStateOf(false) }
     val cardSurface = ApexColors.CardSurface
     val cardGradient = remember(game.awayTeam.colorHex, game.homeTeam.colorHex, cardSurface) {
-        val awayTint = parseHexColor(game.awayTeam.colorHex, cardSurface)
+        val awayTint = parseHexColor(game.awayTeam.colorHex, Color(0xFF1E4E82))
         val homeTint = parseHexColor(game.homeTeam.colorHex, cardSurface)
-        Brush.horizontalGradient(
+        Brush.linearGradient(
             colors = listOf(
-                awayTint.copy(alpha = 0.34f),
-                cardSurface.copy(alpha = 0.5f),
-                homeTint.copy(alpha = 0.32f)
+                awayTint.copy(alpha = 0.88f),
+                awayTint.copy(alpha = 0.42f).blendOver(homeTint.copy(alpha = 0.72f)),
+                homeTint.copy(alpha = 0.88f)
+            )
+        )
+    }
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Black.copy(alpha = 0.14f),
+                Color.Black.copy(alpha = 0.34f)
             )
         )
     }
@@ -513,11 +517,12 @@ fun TvGameCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(cardSurface.copy(alpha = 0.85f))
+            .background(cardSurface)
             .background(cardGradient)
+            .background(scrimBrush)
             .border(
                 width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.7f),
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.18f),
                 shape = shape
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })

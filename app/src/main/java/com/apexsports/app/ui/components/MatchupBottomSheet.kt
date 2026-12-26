@@ -545,16 +545,18 @@ fun MatchupBottomSheet(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { showManualSearch = !showManualSearch },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, ApexColors.TertiarySurface),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Rounded.Search, null, tint = ApexColors.TextPrimary, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (showManualSearch) "Hide Manual Search" else "Search Another Channel", color = ApexColors.TextPrimary)
+                        if (!com.apexsports.app.BuildConfig.IS_TV) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { showManualSearch = !showManualSearch },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ApexColors.TertiarySurface),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Search, null, tint = ApexColors.TextPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (showManualSearch) "Hide Manual Search" else "Search Another Channel", color = ApexColors.TextPrimary)
+                            }
                         }
                     } else {
                         Text(
@@ -706,24 +708,26 @@ fun MatchupBottomSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { showManualSearch = !showManualSearch },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ApexColors.TertiarySurface),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = ApexColors.TextPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (showManualSearch) "Hide Manual Search" else "Search Another Channel",
-                            color = ApexColors.TextPrimary
-                        )
+                    if (!com.apexsports.app.BuildConfig.IS_TV) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showManualSearch = !showManualSearch },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ApexColors.TertiarySurface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = ApexColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (showManualSearch) "Hide Manual Search" else "Search Another Channel",
+                                color = ApexColors.TextPrimary
+                            )
+                        }
                     }
                 }
 
@@ -741,7 +745,8 @@ fun MatchupBottomSheet(
                 }
             }
 
-            val showSearchBox = allChannels.isNotEmpty() && (
+            // On Android TV, never auto-show the search TextField inside the Event Card so the virtual keyboard never pops up!
+            val showSearchBox = !com.apexsports.app.BuildConfig.IS_TV && allChannels.isNotEmpty() && (
                 showManualSearch ||
                     (!game.isFinal && primaryMatch == null) ||
                     (game.isFinal && !isSearchingReplays && replayCandidates.isEmpty())

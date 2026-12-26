@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -92,10 +93,12 @@ fun TvHomeScreen(
 ) {
     val state by scoresViewModel.uiState.collectAsStateWithLifecycle()
     val spoilers by container.settingsRepository.spoilerSettings.collectAsStateWithLifecycle(SpoilerSettings())
+    var showHomeSearch by remember { mutableStateOf(false) }
 
     LaunchedEffect(destination) {
         when (destination) {
             TvDestination.Home -> {
+                showHomeSearch = false
                 scoresViewModel.setSearchActive(false)
                 scoresViewModel.updateSearchQuery("")
                 scoresViewModel.selectLeague(League.ALL)
@@ -165,33 +168,16 @@ fun TvHomeScreen(
             }
 
             else -> {
-                // Yesterday | Today | Upcoming date selector tabs
-                val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
-                val yestIdx = (todayIdx - 1).coerceAtLeast(0)
-                val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TvDatePill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
-                    TvDatePill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
-                    TvDatePill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = state.selectedDate.date.format(TV_DAY_FMT),
-                        fontSize = 12.sp,
-                        color = ApexColors.TextSecondary
-                    )
-                }
-
-                // Inline Search Bar directly on Home (with D-pad Up/Down focus escape!)
-                if (destination == TvDestination.Home) {
+                // Search sits cleanly at the very top (toggleable pill) so pressing DOWN from
+                // Yesterday/Today/Upcoming lands straight on games with zero accidental keyboard popup!
+                if (destination == TvDestination.Home && showHomeSearch) {
                     val focusManager = LocalFocusManager.current
                     val keyboard = LocalSoftwareKeyboardController.current
+                    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(80L)
+                        runCatching { searchFocus.requestFocus() }
+                    }
                     OutlinedTextField(
                         value = state.searchQuery,
                         onValueChange = { q ->
@@ -212,14 +198,84 @@ fun TvHomeScreen(
                             unfocusedBorderColor = ApexColors.HairlineBorder,
                             focusedTextColor = ApexColors.TextPrimary,
                             unfocusedTextColor = ApexColors.TextPrimary,
-                            focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.72f),
-                            unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.55f)
+                            focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.85f),
+                            unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.68f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp)
+                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                            .focusRequester(searchFocus)
                             .tvTextFieldDpadEscape()
                     )
+                }
+
+                // Yesterday | Today | Upcoming date selector tabs (+ compact Search pill at far right)
+                val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
+                val yestIdx = (todayIdx - 1).coerceAtLeast(0)
+                val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvDatePill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
+                    TvDatePill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
+                    TvDatePill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = state.selectedDate.date.format(TV_DAY_FMT),
+                        fontSize = 12.sp,
+                        color = ApexColors.TextSecondary
+                    )
+                    if (destination == TvDestination.Home) {
+                        var searchBtnFocused by remember { mutableStateOf(false) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    when {
+                                        searchBtnFocused -> Color.White
+                                        showHomeSearch -> ApexColors.PrimaryCta
+                                        else -> ApexColors.CardSurface.copy(alpha = 0.85f)
+                                    }
+                                )
+                                .border(
+                                    width = if (searchBtnFocused) 2.dp else 1.dp,
+                                    color = if (searchBtnFocused) Color.White else ApexColors.HairlineBorder,
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .tvFocusableClick(
+                                    onClick = {
+                                        val next = !showHomeSearch
+                                        showHomeSearch = next
+                                        if (!next) {
+                                            scoresViewModel.setSearchActive(false)
+                                            scoresViewModel.updateSearchQuery("")
+                                        }
+                                    },
+                                    onFocusedChange = { searchBtnFocused = it }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search",
+                                tint = if (searchBtnFocused || showHomeSearch) Color.Black else ApexColors.TextPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (showHomeSearch) "Close Search" else "Search",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (searchBtnFocused || showHomeSearch) Color.Black else ApexColors.TextPrimary
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))

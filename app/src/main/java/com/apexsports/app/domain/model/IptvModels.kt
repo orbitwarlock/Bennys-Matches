@@ -239,35 +239,39 @@ enum class PreferredRegion(val code: String, val label: String) {
     }
 }
 
+enum class SportsTextureStyle {
+    NONE,
+    SOCCER_PITCH,
+    BASKETBALL_COURT,
+    FOOTBALL_GRIDIRON,
+    BASEBALL_DIAMOND,
+    HOCKEY_RINK,
+    STADIUM_RAYS
+}
+
 enum class AppThemeOption(val id: String, val label: String, val subtitle: String) {
     MIDNIGHT("midnight", "Midnight", "Apple Sports true black"),
-    MATCHDAY_OBSIDIAN("obsidian", "Obsidian Emerald", "Deep stadium emerald + gold"),
-    PITCH_EMERALD("emerald", "Pitch Emerald", "Vibrant stadium turf green"),
-    CRIMSON_ARENA("crimson_arena", "Fight Night", "Deep crimson + championship gold"),
-    ARCTIC_NIGHT("arctic_night", "Arctic Ice", "NHL rink navy + glacier cyan"),
-    COBALT("cobalt", "Royal Cobalt", "Bright broadcast arena blue"),
-    CHAMPIONSHIP_GOLD("gold_rush", "Gold Rush", "Matte carbon + trophy gold"),
-    MINT_CARBON("mint_carbon", "Mint Carbon", "Stealth charcoal + electric mint"),
-    CORAL("coral", "Sunset Coral", "Warm energetic terracotta"),
-    TEAL("teal", "Alpine Teal", "Crisp ocean teal glow"),
-    VIOLET("violet", "Championship", "Bright royal court violet"),
-    LIGHT("light", "Daylight", "Crisp light mode");
+    PITCH_EMERALD("emerald", "Pitch Emerald", "Stadium turf + pitch lines"),
+    LIGHT("light", "Daylight", "Crisp bright light mode"),
+    HARDWOOD_COURT("hardwood", "Hardwood", "Warm court amber + key arc"),
+    GRIDIRON_TURF("gridiron", "Gridiron", "Bright turf + yard hashes"),
+    DIAMOND_CLAY("diamond", "Ballpark", "Sky navy + diamond chalk"),
+    RINK_ICE("rink_ice", "Rink Ice", "Frosty blue + ice crease"),
+    ARENA_SKY("arena_sky", "Arena Sky", "Bright electric blue + rays"),
+    MIAMI_HEAT("miami_heat", "Sunset Court", "Vibrant coral-magenta glow");
 
     companion object {
         fun fromId(id: String?): AppThemeOption = when (id?.lowercase()) {
-            "midnight", "slate", "arctic" -> MIDNIGHT
-            "obsidian", "matchday_obsidian" -> MATCHDAY_OBSIDIAN
-            "emerald", "christmas", "pitch" -> PITCH_EMERALD
-            "crimson_arena", "fight_night" -> CRIMSON_ARENA
-            "arctic_night", "ice" -> ARCTIC_NIGHT
-            "cobalt", "snowfall" -> COBALT
-            "gold_rush", "gold" -> CHAMPIONSHIP_GOLD
-            "mint_carbon", "mint" -> MINT_CARBON
-            "coral", "sunset", "crimson", "candycane" -> CORAL
-            "teal" -> TEAL
-            "violet", "royal" -> VIOLET
+            "midnight", "slate", "arctic", "gold_rush", "gold", "mint_carbon", "mint" -> MIDNIGHT
+            "emerald", "christmas", "pitch", "obsidian", "matchday_obsidian" -> PITCH_EMERALD
             "light", "daylight" -> LIGHT
-            else -> entries.firstOrNull { it.id == id } ?: MATCHDAY_OBSIDIAN
+            "hardwood", "hardwood_court", "court" -> HARDWOOD_COURT
+            "gridiron", "gridiron_turf" -> GRIDIRON_TURF
+            "diamond", "diamond_clay", "ballpark" -> DIAMOND_CLAY
+            "rink_ice", "ice", "arctic_night", "teal" -> RINK_ICE
+            "arena_sky", "cobalt", "snowfall" -> ARENA_SKY
+            "miami_heat", "coral", "sunset", "crimson", "crimson_arena", "fight_night", "violet", "royal" -> MIAMI_HEAT
+            else -> entries.firstOrNull { it.id == id } ?: PITCH_EMERALD
         }
     }
 }
