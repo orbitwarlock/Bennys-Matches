@@ -85,6 +85,7 @@ fun EventDetailScreen(
     onToggleReminder: (() -> Unit)? = null,
     onToggleFavoriteTeam: (FavoriteTeam) -> Unit,
     onWatchClick: () -> Unit,
+    onChooseChannels: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
     var selectedTab by remember(game.compositeKey) { mutableStateOf(EventDetailTab.PREVIEW) }
@@ -281,6 +282,20 @@ fun EventDetailScreen(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = ApexColors.OnPrimaryCta
+                                )
+                            }
+                            if (onChooseChannels != null && !game.isFinal) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Channels & Signal",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .clickable(onClick = onChooseChannels)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }

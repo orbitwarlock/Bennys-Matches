@@ -1,8 +1,8 @@
 {
-  "versionCode": 12,
-  "versionName": "1.3.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.3.0.apk",
-  "sha256": "74220fa657bd1ed72589bc6e107de66caf0406a1ddb26f5e52b950634990c742",
-  "releaseNotes": "Matchday Obsidian redesign: 5 new themes (12 total — Obsidian Emerald, Fight Night, Arctic Ice, Gold Rush, Mint Carbon), instant full-screen landscape Video Player, 100% edge-to-edge Multiview with auto-hiding floating toolbar, floating pill bottom nav + pill Mini-Player, and Featured Hero Live Match Card on Home.",
+  "versionCode": 13,
+  "versionName": "1.3.1",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.3.1.apk",
+  "sha256": "ede480446b6519642d3da4e2ac754cb91064b3a953ed29aea88518c4d2c3631e",
+  "releaseNotes": "Multiview now cleanly stops the single-stream player & audio before opening (and pops the player route). Tapping Watch / Watch Live now auto-plays the best matched stream immediately; tap the sliders icon (or long-press Watch), Feeds on the Home hero card, or Channels & Signal on the Event Page to open the On Air / No Signal health-check sheet.",
   "minAndroidSdk": 26
 }

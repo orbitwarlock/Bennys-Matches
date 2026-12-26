@@ -602,9 +602,15 @@ fun ScoresScreen(
                             game.isLive && isFav && state.spoilerSettings.hideFavoriteLiveScores -> true
                             else -> false
                         }
-                        val quickWatchAction: (() -> Unit)? = {
-                            viewModel.openGameSheet(game)
-                        }
+                        val quickWatchAction: (() -> Unit)? = if (bestMatch != null && !game.isFinal) {
+                            {
+                                onWatchChannel(
+                                    bestMatch.channel,
+                                    matches.map { it.channel },
+                                    game.displayMatchup
+                                )
+                            }
+                        } else null
                         GameCard(
                             game = displayGame,
                             hasMatchedChannel = bestMatch != null,
@@ -613,6 +619,7 @@ fun ScoresScreen(
                             isStartingSoon = isStartingSoon,
                             hideScores = hideScore,
                             onQuickWatch = quickWatchAction,
+                            onChooseChannels = { viewModel.openGameSheet(game) },
                             onClick = { eventDetailGame = game }
                         )
                     }
@@ -641,7 +648,15 @@ fun ScoresScreen(
                                     isFavorite = heroLive.hasFavoriteTeam(state.favoriteTeamKeys),
                                     matchCount = heroMatches.size,
                                     hideScore = heroHideScore,
-                                    onWatch = { viewModel.openGameSheet(heroLive) },
+                                    onWatch = {
+                                        val best = heroMatches.firstOrNull()
+                                        if (best != null) {
+                                            onWatchChannel(best.channel, heroMatches.map { it.channel }, heroLive.displayMatchup)
+                                        } else {
+                                            viewModel.openGameSheet(heroLive)
+                                        }
+                                    },
+                                    onChooseChannels = { viewModel.openGameSheet(heroLive) },
                                     onOpenDetail = { eventDetailGame = heroLive }
                                 )
                             }
@@ -758,7 +773,17 @@ fun ScoresScreen(
                 espnRepository = espnRepo,
                 favoriteTeamKeys = state.favoriteTeamKeys,
                 onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
-                onWatchClick = { viewModel.openGameSheet(detailScreenGame) },
+                onWatchClick = {
+                    val m = state.matchedByGameId[detailScreenGame.id].orEmpty()
+                    val best = m.firstOrNull()
+                    if (best != null && !detailScreenGame.isFinal) {
+                        eventDetailGame = null
+                        onWatchChannel(best.channel, m.map { it.channel }, detailScreenGame.displayMatchup)
+                    } else {
+                        viewModel.openGameSheet(detailScreenGame)
+                    }
+                },
+                onChooseChannels = { viewModel.openGameSheet(detailScreenGame) },
                 onBack = { eventDetailGame = null }
             )
         }
@@ -806,6 +831,7 @@ private fun HomeHeroLiveCard(
     matchCount: Int,
     hideScore: Boolean,
     onWatch: () -> Unit,
+    onChooseChannels: () -> Unit,
     onOpenDetail: () -> Unit
 ) {
     val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF1A3A5C))
@@ -908,6 +934,19 @@ private fun HomeHeroLiveCard(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
+            if (matchCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(ApexColors.SecondarySurface.copy(alpha = 0.85f))
+                        .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                        .clickable(onClick = onChooseChannels)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text("Feeds", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))

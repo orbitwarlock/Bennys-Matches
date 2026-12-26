@@ -1,8 +1,10 @@
 package com.apexsports.app.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,6 +47,7 @@ import com.apexsports.app.ui.theme.ApexColors
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GameCard(
     game: Game,
@@ -53,6 +57,7 @@ fun GameCard(
     isStartingSoon: Boolean = false,
     hideScores: Boolean = false,
     onQuickWatch: (() -> Unit)? = null,
+    onChooseChannels: (() -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -234,31 +239,63 @@ fun GameCard(
                 val canQuickWatch = hasMatchedChannel && onQuickWatch != null && !game.isFinal
                 val isReplayPill = game.isFinal
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            if (canQuickWatch || !isReplayPill) ApexColors.PrimaryCta
-                            else ApexColors.SecondarySurface
-                        )
-                        .clickable {
-                            if (canQuickWatch) onQuickWatch?.invoke() else onClick()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = if (isReplayPill) "Replay" else "Watch",
-                        tint = if (canQuickWatch || !isReplayPill) ApexColors.OnPrimaryCta else ApexColors.TextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (isReplayPill) "Replay" else "Watch",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (canQuickWatch || !isReplayPill) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
-                    )
+                    if (hasMatchedChannel && onChooseChannels != null && !isReplayPill) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(15.dp))
+                                .background(ApexColors.SecondarySurface)
+                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(15.dp))
+                                .clickable(onClick = onChooseChannels),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Choose channel & check signal",
+                                tint = ApexColors.TextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                if (canQuickWatch || !isReplayPill) ApexColors.PrimaryCta
+                                else ApexColors.SecondarySurface
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    when {
+                                        canQuickWatch -> onQuickWatch?.invoke()
+                                        onChooseChannels != null -> onChooseChannels()
+                                        else -> onClick()
+                                    }
+                                },
+                                onLongClick = {
+                                    onChooseChannels?.invoke()
+                                }
+                            )
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = if (isReplayPill) "Replay" else "Watch",
+                            tint = if (canQuickWatch || !isReplayPill) ApexColors.OnPrimaryCta else ApexColors.TextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isReplayPill) "Replay" else "Watch",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (canQuickWatch || !isReplayPill) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
+                        )
+                    }
                 }
             }
         }

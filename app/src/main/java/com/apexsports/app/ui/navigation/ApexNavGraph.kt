@@ -301,7 +301,12 @@ fun ApexNavGraph(
                     onBack = { navController.popBackStack() },
                     onOpenMultiview = { seed ->
                         multiviewSeedChannel = seed
-                        navController.navigate(MULTIVIEW_ROUTE)
+                        // Stop single-stream ExoPlayer immediately so original video/audio never stays alive behind Multiview
+                        container.playbackManager.stop()
+                        navController.navigate(MULTIVIEW_ROUTE) {
+                            popUpTo(PLAYER_ROUTE) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     }
                 )
             }
