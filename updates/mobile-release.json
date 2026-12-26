@@ -1,8 +1,8 @@
 {
-  "versionCode": 10,
-  "versionName": "1.1.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.1.0.apk",
-  "sha256": "5ba000892fc171b70dbac5a10a633b8ed41b8b7754e6026aeb76249ebaf4321d",
-  "releaseNotes": "Synchronized v1.1.0 release matching Android TV redesign: adds optional Team Stats, Box Score & Standings action support on the shared MatchupBottomSheet (active on TV) with zero breaking changes on Mobile.",
+  "versionCode": 11,
+  "versionName": "1.2.0",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.2.0.apk",
+  "sha256": "53734013442d632d53ead6108c82793d1178ea23aa7e03e2ef45f82ef8c77d21",
+  "releaseNotes": "New full-screen Mobile Event Page (Preview/Live, Season Team Stats, Highlighted Standings, Win Probability, Odds, Top Players w/ headshots, Last 5 Games & Injuries), sleek team-gradient Watch Sheet with live On Air vs No Signal stream health probing + Retry (concurrency-capped & cached), and WireGuard VPN (.conf) Settings sheet (Choose file / Paste text, Keystore-encrypted).",
   "minAndroidSdk": 26
 }

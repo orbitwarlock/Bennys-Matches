@@ -81,6 +81,7 @@ import com.apexsports.app.ui.components.BennysBrandIcon
 import com.apexsports.app.ui.components.GameCard
 import com.apexsports.app.ui.components.MatchupBottomSheet
 import com.apexsports.app.ui.components.PulsingLiveDot
+import com.apexsports.app.ui.components.WatchChannelsSheet
 import com.apexsports.app.ui.theme.ApexColors
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -107,6 +108,9 @@ fun ScoresScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     var statusFilter by remember { mutableStateOf(if (isMyTeamsTab) HomeStatusFilter.FAVORITES else HomeStatusFilter.ALL) }
+    var eventDetailGame by remember { mutableStateOf<Game?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val espnRepo = remember(ctx) { (ctx.applicationContext as com.apexsports.app.ApexSportsApp).container.espnRepository }
 
     LaunchedEffect(lifecycleOwner, state.refreshInterval) {
         if (state.refreshInterval == RefreshInterval.MANUAL) return@LaunchedEffect
@@ -596,16 +600,8 @@ fun ScoresScreen(
                             game.isLive && isFav && state.spoilerSettings.hideFavoriteLiveScores -> true
                             else -> false
                         }
-                        val quickWatchAction: (() -> Unit)? = if (bestMatch != null && (game.isLive || isStartingSoon)) {
-                            {
-                                onWatchChannel(
-                                    bestMatch.channel,
-                                    matches.map { it.channel },
-                                    game.displayMatchup
-                                )
-                            }
-                        } else {
-                            null
+                        val quickWatchAction: (() -> Unit)? = {
+                            viewModel.openGameSheet(game)
                         }
                         GameCard(
                             game = displayGame,
@@ -615,7 +611,7 @@ fun ScoresScreen(
                             isStartingSoon = isStartingSoon,
                             hideScores = hideScore,
                             onQuickWatch = quickWatchAction,
-                            onClick = { viewModel.openGameSheet(game) }
+                            onClick = { eventDetailGame = game }
                         )
                     }
 
@@ -725,15 +721,34 @@ fun ScoresScreen(
         }
     }
 
+    val detailScreenGame = eventDetailGame
+    if (detailScreenGame != null) {
+        androidx.activity.compose.BackHandler(enabled = state.selectedGameForSheet == null) {
+            eventDetailGame = null
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ApexColors.TrueBlack)
+        ) {
+            EventDetailScreen(
+                game = detailScreenGame,
+                espnRepository = espnRepo,
+                favoriteTeamKeys = state.favoriteTeamKeys,
+                onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
+                onWatchClick = { viewModel.openGameSheet(detailScreenGame) },
+                onBack = { eventDetailGame = null }
+            )
+        }
+    }
+
     val selectedGame: Game? = state.selectedGameForSheet
     if (selectedGame != null) {
         val matches = state.matchedByGameId[selectedGame.id].orEmpty()
-        MatchupBottomSheet(
+        WatchChannelsSheet(
             game = selectedGame,
             matchedChannels = matches,
             allChannels = state.allChannels,
-            favoriteTeamKeys = state.favoriteTeamKeys,
-            onToggleFavoriteTeam = viewModel::toggleFavoriteTeam,
             onTogglePinChannel = { broadcast, channelId, currentlyPinned ->
                 if (currentlyPinned) {
                     viewModel.unpinBroadcastChannel(broadcast)
@@ -744,15 +759,18 @@ fun ScoresScreen(
             onDismiss = { viewModel.dismissGameSheet() },
             onWatchChannel = { channel, queue, label ->
                 viewModel.dismissGameSheet()
+                eventDetailGame = null
                 onWatchChannel(channel, queue, label)
             },
             onWatchReplay = { channel, queue, label ->
                 viewModel.dismissGameSheet()
+                eventDetailGame = null
                 if (onWatchReplay != null) onWatchReplay(channel, queue, label)
                 else onWatchChannel(channel, queue, label)
             },
             onOpenSettings = {
                 viewModel.dismissGameSheet()
+                eventDetailGame = null
                 onNavigateToSettings()
             }
         )

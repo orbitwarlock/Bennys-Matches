@@ -56,6 +56,10 @@ class SettingsRepository(private val context: Context) {
         prefs[KEY_QUICK_WATCH] ?: true
     }
 
+    val autoCheckStreamHealth: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_AUTO_CHECK_STREAM_HEALTH] ?: true
+    }
+
     val ppvDiscoveryEnabled: Flow<Boolean> = context.settingsDataStore.data.map { prefs ->
         prefs[KEY_PPV_DISCOVERY] ?: true
     }
@@ -403,6 +407,10 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[KEY_AUTO_REMINDER_MINUTES] = minutes }
     }
 
+    suspend fun setAutoCheckStreamHealth(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_AUTO_CHECK_STREAM_HEALTH] = enabled }
+    }
+
     companion object {
         private val KEY_REFRESH_SECONDS = intPreferencesKey("refresh_interval_seconds")
         private val KEY_PLAYLIST_REFRESH_HOURS = intPreferencesKey("playlist_refresh_hours")
@@ -435,5 +443,6 @@ class SettingsRepository(private val context: Context) {
         private val KEY_GROUP_SCORES_BY_STATUS = booleanPreferencesKey("group_scores_by_status")
         private val KEY_CATEGORY_SORT_MODE = stringPreferencesKey("category_sort_mode")
         private val KEY_AUTO_REMINDER_MINUTES = intPreferencesKey("auto_reminder_minutes")
+        private val KEY_AUTO_CHECK_STREAM_HEALTH = booleanPreferencesKey("auto_check_stream_health")
     }
 }

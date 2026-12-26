@@ -15,10 +15,15 @@ import com.apexsports.app.domain.model.GameState
 import com.apexsports.app.domain.model.League
 import com.apexsports.app.domain.model.PeriodScore
 import com.apexsports.app.domain.model.PlayByPlayItem
+import com.apexsports.app.domain.model.PlayerInjury
+import com.apexsports.app.domain.model.PlayerLeaderComparison
+import com.apexsports.app.domain.model.PlayerLeaderEntry
+import com.apexsports.app.domain.model.RecentFormGame
 import com.apexsports.app.domain.model.SportGroup
 import com.apexsports.app.domain.model.StandingRow
 import com.apexsports.app.domain.model.TeamInfo
 import com.apexsports.app.domain.model.TeamStatComparison
+import com.apexsports.app.domain.model.WinProbability
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -341,6 +346,13 @@ class EspnRepository(
             val periods = summary?.let { parsePeriodScores(it, game) }.orEmpty()
             val stats = summary?.let { parseStatComparisons(it, game) }.orEmpty()
             val plays = summary?.let { parsePlayByPlay(it) }.orEmpty()
+            val winProb = summary?.let { parseWinProbability(it) }
+            val odds = summary?.let { parseOddsSummary(it) }
+            val series = summary?.let { parseSeasonSeries(it) }
+            val leaders = summary?.let { parseTopPlayers(it, game) }.orEmpty()
+            val lastFive = summary?.let { parseLastFiveGames(it) }.orEmpty()
+            val injuries = summary?.let { parseInjuries(it) }.orEmpty()
+            val seasonStats = summary?.let { parseSeasonStats(it, game) }.orEmpty().ifEmpty { stats }
             val standings = if (standingsJson != null) {
                 parseStandings(standingsJson, setOf(game.awayTeam.id, game.homeTeam.id)).also {
                     standingsCache[game.league.id] = now to it
@@ -356,7 +368,14 @@ class EspnRepository(
                 periodScores = periods,
                 statComparisons = stats,
                 playByPlay = plays,
-                standings = standings
+                standings = standings,
+                winProbability = winProb,
+                oddsSummary = odds,
+                seasonSeries = series,
+                topPlayers = leaders,
+                lastFiveGames = lastFive,
+                injuries = injuries,
+                seasonStats = seasonStats
             ).also {
                 detailCache[detailKey] = now to it
             }
@@ -559,16 +578,24 @@ class EspnRepository(
         val name = team["displayName"].asStr() ?: abbrev
         val logo = team["logos"].asArr()?.firstNotNullOfOrNull { it.asObj()?.get("href").asStr() }
         val stats = obj["stats"].asArr()?.mapNotNull { it.asObj() }.orEmpty()
+        val wins = stats.firstOrNull { it["name"].asStr() == "wins" }?.get("displayValue").asStr()
+        val losses = stats.firstOrNull { it["name"].asStr() == "losses" }?.get("displayValue").asStr()
+        val draws = stats.firstOrNull {
+            val n = it["name"].asStr()
+            n == "ties" || n == "draws"
+        }?.get("displayValue").asStr()
+        val pct = stats.firstOrNull {
+            val n = it["name"].asStr()
+            n == "winPercent" || n == "winPct"
+        }?.get("displayValue").asStr()
+        val gb = stats.firstOrNull { it["name"].asStr() == "gamesBehind" }?.get("displayValue").asStr()
+        val pts = stats.firstOrNull { it["name"].asStr() == "points" }?.get("displayValue").asStr()
+        val teamColor = team["color"].asStr()
         val summary = stats.firstOrNull { it["name"].asStr() == "overall" }?.get("displayValue").asStr()
-            ?: run {
-                val w = stats.firstOrNull { it["name"].asStr() == "wins" }?.get("displayValue").asStr()
-                val l = stats.firstOrNull { it["name"].asStr() == "losses" }?.get("displayValue").asStr()
-                val pts = stats.firstOrNull { it["name"].asStr() == "points" }?.get("displayValue").asStr()
-                when {
-                    pts != null -> "$pts pts"
-                    w != null && l != null -> "$w-$l"
-                    else -> ""
-                }
+            ?: when {
+                pts != null -> "$pts pts"
+                wins != null && losses != null -> "$wins-$losses"
+                else -> ""
             }
         return StandingRow(
             teamId = id,
@@ -578,9 +605,160 @@ class EspnRepository(
             groupName = groupName,
             rank = fallbackRank,
             statsSummary = summary,
-            isHighlighted = id in highlightIds
+            isHighlighted = id in highlightIds,
+            wins = wins,
+            losses = losses,
+            draws = draws,
+            pct = pct,
+            gamesBehind = gb,
+            points = pts,
+            teamColorHex = teamColor
         )
     }
+
+    private fun parseWinProbability(summary: JsonObject): WinProbability? = runCatching {
+        val predictor = summary["predictor"].asObj() ?: return null
+        val awayRaw = predictor["awayTeam"].asObj()?.get("gameProjection").asStr()?.toDoubleOrNull()
+        val homeRaw = predictor["homeTeam"].asObj()?.get("gameProjection").asStr()?.toDoubleOrNull()
+        val (awayPct, homePct) = when {
+            awayRaw != null && homeRaw != null -> awayRaw.toInt() to homeRaw.toInt()
+            awayRaw != null -> awayRaw.toInt() to (100 - awayRaw.toInt())
+            homeRaw != null -> (100 - homeRaw.toInt()) to homeRaw.toInt()
+            else -> return null
+        }
+        WinProbability(
+            awayPercent = awayPct.coerceIn(0, 100),
+            homePercent = homePct.coerceIn(0, 100)
+        )
+    }.getOrNull()
+
+    private fun parseOddsSummary(summary: JsonObject): String? = runCatching {
+        val pick = summary["pickcenter"].asArr()?.firstOrNull().asObj() ?: return null
+        val details = pick["details"].asStr()?.takeIf { it.isNotBlank() }
+        val overUnder = pick["overUnder"].asStr()?.takeIf { it.isNotBlank() }
+        buildList {
+            details?.let { add(it) }
+            overUnder?.let { add("O/U $it") }
+        }.takeIf { it.isNotEmpty() }?.joinToString("  •  ")
+    }.getOrNull()
+
+    private fun parseSeasonSeries(summary: JsonObject): String? = runCatching {
+        summary["seasonseries"].asArr()?.firstOrNull().asObj()?.get("summary").asStr()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    private fun parseTopPlayers(summary: JsonObject, game: Game): List<PlayerLeaderComparison> = runCatching {
+        val teams = summary["leaders"].asArr()?.mapNotNull { it.asObj() }.orEmpty()
+        if (teams.size < 2) return emptyList()
+        val awayBlock = teams.firstOrNull { it["team"].asObj()?.get("id").asStr() == game.awayTeam.id } ?: teams[0]
+        val homeBlock = teams.firstOrNull { it["team"].asObj()?.get("id").asStr() == game.homeTeam.id } ?: teams[1]
+
+        fun extractByCat(block: JsonObject): Map<String, Pair<String, PlayerLeaderEntry>> {
+            val map = linkedMapOf<String, Pair<String, PlayerLeaderEntry>>()
+            block["leaders"].asArr()?.forEach { catElem ->
+                val catObj = catElem.asObj() ?: return@forEach
+                val key = catObj["name"].asStr()?.lowercase() ?: return@forEach
+                val label = catObj["displayName"].asStr() ?: catObj["shortDisplayName"].asStr() ?: key.replaceFirstChar { it.uppercase() }
+                val leaderObj = catObj["leaders"].asArr()?.firstOrNull().asObj() ?: return@forEach
+                val value = leaderObj["displayValue"].asStr() ?: return@forEach
+                val athlete = leaderObj["athlete"].asObj() ?: return@forEach
+                val name = athlete["shortName"].asStr() ?: athlete["displayName"].asStr() ?: return@forEach
+                val jersey = athlete["jersey"].asStr()
+                val headshot = athlete["headshot"].asObj()?.get("href").asStr()
+                map[key] = label to PlayerLeaderEntry(name = name, jersey = jersey, headshotUrl = headshot, value = value)
+            }
+            return map
+        }
+
+        val awayMap = extractByCat(awayBlock)
+        val homeMap = extractByCat(homeBlock)
+        val orderedKeys = (awayMap.keys + homeMap.keys).distinct().take(4)
+        orderedKeys.map { k ->
+            val label = awayMap[k]?.first ?: homeMap[k]?.first ?: k.replaceFirstChar { it.uppercase() }
+            PlayerLeaderComparison(
+                category = label,
+                awayLeader = awayMap[k]?.second,
+                homeLeader = homeMap[k]?.second
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun parseLastFiveGames(summary: JsonObject): Map<String, List<RecentFormGame>> = runCatching {
+        val result = linkedMapOf<String, List<RecentFormGame>>()
+        summary["lastFiveGames"].asArr()?.forEach { blockElem ->
+            val block = blockElem.asObj() ?: return@forEach
+            val teamId = block["team"].asObj()?.get("id").asStr().orEmpty()
+            if (teamId.isBlank()) return@forEach
+            val events = block["events"].asArr()?.mapNotNull { evElem ->
+                val ev = evElem.asObj() ?: return@mapNotNull null
+                val res = ev["gameResult"].asStr()?.take(1)?.uppercase() ?: return@mapNotNull null
+                val score = ev["score"].asStr().orEmpty()
+                val opp = ev["opponent"].asObj()?.get("abbreviation").asStr()
+                    ?: ev["opponent"].asObj()?.get("displayName").asStr().orEmpty()
+                val atVs = ev["atVs"].asStr().orEmpty()
+                RecentFormGame(
+                    result = res,
+                    score = score,
+                    opponent = opp,
+                    isHome = !atVs.equals("@", ignoreCase = true)
+                )
+            }.orEmpty().take(5)
+            if (events.isNotEmpty()) {
+                result[teamId] = events
+            }
+        }
+        result
+    }.getOrDefault(emptyMap())
+
+    private fun parseInjuries(summary: JsonObject): Map<String, List<PlayerInjury>> = runCatching {
+        val result = linkedMapOf<String, List<PlayerInjury>>()
+        summary["injuries"].asArr()?.forEach { blockElem ->
+            val block = blockElem.asObj() ?: return@forEach
+            val teamId = block["team"].asObj()?.get("id").asStr().orEmpty()
+            if (teamId.isBlank()) return@forEach
+            val list = block["injuries"].asArr()?.mapNotNull { injElem ->
+                val inj = injElem.asObj() ?: return@mapNotNull null
+                val athlete = inj["athlete"].asObj() ?: return@mapNotNull null
+                val name = athlete["shortName"].asStr() ?: athlete["displayName"].asStr() ?: return@mapNotNull null
+                val headshot = athlete["headshot"].asObj()?.get("href").asStr()
+                val status = inj["status"].asStr() ?: "Out"
+                val detail = inj["details"].asObj()?.get("type").asStr()
+                    ?: inj["shortComment"].asStr()?.take(36)
+                    ?: ""
+                PlayerInjury(name = name, status = status, detail = detail, headshotUrl = headshot)
+            }.orEmpty().take(8)
+            if (list.isNotEmpty()) {
+                result[teamId] = list
+            }
+        }
+        result
+    }.getOrDefault(emptyMap())
+
+    private fun parseSeasonStats(summary: JsonObject, game: Game): List<TeamStatComparison> = runCatching {
+        val teams = summary["boxscore"].asObj()?.get("teams").asArr()?.mapNotNull { it.asObj() } ?: return emptyList()
+        if (teams.size < 2) return emptyList()
+        val awayObj = teams.firstOrNull { it["team"].asObj()?.get("id").asStr() == game.awayTeam.id } ?: teams[0]
+        val homeObj = teams.firstOrNull { it["team"].asObj()?.get("id").asStr() == game.homeTeam.id } ?: teams[1]
+
+        fun extractAvgMap(teamObj: JsonObject): Map<String, Pair<String, String>> {
+            val map = linkedMapOf<String, Pair<String, String>>()
+            teamObj["statistics"].asArr()?.forEach { sElem ->
+                val s = sElem.asObj() ?: return@forEach
+                val key = s["name"].asStr() ?: return@forEach
+                val label = s["label"].asStr() ?: key
+                val value = s["displayValue"].asStr() ?: return@forEach
+                map[key] = label to value
+            }
+            return map
+        }
+
+        val awayStats = extractAvgMap(awayObj)
+        val homeStats = extractAvgMap(homeObj)
+        awayStats.keys.mapNotNull { k ->
+            val aPair = awayStats[k] ?: return@mapNotNull null
+            val hVal = homeStats[k]?.second ?: "-"
+            TeamStatComparison(label = aPair.first, awayValue = aPair.second, homeValue = hVal)
+        }.take(16)
+    }.getOrDefault(emptyList())
 
     private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
     private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray

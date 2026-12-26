@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -125,6 +126,7 @@ private enum class SettingsCategory(
     LEAGUES("Leagues", Icons.Rounded.SportsScore),
     FAVORITES("Favorite Teams", Icons.Rounded.Star),
     PLAYBACK("Playback & Matching", Icons.Rounded.PlayCircleOutline),
+    VPN("VPN (WireGuard)", Icons.Rounded.VpnKey),
     APPEARANCE("Themes & Spoilers", Icons.Rounded.Palette),
     INTEGRATIONS("APIs, Backup & TV", Icons.Rounded.CloudSync),
     SYSTEM("Storage, Logs & Updates", Icons.Rounded.Storage)
@@ -139,7 +141,9 @@ fun SettingsScreen(
     val container = (context.applicationContext as ApexSportsApp).container
     val scope = rememberCoroutineScope()
     var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var showVpnSheet by remember { mutableStateOf(false) }
     var showSoccerCatalog by remember { mutableStateOf(false) }
+    val autoCheckStreamHealth by container.settingsRepository.autoCheckStreamHealth.collectAsStateWithLifecycle(true)
     var passwordVisible by remember { mutableStateOf(false) }
     val importProgress by container.iptvRepository.importProgress.collectAsStateWithLifecycle()
     var playlistPendingDelete by remember { mutableStateOf<PlaylistProfile?>(null) }
@@ -403,6 +407,7 @@ fun SettingsScreen(
                 SettingsCategory.FAVORITES to if (state.favoriteTeams.isEmpty()) "Browse & follow teams across leagues"
                 else "${state.favoriteTeams.size} teams followed",
                 SettingsCategory.PLAYBACK to "Failover ${if (state.autoFailoverEnabled) "${state.stallTimeoutSeconds}s" else "Off"} • ${state.preferredStreamFormat.label} • ${state.preferredRegion.label}",
+                SettingsCategory.VPN to if (container.secureStorage.getWireGuardConfig().isBlank()) "Import WireGuard (.conf) file" else "Saved: ${container.secureStorage.getWireGuardConfigName().ifBlank { "wireguard.conf" }}",
                 SettingsCategory.APPEARANCE to "${state.appTheme.label} theme • Spoiler protection",
                 SettingsCategory.INTEGRATIONS to "ICKX • Boxerbook • TheSportsDB • TV",
                 SettingsCategory.SYSTEM to "Cache sizes, logs & OTA updates"
@@ -415,7 +420,10 @@ fun SettingsScreen(
                         .clip(RoundedCornerShape(16.dp))
                         .background(ApexColors.CardSurface)
                         .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
-                        .clickable { activeCategory = category }
+                        .clickable {
+                            if (category == SettingsCategory.VPN) showVpnSheet = true
+                            else activeCategory = category
+                        }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -789,6 +797,15 @@ fun SettingsScreen(
                             }
                             HorizontalDivider(thickness = 0.5.dp, color = ApexColors.HairlineBorder)
                             ToggleRow(
+                                title = "Auto-Check Stream Signal",
+                                subtitle = "Probe matched channels on the Watch sheet (On Air vs No Signal). Caps at 2 checks at once.",
+                                checked = autoCheckStreamHealth,
+                                onCheckedChange = { enabled ->
+                                    scope.launch { container.settingsRepository.setAutoCheckStreamHealth(enabled) }
+                                }
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = ApexColors.HairlineBorder)
+                            ToggleRow(
                                 title = "Background Play",
                                 subtitle = "Keep live audio playing when leaving the player.",
                                 checked = state.backgroundPlayEnabled,
@@ -842,6 +859,8 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                SettingsCategory.VPN -> Unit
 
                 SettingsCategory.APPEARANCE -> {
                     item {
@@ -934,6 +953,13 @@ fun SettingsScreen(
                     Text("Cancel", color = ApexColors.TextPrimary)
                 }
             }
+        )
+    }
+
+    if (showVpnSheet) {
+        VpnSettingsSheet(
+            secureStorage = container.secureStorage,
+            onDismiss = { showVpnSheet = false }
         )
     }
 }

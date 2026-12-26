@@ -88,6 +88,26 @@ class SecureStorage(context: Context) {
         prefs.edit().remove(KEY_BOXERBOOK_KEY).apply()
     }
 
+    // --- WireGuard VPN Configuration (encrypted at rest; never logged) ---
+
+    fun saveWireGuardConfig(fileName: String, rawConf: String) {
+        prefs.edit()
+            .putString(KEY_WIREGUARD_NAME, fileName.trim().ifBlank { "wireguard.conf" })
+            .putString(KEY_WIREGUARD_CONF, rawConf)
+            .apply()
+    }
+
+    fun getWireGuardConfig(): String = prefs.getString(KEY_WIREGUARD_CONF, "").orEmpty()
+
+    fun getWireGuardConfigName(): String = prefs.getString(KEY_WIREGUARD_NAME, "").orEmpty()
+
+    fun clearWireGuardConfig() {
+        prefs.edit()
+            .remove(KEY_WIREGUARD_NAME)
+            .remove(KEY_WIREGUARD_CONF)
+            .apply()
+    }
+
     fun clearAll() {
         prefs.edit().clear().apply()
     }
@@ -99,5 +119,7 @@ class SecureStorage(context: Context) {
         private const val KEY_ICKX_TOKEN = "ickx_api_token_v1"
         private const val KEY_TSDB_KEY = "thesportsdb_api_key_v1"
         private const val KEY_BOXERBOOK_KEY = "boxerbook_api_key_v1"
+        private const val KEY_WIREGUARD_CONF = "wireguard_conf_v1"
+        private const val KEY_WIREGUARD_NAME = "wireguard_name_v1"
     }
 }

@@ -303,6 +303,38 @@ data class PlayByPlayItem(
     val isScoringPlay: Boolean = false
 )
 
+data class WinProbability(
+    val awayPercent: Int,
+    val homePercent: Int
+)
+
+data class PlayerLeaderEntry(
+    val name: String,
+    val jersey: String? = null,
+    val headshotUrl: String? = null,
+    val value: String
+)
+
+data class PlayerLeaderComparison(
+    val category: String,
+    val awayLeader: PlayerLeaderEntry?,
+    val homeLeader: PlayerLeaderEntry?
+)
+
+data class RecentFormGame(
+    val result: String, // "W", "L", "D", "T"
+    val score: String,
+    val opponent: String,
+    val isHome: Boolean
+)
+
+data class PlayerInjury(
+    val name: String,
+    val status: String,
+    val detail: String,
+    val headshotUrl: String? = null
+)
+
 data class StandingRow(
     val teamId: String,
     val abbreviation: String,
@@ -311,7 +343,14 @@ data class StandingRow(
     val groupName: String,
     val rank: Int,
     val statsSummary: String,
-    val isHighlighted: Boolean = false
+    val isHighlighted: Boolean = false,
+    val wins: String? = null,
+    val losses: String? = null,
+    val draws: String? = null,
+    val pct: String? = null,
+    val gamesBehind: String? = null,
+    val points: String? = null,
+    val teamColorHex: String? = null
 )
 
 data class EventDetail(
@@ -321,7 +360,14 @@ data class EventDetail(
     val playByPlay: List<PlayByPlayItem> = emptyList(),
     val standings: List<StandingRow> = emptyList(),
     val f1Standings: List<F1DriverStanding> = emptyList(),
-    val notes: List<String> = emptyList()
+    val notes: List<String> = emptyList(),
+    val winProbability: WinProbability? = null,
+    val oddsSummary: String? = null,
+    val seasonSeries: String? = null,
+    val topPlayers: List<PlayerLeaderComparison> = emptyList(),
+    val lastFiveGames: Map<String, List<RecentFormGame>> = emptyMap(),
+    val injuries: Map<String, List<PlayerInjury>> = emptyMap(),
+    val seasonStats: List<TeamStatComparison> = emptyList()
 )
 
 data class DateOption(
