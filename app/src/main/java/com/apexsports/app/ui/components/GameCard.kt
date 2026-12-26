@@ -63,14 +63,14 @@ fun GameCard(
 ) {
     val awayTint = parseHexColor(game.awayTeam.colorHex, ApexColors.SecondarySurface)
     val homeTint = parseHexColor(game.homeTeam.colorHex, ApexColors.SecondarySurface)
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(14.dp)
 
     val borderBrush = if (game.isLive) {
         Brush.horizontalGradient(
             colors = listOf(
-                awayTint.copy(alpha = 0.55f),
+                awayTint.copy(alpha = 0.60f),
                 ApexColors.HairlineBorder,
-                homeTint.copy(alpha = 0.55f)
+                homeTint.copy(alpha = 0.60f)
             )
         )
     } else {
@@ -84,109 +84,27 @@ fun GameCard(
             .fillMaxWidth()
             .clip(cardShape)
             .background(ApexColors.CardSurface)
-            // Subtle team-color edge gradient along left/right edges like Apple Sports
             .background(
                 Brush.horizontalGradient(
-                    0.0f to awayTint.copy(alpha = 0.22f),
-                    0.28f to Color.Transparent,
-                    0.72f to Color.Transparent,
-                    1.0f to homeTint.copy(alpha = 0.22f)
+                    0.0f to awayTint.copy(alpha = 0.24f),
+                    0.35f to Color.Transparent,
+                    0.70f to Color.Transparent,
+                    1.0f to homeTint.copy(alpha = 0.24f)
                 )
             )
             .border(width = 1.dp, brush = borderBrush, shape = cardShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-                // Top metadata strip: League badge + Favorite star | Live clock or Start time
-                val broadcastText = matchedChannelLabel
-                    ?: game.broadcasts.firstOrNull()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (isFavoriteMatchup) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = "Favorite team",
-                                tint = ApexColors.PrimaryCta,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                        Text(
-                            text = game.leagueSubtitle ?: game.league.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ApexColors.TextSecondary,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.5.sp
-                        )
-                        if (isStartingSoon && game.isUpcoming) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(ApexColors.PrimaryCta.copy(alpha = 0.18f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = "SOON",
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.6.sp,
-                                    color = ApexColors.PrimaryCta
-                                )
-                            }
-                        }
-                    }
-
-                    when {
-                        game.isLive -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                PulsingLiveDot(size = 6.dp)
-                                Text(
-                                    text = "Live • ${game.shortDetail.ifBlank { "In Progress" }}",
-                                    style = TabularTextStyles.clock,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ApexColors.PrimaryCta,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        game.isFinal -> {
-                            Text(
-                                text = game.shortDetail.ifBlank { "FINAL" }.uppercase(),
-                                style = TabularTextStyles.clock,
-                                fontSize = 11.sp,
-                                color = ApexColors.TextSecondary
-                            )
-                        }
-                        else -> {
-                            Text(
-                                text = game.formattedLocalStartTime(),
-                                style = TabularTextStyles.clock,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isStartingSoon) ApexColors.PrimaryCta else ApexColors.TextPrimary
-                            )
-                        }
-                    }
-                }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Main content: Clean full-width team rows with aligned tabular scores
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Left: Slim 2-row Teams + Tabular Scores (zero clutter — odds, records, venue & TV live in Event Detail!)
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 TeamRowItem(
                     team = game.awayTeam,
@@ -200,55 +118,80 @@ fun GameCard(
                     hideScore = hideScores,
                     dimmed = !hideScores && game.isFinal && game.awayTeam.isWinner && !game.homeTeam.isWinner
                 )
-                if (!game.oddsSummary.isNullOrBlank() || !game.weatherSummary.isNullOrBlank()) {
-                    Text(
-                        text = listOfNotNull(game.oddsSummary, game.weatherSummary).joinToString("  •  "),
-                        fontSize = 10.sp,
-                        color = ApexColors.TextTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(thickness = 0.75.dp, color = ApexColors.HairlineBorder)
-            Spacer(modifier = Modifier.height(10.dp))
+            // Vertical subtle divider separating teams/scores from status/action
+            Box(
+                modifier = Modifier
+                    .width(0.75.dp)
+                    .height(42.dp)
+                    .background(ApexColors.HairlineBorder)
+            )
 
-            // Footer row: Broadcast networks dot-list on left | Warm primary-accent Watch / Replay pill CTA on right
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Right: Compact Status (LIVE / FINAL / Time) + Watch / Replay Pill
+            val canQuickWatch = hasMatchedChannel && onQuickWatch != null && !game.isFinal
+            val isReplayPill = game.isFinal
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                val networksLine = when {
-                    game.broadcasts.isNotEmpty() -> game.broadcasts.distinct().take(3).joinToString("  •  ")
-                    !broadcastText.isNullOrBlank() -> broadcastText
-                    !game.venue.isNullOrBlank() -> game.venue
-                    else -> game.league.fullName
-                }
-                Text(
-                    text = networksLine,
-                    fontSize = 11.5.sp,
-                    color = ApexColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 10.dp)
-                )
-
-                val canQuickWatch = hasMatchedChannel && onQuickWatch != null && !game.isFinal
-                val isReplayPill = game.isFinal
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isFavoriteMatchup) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = "Favorite",
+                            tint = ApexColors.PrimaryCta,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                    when {
+                        game.isLive -> {
+                            PulsingLiveDot(size = 5.dp)
+                            Text(
+                                text = game.shortDetail.ifBlank { "LIVE" },
+                                style = TabularTextStyles.clock,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFF7B72),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        game.isFinal -> {
+                            Text(
+                                text = "FINAL",
+                                style = TabularTextStyles.clock,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = ApexColors.TextSecondary
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = game.formattedLocalStartTime(),
+                                style = TabularTextStyles.clock,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isStartingSoon) ApexColors.PrimaryCta else ApexColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (hasMatchedChannel && onChooseChannels != null && !isReplayPill) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(15.dp))
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(ApexColors.SecondarySurface)
-                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(15.dp))
+                                .border(0.75.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
                                 .clickable(onClick = onChooseChannels),
                             contentAlignment = Alignment.Center
                         ) {
@@ -256,13 +199,13 @@ fun GameCard(
                                 imageVector = Icons.Rounded.Tune,
                                 contentDescription = "Choose channel & check signal",
                                 tint = ApexColors.TextSecondary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(12.dp)
                             )
                         }
                     }
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(
                                 if (canQuickWatch || !isReplayPill) ApexColors.PrimaryCta
                                 else ApexColors.SecondarySurface
@@ -275,24 +218,22 @@ fun GameCard(
                                         else -> onClick()
                                     }
                                 },
-                                onLongClick = {
-                                    onChooseChannels?.invoke()
-                                }
+                                onLongClick = { onChooseChannels?.invoke() }
                             )
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = if (isReplayPill) "Replay" else "Watch",
                             tint = if (canQuickWatch || !isReplayPill) ApexColors.OnPrimaryCta else ApexColors.TextPrimary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (isReplayPill) "Replay" else "Watch",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             color = if (canQuickWatch || !isReplayPill) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
                         )
                     }
@@ -318,42 +259,32 @@ private fun TeamRowItem(
             logoUrl = team.logoUrl,
             abbreviation = team.abbreviation,
             teamColorHex = team.colorHex,
-            size = 30.dp
+            size = 22.dp
         )
 
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
-            val fullTeamName = team.shortDisplayName.ifBlank { team.displayName }.ifBlank { team.abbreviation }
-            Text(
-                text = fullTeamName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = ApexColors.TextPrimary.copy(alpha = contentAlpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val subText = team.record ?: team.abbreviation
-            if (subText.isNotBlank()) {
-                Text(
-                    text = subText,
-                    style = TabularTextStyles.record,
-                    color = ApexColors.TextSecondary.copy(alpha = contentAlpha),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+        val fullTeamName = team.shortDisplayName.ifBlank { team.displayName }.ifBlank { team.abbreviation }
+        Text(
+            text = fullTeamName,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = ApexColors.TextPrimary.copy(alpha = contentAlpha),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
 
         if (showScore) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Box(
-                modifier = Modifier.widthIn(min = 44.dp),
+                modifier = Modifier.widthIn(min = 32.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Text(
                     text = if (hideScore) "••" else team.score,
                     style = TabularTextStyles.scoreLarge,
+                    fontSize = 16.sp,
                     color = if (hideScore) ApexColors.TextTertiary
                     else ApexColors.TextPrimary.copy(alpha = contentAlpha),
                     textAlign = TextAlign.End,

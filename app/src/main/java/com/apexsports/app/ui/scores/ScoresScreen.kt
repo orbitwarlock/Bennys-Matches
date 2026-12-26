@@ -177,21 +177,24 @@ fun ScoresScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(top = 12.dp, bottom = 8.dp),
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                BennysBrandIcon(size = 30.dp)
+                BennysBrandIcon(size = 28.dp)
                 Text(
                     text = if (isMyTeamsTab) "My Teams" else "Benny's Matches",
-                    style = MaterialTheme.typography.headlineMedium,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = ApexColors.TextPrimary
+                    color = ApexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -199,7 +202,7 @@ fun ScoresScreen(
                 IconButton(
                     onClick = { viewModel.setSearchActive(!state.isSearchActive) },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(
                             if (state.isSearchActive) ApexColors.PrimaryCta
@@ -210,14 +213,14 @@ fun ScoresScreen(
                         imageVector = if (state.isSearchActive) Icons.Rounded.Close else Icons.Rounded.Search,
                         contentDescription = if (state.isSearchActive) "Close search" else "Search games",
                         tint = if (state.isSearchActive) ApexColors.OnPrimaryCta else ApexColors.PrimaryCta,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
                 IconButton(
                     onClick = { viewModel.toggleQuickSpoilers() },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(
                             if (state.anyScoreHidden) ApexColors.PrimaryCta.copy(alpha = 0.22f)
@@ -228,14 +231,14 @@ fun ScoresScreen(
                         imageVector = if (state.anyScoreHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = if (state.anyScoreHidden) "Show scores" else "Hide scores",
                         tint = ApexColors.PrimaryCta,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
 
                 IconButton(
                     onClick = { viewModel.refresh(showPullIndicator = true) },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(ApexColors.CardSurface)
                 ) {
@@ -243,7 +246,7 @@ fun ScoresScreen(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Refresh scores",
                         tint = ApexColors.PrimaryCta,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -634,9 +637,11 @@ fun ScoresScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Rotating Featured Hero Live Match Card at top of Home
+                        // Rotating Featured Event Hero Carousel (live games first; includes upcoming when < 2 live!)
                         val heroCandidates = if (!isMyTeamsTab && !state.isSearchActive && statusFilter in setOf(HomeStatusFilter.ALL, HomeStatusFilter.LIVE)) {
-                            (favoriteGames.filter { it.isLive } + liveGames).distinctBy { it.compositeKey }.take(8)
+                            val liveFirst = (favoriteGames.filter { it.isLive } + liveGames).distinctBy { it.compositeKey }
+                            if (liveFirst.size >= 2) liveFirst.take(8)
+                            else (liveFirst + favoriteGames.filter { it.isUpcoming } + upcomingGames).distinctBy { it.compositeKey }.take(6)
                         } else emptyList()
                         if (heroCandidates.isNotEmpty()) {
                             item(key = "home_hero_carousel") {
@@ -644,7 +649,7 @@ fun ScoresScreen(
                                 LaunchedEffect(heroCandidates.size) {
                                     if (heroCandidates.size <= 1) return@LaunchedEffect
                                     while (true) {
-                                        kotlinx.coroutines.delay(7_000L)
+                                        kotlinx.coroutines.delay(5_500L)
                                         heroIndex = (heroIndex + 1) % heroCandidates.size
                                     }
                                 }
@@ -874,13 +879,22 @@ private fun HomeHeroLiveCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PulsingLiveDot(size = 6.dp)
-                Text(
-                    text = game.shortDetail.ifBlank { "LIVE" },
-                    style = com.apexsports.app.ui.theme.TabularTextStyles.clock,
-                    color = androidx.compose.ui.graphics.Color(0xFFFF7B72),
-                    fontWeight = FontWeight.ExtraBold
-                )
+                if (game.isLive) {
+                    PulsingLiveDot(size = 6.dp)
+                    Text(
+                        text = game.shortDetail.ifBlank { "LIVE" },
+                        style = com.apexsports.app.ui.theme.TabularTextStyles.clock,
+                        color = androidx.compose.ui.graphics.Color(0xFFFF7B72),
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                } else {
+                    Text(
+                        text = "UPCOMING • ${game.formattedLocalStartTime()}",
+                        style = com.apexsports.app.ui.theme.TabularTextStyles.clock,
+                        color = ApexColors.PrimaryCta,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
             Text(
                 text = buildString {
@@ -910,11 +924,15 @@ private fun HomeHeroLiveCard(
                 }
             }
             Text(
-                text = if (hideScore) "– : –" else "${game.awayTeam.score} – ${game.homeTeam.score}",
+                text = when {
+                    game.isUpcoming -> "VS"
+                    hideScore -> "– : –"
+                    else -> "${game.awayTeam.score} – ${game.homeTeam.score}"
+                },
                 style = com.apexsports.app.ui.theme.TabularTextStyles.scoreLarge,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 color = ApexColors.TextPrimary,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 6.dp)
             )
             Row(
                 modifier = Modifier.weight(1f),

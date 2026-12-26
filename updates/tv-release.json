@@ -1,8 +1,8 @@
 {
-  "versionCode": 16,
-  "versionName": "1.6.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.6.0.apk",
-  "sha256": "b631d80207501edaa912a27a6eb3c7b6fe3b48735ce09d99bbe51784c25d31da",
-  "releaseNotes": "Fixed Event Card pop-up focus highlights & jumping (centered fixed Dialog on TV + crisp solid-white focus rings on Team Stats, Watch Live & every backup feed row), added rotating Featured Live Event Carousel (7s interval, pauses while focused, richer team-color gradient), and added D-pad League Reordering (↑ Up / ↓ Down) right inside TV Settings > Leagues.",
+  "versionCode": 17,
+  "versionName": "1.6.1",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.6.1.apk",
+  "sha256": "25d95f55de5af77ed817d7b7b1c1dfe9ec756c657918aaacdf42645e0c127153",
+  "releaseNotes": "Synchronized v1.6.1 build matching mobile compact GameCard & rotating Featured Event Carousel improvements.",
   "minAndroidSdk": 26
 }

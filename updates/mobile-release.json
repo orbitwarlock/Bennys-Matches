@@ -1,8 +1,8 @@
 {
-  "versionCode": 16,
-  "versionName": "1.6.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.6.0.apk",
-  "sha256": "dda137561db8b074b2b317ca026bcbd1b0bdb45127cd207dafc3c01e1af73047",
-  "releaseNotes": "Rotating Featured Live Event Hero Carousel on Home (cycles every 7s across up to 8 live games, favorite live games first, with tappable indicator dots). Synchronized with Android TV v1.6.0 Event Card focus & League Reorder fixes.",
+  "versionCode": 17,
+  "versionName": "1.6.1",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.6.1.apk",
+  "sha256": "0cef9f94c2fd36c36bb1c00b7b8ce24f923bcb79f069ce3c41f40fdf73ce53ac",
+  "releaseNotes": "Ultra-compact slim Event Cards (~72dp tall — see 4–5 games at once! Shows just teams, scores, LIVE/FINAL/time, and Watch/Replay pill; odds, TV networks, records & stats move inside the Event Page & pop-up). Fixed Benny's Matches header clipping on narrow phones. Featured Event Carousel now rotates every 5.5s through live games (and top upcoming games when fewer than 2 are live).",
   "minAndroidSdk": 26
 }
