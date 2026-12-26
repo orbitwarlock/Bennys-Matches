@@ -163,20 +163,29 @@ fun MatchupBottomSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
         ) {
-            // Matchup header card with team edge tint and favorite star toggles
+            // Matchup header card with rich brighter team-color gradient and favorite star toggles
+            val headerBgBrush = Brush.linearGradient(
+                0.0f to awayTint.copy(alpha = 0.90f),
+                0.5f to Color(
+                    red = (awayTint.red + homeTint.red) * 0.42f,
+                    green = (awayTint.green + homeTint.green) * 0.42f,
+                    blue = (awayTint.blue + homeTint.blue) * 0.42f,
+                    alpha = 0.88f
+                ),
+                1.0f to homeTint.copy(alpha = 0.90f)
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(ApexColors.TrueBlack)
+                    .background(ApexColors.CardSurface)
+                    .background(headerBgBrush)
                     .background(
-                        Brush.horizontalGradient(
-                            0.0f to awayTint.copy(alpha = 0.25f),
-                            0.5f to Color.Transparent,
-                            1.0f to homeTint.copy(alpha = 0.25f)
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.36f))
                         )
                     )
-                    .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

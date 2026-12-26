@@ -37,8 +37,8 @@ import javax.crypto.spec.SecretKeySpec
  * Lightweight local-network HTTP server for Benny's Matches Android TV (port 8765).
  *
  * Serves:
- * 1. GET /setup (QR wizard â€” NO mobile app needed!): enter Xtream/M3U, then pick leagues & favorite teams.
- * 2. GET /watch (Web Remote â€” screenshot #10): pick a live game on your phone to play directly on TV.
+ * 1. GET /setup (QR wizard — NO mobile app needed!): enter Xtream/M3U, then pick leagues & favorite teams.
+ * 2. GET /watch (Web Remote — screenshot #10): pick a live game on your phone to play directly on TV.
  * 3. POST /api/pair/transfer (fixed encrypted transfer endpoint for mobile "Send to Android TV").
  *
  * Uses pure java.net.ServerSocket (zero extra deps, minimal RAM on Onn 4K TV boxes).
@@ -368,7 +368,7 @@ class TvWebServer(
                 runCatching { container.iptvRepository.refreshGuideForPlaylist(profile.id, profile.epgUrl) }
             }
         }
-        onConfigChanged("Added playlist \"${profile.name}\" (${profile.channelCount} channels)" + if (epgScheduled) " â€¢ Updating EPGâ€¦" else "")
+        onConfigChanged("Added playlist \"${profile.name}\" (${profile.channelCount} channels)" + if (epgScheduled) " • Updating EPG…" else "")
         true to buildJsonObject {
             put("ok", true)
             put("id", profile.id)
@@ -449,7 +449,7 @@ class TvWebServer(
         val plCount = backup.playlists.size
         val favCount = backup.favoriteTeams.size
         val lgCount = League.concreteLeagues.size - backup.hiddenLeagueIds.size
-        val summary = "Received $plCount playlist(s), $favCount team(s) & $lgCount league(s) from phone! Syncing channels in backgroundâ€¦"
+        val summary = "Received $plCount playlist(s), $favCount team(s) & $lgCount league(s) from phone! Syncing channels in background…"
         onConfigChanged(summary)
         // Sync playlists in the background so mobile gets an immediate confirmation response!
         scope.launch {
@@ -512,168 +512,295 @@ class TvWebServer(
 
     private fun generateCode(): String = (100000 + SecureRandom().nextInt(900000)).toString()
 
-    // Bulletproof mobile-friendly 2-step QR Setup Wizard webpage (Xtream/M3U -> Leagues & Favorite Teams!)
+    // Polished 5-step mobile-first QR Setup Wizard matching approved mockups
     private fun buildSetupWizardHtml(): String = """
-<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Benny's Matches TV Setup</title>
 <style>
-body{font-family:-apple-system,system-ui,sans-serif;background:#0b0f14;color:#f5f7fa;margin:0;padding:18px;max-width:480px;margin-inline:auto}
-h1{font-size:22px;margin:0 0 4px} .sub{color:#8fa3b8;font-size:13px;margin:0 0 14px}
-.steps{display:flex;gap:8px;margin-bottom:14px}
-.stepPill{flex:1;padding:7px 10px;border-radius:10px;font-size:12px;font-weight:700;text-align:center;background:#151d26;color:#7f93a8;border:1px solid #263445}
-.stepPill.active{background:#0a84ff;color:#fff;border-color:#0a84ff}
-.stepPill.done{background:#123821;color:#30d158;border-color:#30d158}
-.card{background:#151d26;border:1px solid #263445;border-radius:16px;padding:16px;margin-bottom:14px}
-.banner{padding:12px 14px;border-radius:12px;font-size:13px;font-weight:700;margin-bottom:12px}
-.banner.ok{background:#123821;border:1px solid #30d158;color:#7dff9b}
-.banner.err{background:#3a1418;border:1px solid #ff453a;color:#ff8a84}
-.banner.info{background:#11263d;border:1px solid #0a84ff;color:#8cc8ff}
-.tabs{display:flex;gap:8px;margin-bottom:14px}
-.tab{flex:1;padding:10px;border-radius:10px;border:1px solid #2c3c4f;background:#0f161d;color:#9cb0c4;font-weight:700;text-align:center;cursor:pointer}
-.tab.active{background:#fff;color:#0b0f14}
-label{display:block;font-size:12px;color:#9cb0c4;margin:10px 0 4px}
-input,select{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #2c3c4f;background:#0b0f14;color:#fff;font-size:15px}
-button.primary{width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;background:#fff;color:#0b0f14;font-weight:800;font-size:15px;cursor:pointer}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;min-height:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,system-ui,sans-serif;color:#f5f7f6;background:linear-gradient(180deg,#0f3c28 0%,#082016 52%,#040d09 100%) fixed}
+.wrap{max-width:460px;margin:0 auto;padding:18px 16px 36px}
+.hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:10px}
+.logo{width:34px;height:34px;border-radius:10px;background:#fff;color:#082419;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:17px}
+.bname{font-size:15px;font-weight:800;letter-spacing:-0.2px}
+.paired{padding:4px 10px;border-radius:14px;font-size:11px;font-weight:800;background:rgba(52,211,153,0.18);color:#5be37d;border:1px solid rgba(52,211,153,0.35)}
+.progressBar{display:flex;gap:6px;margin-bottom:16px}
+.pdot{flex:1;height:4px;border-radius:3px;background:rgba(255,255,255,0.14);transition:background .25s ease}
+.pdot.active{background:#f6dc90}
+.pdot.done{background:#5be37d}
+.card{background:rgba(14,38,27,0.86);border:1px solid rgba(255,255,255,0.12);border-radius:20px;padding:18px;margin-bottom:12px}
+h1{font-size:21px;font-weight:800;margin:0 0 6px;letter-spacing:-0.3px}
+h2{font-size:15px;font-weight:800;margin:0 0 6px}
+.sub{color:rgba(255,255,255,0.68);font-size:13px;line-height:1.45;margin:0}
+.srcCard{display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.14);margin-top:10px;cursor:pointer}
+.srcCard.rec{border-color:rgba(246,220,144,0.55)}
+.srcIcon{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:12px;flex-shrink:0}
+.srcIcon.gold{background:#f6dc90;color:#082419}
+.srcIcon.ghost{background:rgba(255,255,255,0.12);color:#fff}
+.tabs{display:flex;gap:6px;background:rgba(0,0,0,0.34);padding:4px;border-radius:24px;margin-bottom:12px}
+.tab{flex:1;padding:9px;border-radius:20px;text-align:center;font-size:13px;font-weight:700;color:rgba(255,255,255,0.68);cursor:pointer}
+.tab.active{background:#fff;color:#082419}
+label{display:block;font-size:11.5px;font-weight:700;color:rgba(255,255,255,0.72);margin:10px 0 4px}
+.fieldRow{display:flex;align-items:center;gap:6px;background:rgba(0,0,0,0.36);border:1px solid rgba(255,255,255,0.16);border-radius:12px;padding:0 8px 0 12px}
+.fieldRow input{flex:1;background:transparent;border:0;color:#fff;font-size:14.5px;padding:12px 0;outline:none;min-width:0}
+.miniBtn{padding:5px 9px;border:0;border-radius:8px;background:rgba(246,220,144,0.2);color:#f6dc90;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap}
+.miniBtn.ghost{background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.85)}
+input.solo,select{width:100%;background:rgba(0,0,0,0.36);border:1px solid rgba(255,255,255,0.16);border-radius:12px;color:#fff;font-size:14px;padding:11px 12px;outline:none}
+button.primary{width:100%;margin-top:14px;padding:13.5px;border:0;border-radius:24px;background:#f6dc90;color:#082419;font-weight:800;font-size:14.5px;cursor:pointer;display:block;text-align:center;text-decoration:none}
 button.primary:disabled{opacity:.55;cursor:not-allowed}
-button.secondary{width:100%;margin-top:8px;padding:11px;border:1px solid #2c3c4f;border-radius:12px;background:#0f161d;color:#b8c7d6;font-weight:700;font-size:14px;cursor:pointer}
-button.danger{padding:6px 10px;border:1px solid #ff453a;border-radius:10px;background:#3a1418;color:#ff8a84;font-weight:700;font-size:12px;cursor:pointer}
-.pbar{width:100%;height:8px;border-radius:6px;background:#0f161d;overflow:hidden;margin-top:8px;border:1px solid #263445}
-.pfill{height:100%;background:#30d158;width:0%;transition:width .25s ease}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.chip{padding:8px 12px;border-radius:20px;border:1px solid #2c3c4f;background:#0f161d;color:#b8c7d6;font-size:13px;font-weight:700;cursor:pointer}
-.chip.on{background:#30d158;color:#07110a;border-color:#30d158}
-.team{display:flex;justify-content:space-between;align-items:center;padding:9px 10px;border-radius:10px;background:#0f161d;margin-top:6px;gap:8px}
-.team button{padding:6px 12px;border-radius:14px;border:0;font-weight:700;background:#263445;color:#fff;cursor:pointer;white-space:nowrap}
-.team button.on{background:#ffd60a;color:#0b0f14}
+a.primary{width:100%;margin-top:12px;padding:13.5px;border:0;border-radius:24px;background:#f6dc90;color:#082419;font-weight:800;font-size:14.5px;cursor:pointer;display:block;text-align:center;text-decoration:none}
+button.secondary{width:100%;margin-top:8px;padding:11px;border:1px solid rgba(255,255,255,0.16);border-radius:22px;background:rgba(255,255,255,0.08);color:#fff;font-weight:700;font-size:13px;cursor:pointer}
+button.danger{padding:5px 10px;border:1px solid rgba(255,95,86,0.5);border-radius:10px;background:rgba(255,69,58,0.16);color:#ff8a84;font-weight:700;font-size:11.5px;cursor:pointer}
+.banner{padding:11px 13px;border-radius:12px;font-size:12.5px;font-weight:700;margin-top:10px}
+.banner.ok{background:rgba(52,211,153,0.16);border:1px solid rgba(52,211,153,0.45);color:#7dff9b}
+.banner.err{background:rgba(255,69,58,0.18);border:1px solid rgba(255,69,58,0.45);color:#ff9e98}
+.ringWrap{display:flex;justify-content:center;padding:10px 0 6px}
+.chkList{background:rgba(0,0,0,0.26);border:1px solid rgba(255,255,255,0.1);border-radius:14px;padding:12px 14px;font-size:12.5px;display:flex;flex-direction:column;gap:9px;margin-top:10px}
+.chkRow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pbar{width:100%;height:7px;border-radius:5px;background:rgba(255,255,255,0.12);overflow:hidden;margin-top:6px}
+.pfill{height:100%;background:#f6dc90;width:0%;transition:width .25s ease}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+.chip{padding:7px 12px;border-radius:20px;border:1px solid rgba(255,255,255,0.16);background:rgba(0,0,0,0.28);color:rgba(255,255,255,0.82);font-size:12px;font-weight:700;cursor:pointer}
+.chip.on{background:#f6dc90;color:#082419;border-color:#f6dc90}
+.rowItem{display:flex;justify-content:space-between;align-items:center;padding:9px 11px;border-radius:12px;background:rgba(0,0,0,0.26);border:1px solid rgba(255,255,255,0.08);margin-top:6px;gap:8px;font-size:12.5px}
+.followBtn{padding:5px 11px;border-radius:14px;border:0;font-weight:800;font-size:11.5px;background:rgba(255,255,255,0.14);color:#fff;cursor:pointer;white-space:nowrap}
+.followBtn.on{background:#f6dc90;color:#082419}
+.sumRow{display:flex;justify-content:space-between;font-size:13px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.08)}
+.sumRow:last-child{border-bottom:0}
+.doneBadge{width:64px;height:64px;border-radius:50%;background:rgba(52,211,153,0.2);border:2px solid #5be37d;color:#5be37d;font-size:30px;font-weight:900;display:flex;align-items:center;justify-content:center;margin:8px auto 12px}
+.topNav{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:12px}
+.backLink{background:transparent;border:0;color:rgba(255,255,255,0.78);font-weight:700;font-size:12.5px;cursor:pointer;padding:0}
+.note{font-size:11px;color:rgba(255,255,255,0.52);text-align:center;margin-top:10px}
 .hidden{display:none}
 </style></head><body>
-<h1>Benny's Matches TV</h1><p class="sub">Quick phone setup â€¢ Same Wi-Fi as your TV</p>
-<div class="steps">
-  <div id="pill1" class="stepPill active">1. Playlist</div>
-  <div id="pill2" class="stepPill">2. Leagues & Teams</div>
+<div class="wrap">
+  <div class="hdr">
+    <div class="brand"><div class="logo">B</div><span class="bname">Benny's TV Setup</span></div>
+    <span class="paired">● Paired</span>
+  </div>
+  <div class="progressBar">
+    <div id="d1" class="pdot active"></div>
+    <div id="d2" class="pdot"></div>
+    <div id="d3" class="pdot"></div>
+    <div id="d4" class="pdot"></div>
+  </div>
+
+  <!-- STEP 1: WELCOME & SOURCE -->
+  <div id="step1" class="card">
+    <h1>Connect your IPTV playlist</h1>
+    <p class="sub">Type or paste easily on your phone — everything transfers straight to your TV over local Wi-Fi.</p>
+    <div id="pickXtream" class="srcCard rec">
+      <div class="srcIcon gold">XC</div>
+      <div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:800">Xtream Codes</div><div style="font-size:11.5px;color:rgba(255,255,255,0.65)">Server URL, username & password (Recommended)</div></div>
+      <span style="color:#f6dc90;font-size:20px;font-weight:800">›</span>
+    </div>
+    <div id="pickM3u" class="srcCard">
+      <div class="srcIcon ghost">M3U</div>
+      <div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:800">M3U / M3U8 URL</div><div style="font-size:11.5px;color:rgba(255,255,255,0.65)">Direct playlist link + optional EPG guide</div></div>
+      <span style="opacity:0.65;font-size:20px">›</span>
+    </div>
+    <button id="skipToLeagues" class="secondary" style="margin-top:14px">Skip to Leagues & Teams →</button>
+    <div id="s1msg" class="banner hidden"></div>
+    <div id="existingBox" class="hidden" style="margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1)">
+      <div style="font-size:11px;font-weight:800;letter-spacing:0.6px;color:rgba(255,255,255,0.55);margin-bottom:4px">CURRENT TV PLAYLISTS</div>
+      <div id="existingList"></div>
+    </div>
+    <div class="note">Stays on your TV • No cloud account required</div>
+  </div>
+
+  <!-- STEP 2: PASTE-FRIENDLY CREDENTIAL FORM -->
+  <div id="step2" class="card hidden">
+    <div class="topNav">
+      <button id="backToWelcome" class="backLink">‹ Back</button>
+      <span style="color:#f6dc90;font-weight:800">Step 1 of 3</span>
+    </div>
+    <div class="tabs">
+      <div id="tX" class="tab active">Xtream Codes</div>
+      <div id="tM" class="tab">M3U URL</div>
+    </div>
+    <label>Playlist Name</label>
+    <input id="plName" class="solo" placeholder="Main IPTV" value="Main IPTV">
+    <div id="xtreamFields">
+      <label>Server URL</label>
+      <div class="fieldRow"><input id="server" placeholder="http://provider.tv:8080" autocomplete="off"><button type="button" class="miniBtn" data-paste="server">Paste</button></div>
+      <label>Username</label>
+      <div class="fieldRow"><input id="user" placeholder="Username" autocomplete="off"><button type="button" class="miniBtn" data-paste="user">Paste</button></div>
+      <label>Password</label>
+      <div class="fieldRow"><input id="pass" type="password" placeholder="Password" autocomplete="off"><button type="button" id="togglePw" class="miniBtn ghost">Show</button></div>
+    </div>
+    <div id="m3uFields" class="hidden">
+      <label>M3U / M3U8 URL</label>
+      <div class="fieldRow"><input id="m3uUrl" placeholder="https://example.com/playlist.m3u8" autocomplete="off"><button type="button" class="miniBtn" data-paste="m3uUrl">Paste</button></div>
+      <label>Custom EPG Guide URL (optional)</label>
+      <div class="fieldRow"><input id="epgUrl" placeholder="https://example.com/epg.xml.gz" autocomplete="off"><button type="button" class="miniBtn" data-paste="epgUrl">Paste</button></div>
+    </div>
+    <button id="connectBtn" class="primary">Test & Connect to TV →</button>
+    <div id="s2msg" class="banner hidden"></div>
+    <div class="note">Auto-cleans extra spaces & missing http://</div>
+  </div>
+
+  <!-- STEP 3: LIVE IMPORT PROGRESS -->
+  <div id="step3" class="card hidden">
+    <div class="topNav">
+      <span id="pTopStatus" style="font-weight:700;color:rgba(255,255,255,0.75)">Syncing to TV…</span>
+      <span id="pTopPct" style="color:#f6dc90;font-weight:800">0%</span>
+    </div>
+    <div class="ringWrap">
+      <svg width="112" height="112" viewBox="0 0 112 112">
+        <circle cx="56" cy="56" r="46" stroke="rgba(255,255,255,0.12)" stroke-width="9" fill="none"/>
+        <circle id="ringArc" cx="56" cy="56" r="46" stroke="#f6dc90" stroke-width="9" fill="none" stroke-linecap="round"
+          stroke-dasharray="289" stroke-dashoffset="289" transform="rotate(-90 56 56)"/>
+        <text id="ringTxt" x="56" y="57" text-anchor="middle" fill="#ffffff" font-size="22" font-weight="900">0%</text>
+        <text id="ringSub" x="56" y="73" text-anchor="middle" fill="rgba(255,255,255,0.65)" font-size="10">Starting</text>
+      </svg>
+    </div>
+    <div class="chkList">
+      <div class="chkRow"><span id="chkConn">○ Connecting to provider</span><span id="chkConnTag" style="opacity:.6"></span></div>
+      <div class="chkRow"><span id="chkCh">○ Importing channels</span><span id="chkChTag" style="color:#f6dc90;font-weight:800"></span></div>
+      <div class="pbar"><div id="pFill" class="pfill"></div></div>
+      <div class="chkRow"><span id="chkEpg">○ TV Guide (EPG)</span><span id="chkEpgTag" style="opacity:.6"></span></div>
+    </div>
+    <div id="pDetail" class="note"></div>
+    <div id="s3msg" class="banner hidden"></div>
+    <button id="continueLeaguesBtn" class="secondary">Continue to Leagues & Teams →</button>
+  </div>
+
+  <!-- STEP 4: LEAGUES & FAVORITE TEAMS -->
+  <div id="step4" class="card hidden">
+    <div class="topNav">
+      <span style="font-weight:800;font-size:15px">Personalize TV</span>
+      <span style="color:#f6dc90;font-weight:800">Step 3 of 3</span>
+    </div>
+    <div id="s4banner" class="banner ok hidden"></div>
+    <h2 style="margin-top:10px">Pick Your Leagues <span id="lgCount" style="opacity:.55;font-weight:600;font-size:12px"></span></h2>
+    <p class="sub">Selected leagues appear in your TV sidebar.</p>
+    <div id="leagueChips" class="chips"></div>
+    <h2 style="margin-top:16px">Follow Favorite Teams</h2>
+    <select id="teamLeague"></select>
+    <input id="teamSearch" class="solo" placeholder="Search teams…" style="margin-top:8px">
+    <div id="teamList" style="max-height:230px;overflow:auto;margin-top:6px"></div>
+    <button id="saveBtn" class="primary">Save & Finish on TV →</button>
+    <div id="s4msg" class="banner hidden"></div>
+  </div>
+
+  <!-- STEP 5: ALL SET & REMOTE HANDOFF -->
+  <div id="step5" class="card hidden">
+    <div class="doneBadge">✓</div>
+    <h1 style="text-align:center">You're all set!</h1>
+    <p class="sub" style="text-align:center;margin-bottom:14px">Your TV updated instantly with your playlist, leagues, and favorite teams.</p>
+    <div style="background:rgba(0,0,0,0.28);border:1px solid rgba(255,255,255,0.1);border-radius:14px;padding:12px 14px">
+      <div class="sumRow"><span style="opacity:.65">Playlist</span><strong id="sumPl">—</strong></div>
+      <div class="sumRow"><span style="opacity:.65">Channels</span><strong id="sumCh">—</strong></div>
+      <div class="sumRow"><span style="opacity:.65">Leagues</span><strong id="sumLg">—</strong></div>
+      <div class="sumRow"><span style="opacity:.65">Favorite Teams</span><strong id="sumFav">—</strong></div>
+    </div>
+    <a href="/watch" class="primary">Open Web Remote</a>
+    <button id="addAnotherBtn" class="secondary">+ Add Another Playlist</button>
+    <div class="note">Optional: Add ICKX / Boxerbook API keys anytime in TV Settings.</div>
+  </div>
 </div>
-<div id="step1" class="card">
-  <div class="tabs">
-    <div id="tX" class="tab active">Xtream Codes</div>
-    <div id="tM" class="tab">M3U URL</div>
-  </div>
-  <label>Playlist Name</label><input id="plName" placeholder="My IPTV" value="My IPTV">
-  <div id="xtreamFields">
-    <label>Server URL</label><input id="server" placeholder="http://example.com:8080">
-    <label>Username</label><input id="user" placeholder="Username">
-    <label>Password</label><input id="pass" type="password" placeholder="Password">
-  </div>
-  <div id="m3uFields" class="hidden">
-    <label>M3U / M3U8 URL</label><input id="m3uUrl" placeholder="https://example.com/playlist.m3u8">
-    <label>EPG Guide URL (optional)</label><input id="epgUrl" placeholder="https://example.com/epg.xml.gz">
-  </div>
-  <button id="connectBtn" class="primary">Connect Playlist & Continue â†’</button>
-  <button id="skipBtn" class="secondary">Skip to Leagues & Teams â†’</button>
-  <div id="s1progress" class="hidden" style="margin-top:12px">
-    <div style="display:flex;justify-content:space-between;font-size:12px;color:#b8c7d6"><span id="s1pLabel">Connectingâ€¦</span><strong id="s1pPct">0%</strong></div>
-    <div class="pbar"><div id="s1pFill" class="pfill"></div></div>
-    <div id="s1pDetail" class="sub" style="margin:4px 0 0"></div>
-  </div>
-  <div id="s1msg" class="banner hidden" style="margin-top:12px"></div>
-  <div id="existingBox" class="hidden" style="margin-top:16px;border-top:1px solid #263445;padding-top:12px">
-    <div style="font-size:12px;font-weight:700;color:#8fa3b8;margin-bottom:6px">CURRENT TV PLAYLISTS</div>
-    <div id="existingList"></div>
-  </div>
-</div>
-<div id="step2" class="card hidden">
-  <div id="s2banner" class="banner ok hidden"></div>
-  <div id="s2epgBox" class="banner info hidden">
-    <div style="display:flex;justify-content:space-between"><span id="s2epgLabel">Updating EPG guideâ€¦</span><strong id="s2epgPct"></strong></div>
-    <div class="pbar"><div id="s2epgFill" class="pfill"></div></div>
-  </div>
-  <h2 style="margin:4px 0;font-size:18px">Pick Leagues</h2>
-  <p class="sub" style="margin-bottom:8px">Selected leagues appear vertically in your TV sidebar.</p>
-  <div id="leagueChips" class="chips"></div>
-  <h2 style="margin:18px 0 6px;font-size:18px">Favorite Teams</h2>
-  <select id="teamLeague"></select>
-  <input id="teamSearch" placeholder="Filter teamsâ€¦" style="margin-top:8px">
-  <div id="teamList" style="max-height:260px;overflow:auto;margin-top:6px"></div>
-  <button id="saveBtn" class="primary">Save to TV âœ“</button>
-  <button id="backBtn" class="secondary">â† Back to Playlists</button>
-  <div id="s2msg" class="banner hidden" style="margin-top:12px"></div>
-</div>
+
 <script>
 (function(){
   var mode='xtream', leagues=[], enabled=new Set(), teams=[], favs=new Map(), pollTimer=null;
-  function $(id){return document.getElementById(id);}
-  function showBanner(el, cls, text){el.className='banner '+cls; el.textContent=text;}
-  function hide(el){el.classList.add('hidden');}
-  function show(el){el.classList.remove('hidden');}
-
-  $('tX').addEventListener('click',function(){setMode('xtream');});
-  $('tM').addEventListener('click',function(){setMode('m3u');});
-  $('connectBtn').addEventListener('click',submitPlaylist);
-  $('skipBtn').addEventListener('click',function(){goStep2(null,false);});
-  $('backBtn').addEventListener('click',goStep1);
-  $('teamLeague').addEventListener('change',loadTeams);
-  $('teamSearch').addEventListener('input',renderTeams);
-  $('saveBtn').addEventListener('click',savePrefs);
-
+  var lastAddedName='', lastAddedChannels=0;
+  function el(id){return document.getElementById(id);}
+  function show(node){node.classList.remove('hidden');}
+  function hide(node){node.classList.add('hidden');}
+  function setBanner(node,cls,txt){node.className='banner '+cls; node.textContent=txt;}
+  function setStep(num){
+    ['step1','step2','step3','step4','step5'].forEach(function(id,i){
+      if(i+1===num) show(el(id)); else hide(el(id));
+    });
+    ['d1','d2','d3','d4'].forEach(function(id,i){
+      var stepIdx=i+1;
+      el(id).className='pdot'+(num>=5 || stepIdx<num ? ' done' : (stepIdx===num ? ' active' : ''));
+    });
+  }
+  function setRing(pct, sub){
+    var p=Math.max(0,Math.min(100,Math.round(pct)));
+    el('ringArc').setAttribute('stroke-dashoffset', String(289 - (289*p/100)));
+    el('ringTxt').textContent=p+'%';
+    el('pTopPct').textContent=p+'%';
+    el('pFill').style.width=p+'%';
+    if(sub) el('ringSub').textContent=sub;
+  }
+  function stopPoll(){if(pollTimer){clearInterval(pollTimer);pollTimer=null;}}
   function setMode(m){
     mode=m;
-    $('tX').className='tab'+(m==='xtream'?' active':'');
-    $('tM').className='tab'+(m==='m3u'?' active':'');
-    if(m==='xtream'){show($('xtreamFields'));hide($('m3uFields'));}
-    else{hide($('xtreamFields'));show($('m3uFields'));}
+    el('tX').className='tab'+(m==='xtream'?' active':'');
+    el('tM').className='tab'+(m==='m3u'?' active':'');
+    if(m==='xtream'){show(el('xtreamFields'));hide(el('m3uFields'));}
+    else{hide(el('xtreamFields'));show(el('m3uFields'));}
   }
+  el('pickXtream').addEventListener('click',function(){setMode('xtream');setStep(2);});
+  el('pickM3u').addEventListener('click',function(){setMode('m3u');setStep(2);});
+  el('skipToLeagues').addEventListener('click',function(){openStep4(null);});
+  el('backToWelcome').addEventListener('click',function(){setStep(1);refreshExisting();});
+  el('tX').addEventListener('click',function(){setMode('xtream');});
+  el('tM').addEventListener('click',function(){setMode('m3u');});
+  el('connectBtn').addEventListener('click',submitPlaylist);
+  el('continueLeaguesBtn').addEventListener('click',function(){stopPoll();openStep4(lastAddedName?('Added "'+lastAddedName+'" ('+lastAddedChannels+' ch).'):null);});
+  el('teamLeague').addEventListener('change',loadTeams);
+  el('teamSearch').addEventListener('input',renderTeams);
+  el('saveBtn').addEventListener('click',savePrefs);
+  el('addAnotherBtn').addEventListener('click',function(){setStep(2);});
+  el('togglePw').addEventListener('click',function(){
+    var inp=el('pass'); var showPw=inp.type==='password';
+    inp.type=showPw?'text':'password'; el('togglePw').textContent=showPw?'Hide':'Show';
+  });
+  document.querySelectorAll('[data-paste]').forEach(function(btn){
+    btn.addEventListener('click',async function(){
+      var target=el(btn.getAttribute('data-paste'));
+      try{
+        var txt=await navigator.clipboard.readText();
+        if(txt){target.value=txt.trim();}
+      }catch(e){
+        target.focus();
+      }
+    });
+  });
 
-  function startProgressPoll(isStep2){
-    stopProgressPoll();
+  function startPoll(){
+    stopPoll();
     pollTimer=setInterval(async function(){
       try{
         var r=await fetch('/api/setup/progress');
         var p=await r.json();
-        if(!isStep2){
-          if(p.active){
-            show($('s1progress'));
-            $('s1pLabel').textContent=p.label||'Workingâ€¦';
-            $('s1pDetail').textContent=p.detail||'';
-            if(typeof p.percent==='number'){$('s1pPct').textContent=p.percent+'%';$('s1pFill').style.width=p.percent+'%';}
-            else{$('s1pPct').textContent='â€¦';$('s1pFill').style.width='60%';}
-          }
-        } else {
-          if(p.active){
-            show($('s2epgBox'));
-            $('s2epgLabel').textContent=(p.label||'Updating EPGâ€¦')+(p.detail?' â€¢ '+p.detail:'');
-            if(typeof p.percent==='number'){$('s2epgPct').textContent=p.percent+'%';$('s2epgFill').style.width=p.percent+'%';}
-            else{$('s2epgPct').textContent='â€¦';$('s2epgFill').style.width='65%';}
-          } else {
-            hide($('s2epgBox'));
-            stopProgressPoll();
-          }
+        if(p.active){
+          var pct=(typeof p.percent==='number')?p.percent:45;
+          setRing(pct, 'Importing');
+          el('chkConn').textContent='✓ Connected to provider';
+          el('chkCh').textContent='● '+(p.label||'Importing channels');
+          el('chkChTag').textContent=pct+'%';
+          el('pDetail').textContent=p.detail||'';
         }
       }catch(e){}
-    },700);
+    },750);
   }
-  function stopProgressPoll(){if(pollTimer){clearInterval(pollTimer);pollTimer=null;}}
 
-  async function refreshExistingPlaylists(){
+  async function refreshExisting(){
     try{
       var r=await fetch('/api/setup/state');
       var d=await r.json();
       var list=d.playlists||[];
-      if(!list.length){hide($('existingBox'));return;}
-      show($('existingBox'));
-      var box=$('existingList'); box.innerHTML='';
+      if(!list.length){hide(el('existingBox'));return;}
+      show(el('existingBox'));
+      var box=el('existingList'); box.innerHTML='';
       list.forEach(function(pl){
-        var row=document.createElement('div'); row.className='team';
-        var info=document.createElement('span');
-        info.textContent=pl.name+' ('+pl.channels+' ch)';
+        var row=document.createElement('div'); row.className='rowItem';
+        var info=document.createElement('span'); info.textContent=pl.name+' ('+pl.channels+' ch)';
         var del=document.createElement('button'); del.className='danger'; del.textContent='Delete';
         del.addEventListener('click',async function(){
-          if(!confirm('Delete playlist "'+pl.name+'" from TV?')) return;
-          del.disabled=true; del.textContent='â€¦';
+          if(!confirm('Delete "'+pl.name+'" from TV?')) return;
+          del.disabled=true;
           try{
             var dr=await fetch('/api/setup/playlist/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:pl.id})});
             var dd=await dr.json();
-            if(dd.ok){showBanner($('s1msg'),'ok','Deleted "'+dd.name+'" from TV.');refreshExistingPlaylists();}
-            else{showBanner($('s1msg'),'err',dd.error||'Delete failed');}
-          }catch(err){showBanner($('s1msg'),'err','Error: '+err.message);}
+            if(dd.ok){setBanner(el('s1msg'),'ok','Deleted "'+dd.name+'" from TV.');refreshExisting();}
+            else setBanner(el('s1msg'),'err',dd.error||'Delete failed');
+          }catch(err){setBanner(el('s1msg'),'err',err.message);}
         });
         row.appendChild(info); row.appendChild(del); box.appendChild(row);
       });
@@ -681,84 +808,88 @@ button.danger{padding:6px 10px;border:1px solid #ff453a;border-radius:10px;backg
   }
 
   async function submitPlaylist(){
-    hide($('s1msg'));
-    $('connectBtn').disabled=true;
-    $('connectBtn').textContent='Connecting & Importingâ€¦';
-    show($('s1progress'));
-    $('s1pLabel').textContent='Connecting to serverâ€¦';
-    $('s1pPct').textContent='5%';
-    $('s1pFill').style.width='5%';
-    $('s1pDetail').textContent='';
-    startProgressPoll(false);
+    hide(el('s2msg'));
+    var name=(el('plName').value||'Main IPTV').trim();
+    var body;
+    if(mode==='xtream'){
+      var srv=(el('server').value||'').trim();
+      if(srv && !/^https?:\/\//i.test(srv)) srv='http://'+srv;
+      body={type:'xtream',name:name,server:srv,username:(el('user').value||'').trim(),password:(el('pass').value||'').trim()};
+    } else {
+      var u=(el('m3uUrl').value||'').trim();
+      if(u && !/^https?:\/\//i.test(u)) u='http://'+u;
+      body={type:'m3u',name:name,url:u,epgUrl:(el('epgUrl').value||'').trim()};
+    }
+    setStep(3);
+    hide(el('s3msg'));
+    el('pTopStatus').textContent='Connecting to provider…';
+    el('chkConn').textContent='● Connecting to provider';
+    el('chkCh').textContent='○ Importing channels';
+    el('chkChTag').textContent='';
+    el('chkEpg').textContent='○ TV Guide (EPG)';
+    el('pDetail').textContent='';
+    setRing(12,'Connecting');
+    startPoll();
     try{
-      var body=mode==='xtream'
-        ? {type:'xtream',name:$('plName').value,server:$('server').value,username:$('user').value,password:$('pass').value}
-        : {type:'m3u',name:$('plName').value,url:$('m3uUrl').value,epgUrl:$('epgUrl').value};
       var r=await fetch('/api/setup/playlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       var text=await r.text();
-      var d;
-      try{d=JSON.parse(text);}catch(pe){throw new Error('Unexpected response from TV: '+text.slice(0,120));}
-      stopProgressPoll();
+      var d; try{d=JSON.parse(text);}catch(pe){throw new Error('Unexpected response from TV');}
+      stopPoll();
       if(r.ok && d.ok){
-        $('s1pPct').textContent='100%'; $('s1pFill').style.width='100%';
-        var msg='âœ“ Added "'+d.name+'" ('+d.channels+' channels)!'+(d.epgScheduled?' TV guide is updating in the background.':'');
-        showBanner($('s1msg'),'ok',msg);
-        await goStep2(msg, !!d.epgScheduled);
+        lastAddedName=d.name||name; lastAddedChannels=d.channels||0;
+        setRing(100,'Done');
+        el('pTopStatus').textContent='Playlist imported!';
+        el('chkConn').textContent='✓ Connected to provider';
+        el('chkCh').textContent='✓ Saved '+lastAddedChannels+' channels';
+        el('chkChTag').textContent='100%';
+        el('chkEpg').textContent=d.epgScheduled?'● Updating EPG in background':'✓ Ready';
+        setTimeout(function(){
+          openStep4('✓ Added "'+lastAddedName+'" ('+lastAddedChannels+' channels)');
+        },800);
       } else {
-        hide($('s1progress'));
-        showBanner($('s1msg'),'err',d.error||('HTTP '+r.status+' failed'));
+        setStep(2);
+        setBanner(el('s2msg'),'err',d.error||('HTTP '+r.status+' failed'));
       }
     }catch(err){
-      stopProgressPoll();
-      hide($('s1progress'));
-      showBanner($('s1msg'),'err','Connection error: '+(err.message||err));
-    } finally {
-      $('connectBtn').disabled=false;
-      $('connectBtn').textContent='Connect Playlist & Continue â†’';
+      stopPoll();
+      setStep(2);
+      setBanner(el('s2msg'),'err','Connection error: '+(err.message||err));
     }
   }
 
-  function goStep1(){
-    stopProgressPoll();
-    show($('step1')); hide($('step2'));
-    $('pill1').className='stepPill active';
-    $('pill2').className='stepPill';
-    refreshExistingPlaylists();
-  }
-
-  async function goStep2(confirmMsg, watchEpg){
-    hide($('step1')); show($('step2'));
-    $('pill1').className='stepPill done';
-    $('pill2').className='stepPill active';
-    hide($('s2msg'));
-    if(confirmMsg){showBanner($('s2banner'),'ok',confirmMsg);}else{hide($('s2banner'));}
-    if(watchEpg){startProgressPoll(true);}
+  async function openStep4(confirmText){
+    setStep(4);
+    hide(el('s4msg'));
+    if(confirmText) setBanner(el('s4banner'),'ok',confirmText); else hide(el('s4banner'));
     try{
       var r=await fetch('/api/setup/state');
       var d=await r.json();
+      if(!lastAddedName && d.playlists && d.playlists.length){
+        lastAddedName=d.playlists[0].name; lastAddedChannels=d.playlists[0].channels;
+      }
       leagues=d.leagues||[];
       enabled=new Set(leagues.filter(function(l){return l.enabled;}).map(function(l){return l.id;}));
       favs=new Map();
       (d.favorites||[]).forEach(function(f){favs.set(f.key,f);});
       renderLeagues();
-      var sel=$('teamLeague'); sel.innerHTML='';
+      var sel=el('teamLeague'); sel.innerHTML='';
       leagues.forEach(function(l){
-        var opt=document.createElement('option');
-        opt.value=l.id; opt.textContent=l.label+' â€” '+l.fullName;
-        sel.appendChild(opt);
+        var opt=document.createElement('option'); opt.value=l.id; opt.textContent=l.label+' — '+l.fullName; sel.appendChild(opt);
       });
       await loadTeams();
     }catch(err){
-      showBanner($('s2msg'),'err','Could not load leagues from TV: '+(err.message||err));
+      setBanner(el('s4msg'),'err','Could not load leagues from TV');
     }
   }
 
   function renderLeagues(){
-    var box=$('leagueChips'); box.innerHTML='';
+    var box=el('leagueChips'); box.innerHTML='';
+    el('lgCount').textContent='('+enabled.size+' selected)';
     leagues.forEach(function(l){
+      var on=enabled.has(l.id);
       var chip=document.createElement('div');
-      chip.className='chip'+(enabled.has(l.id)?' on':'');
-      chip.textContent=l.label;
+      chip.className='chip'+(on?' on':'');
+      chip.textContent=(on?'✓ ':'')+l.label;
       chip.addEventListener('click',function(){
         if(enabled.has(l.id)) enabled.delete(l.id); else enabled.add(l.id);
         renderLeagues();
@@ -768,27 +899,27 @@ button.danger{padding:6px 10px;border:1px solid #ff453a;border-radius:10px;backg
   }
 
   async function loadTeams(){
-    var lg=$('teamLeague').value;
-    $('teamList').innerHTML='<p class="sub">Loading teamsâ€¦</p>';
+    var lg=el('teamLeague').value;
+    el('teamList').innerHTML='<p class="sub" style="margin-top:8px">Loading teams…</p>';
     try{
       var r=await fetch('/api/setup/teams?league='+encodeURIComponent(lg));
       teams=await r.json();
       renderTeams();
     }catch(err){
-      $('teamList').innerHTML='<p class="sub">Could not load teams right now.</p>';
+      el('teamList').innerHTML='<p class="sub">Could not load teams right now.</p>';
     }
   }
 
   function renderTeams(){
-    var q=($('teamSearch').value||'').toLowerCase(), lg=$('teamLeague').value;
-    var box=$('teamList'); box.innerHTML='';
+    var q=(el('teamSearch').value||'').toLowerCase(), lg=el('teamLeague').value;
+    var box=el('teamList'); box.innerHTML='';
     var filtered=teams.filter(function(t){return !q||t.name.toLowerCase().includes(q)||t.abbrev.toLowerCase().includes(q);}).slice(0,45);
-    if(!filtered.length){box.innerHTML='<p class="sub">No teams found.</p>';return;}
+    if(!filtered.length){box.innerHTML='<p class="sub" style="margin-top:8px">No teams found.</p>';return;}
     filtered.forEach(function(t){
       var k=lg+':'+t.id; var on=favs.has(k);
-      var row=document.createElement('div'); row.className='team';
+      var row=document.createElement('div'); row.className='rowItem';
       var lbl=document.createElement('span'); lbl.textContent=t.name;
-      var btn=document.createElement('button'); btn.className=on?'on':''; btn.textContent=on?'â˜… Following':'Follow';
+      var btn=document.createElement('button'); btn.className='followBtn'+(on?' on':''); btn.textContent=on?'★ Followed':'☆ Follow';
       btn.addEventListener('click',function(){
         if(favs.has(k)) favs.delete(k);
         else favs.set(k,{key:k,leagueId:lg,id:t.id,name:t.name,abbrev:t.abbrev,logo:t.logo,color:t.color});
@@ -799,25 +930,28 @@ button.danger{padding:6px 10px;border:1px solid #ff453a;border-radius:10px;backg
   }
 
   async function savePrefs(){
-    $('saveBtn').disabled=true; $('saveBtn').textContent='Saving to TVâ€¦';
-    hide($('s2msg'));
+    el('saveBtn').disabled=true; el('saveBtn').textContent='Saving to TV…';
+    hide(el('s4msg'));
     try{
       var r=await fetch('/api/setup/prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabledLeagueIds:Array.from(enabled),favoriteTeams:Array.from(favs.values())})});
       var d=await r.json();
       if(r.ok && d.ok){
-        $('pill2').className='stepPill done';
-        showBanner($('s2msg'),'ok','âœ“ Saved to your TV! ('+d.leagues+' leagues, '+d.favorites+' favorite teams). You can close this tab or look up at your TV.');
+        el('sumPl').textContent=lastAddedName||'—';
+        el('sumCh').textContent=lastAddedChannels?String(lastAddedChannels):'Ready';
+        el('sumLg').textContent=d.leagues+' enabled';
+        el('sumFav').textContent=d.favorites+' followed';
+        setStep(5);
       } else {
-        showBanner($('s2msg'),'err','Error: '+(d.error||'Save failed'));
+        setBanner(el('s4msg'),'err',d.error||'Save failed');
       }
     }catch(err){
-      showBanner($('s2msg'),'err','Network error: '+(err.message||err));
+      setBanner(el('s4msg'),'err','Network error: '+(err.message||err));
     } finally {
-      $('saveBtn').disabled=false; $('saveBtn').textContent='Save to TV âœ“';
+      el('saveBtn').disabled=false; el('saveBtn').textContent='Save & Finish on TV →';
     }
   }
 
-  refreshExistingPlaylists();
+  refreshExisting();
 })();
 </script></body></html>
 """.trimIndent()
@@ -825,7 +959,7 @@ button.danger{padding:6px 10px;border:1px solid #ff453a;border-radius:10px;backg
     // Emerald-to-black mobile-first Web Remote (/watch) matching the user's reference screenshot!
     private fun buildWebRemoteHtml(): String = """
 <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Web Remote Â· Benny's Matches TV</title>
+<title>Web Remote · Benny's Matches TV</title>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;min-height:100%;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,system-ui,sans-serif;color:#f5f7f6;background:linear-gradient(180deg,#155c39 0%,#0f4028 28%,#0a2618 65%,#050d09 100%) fixed}
@@ -872,15 +1006,15 @@ h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-0.3px}
 </style></head><body>
 <div class="wrap">
   <div class="hdr">
-    <div class="hdrIcon">ðŸ†</div>
-    <h1>Web Remote Â· Android TV</h1>
+    <div class="hdrIcon">🏆</div>
+    <h1>Web Remote · Android TV</h1>
   </div>
   <p class="sub">Pick a game, then a channel: it plays on your TV.</p>
   <div class="pills">
     <button id="pillAll" class="pill on">All Today</button>
     <button id="pillLive" class="pill">Live Now</button>
   </div>
-  <div id="content"><p class="empty">Loading gamesâ€¦</p></div>
+  <div id="content"><p class="empty">Loading games…</p></div>
 </div>
 <div id="overlay" class="overlay hidden">
   <div class="sheet">
@@ -888,7 +1022,7 @@ h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-0.3px}
       <h2 id="sheetTitle">Choose Channel</h2>
       <button id="closeSheet" class="closeBtn">Close</button>
     </div>
-    <div id="sheetList"><p class="empty">Finding matched channelsâ€¦</p></div>
+    <div id="sheetList"><p class="empty">Finding matched channels…</p></div>
   </div>
 </div>
 <div id="toast" class="toast hidden"></div>
@@ -928,7 +1062,7 @@ h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-0.3px}
     var games=filter==='live'?allGames.filter(function(g){return g.live;}):allGames;
     if(!games.length){
       var p=document.createElement('p'); p.className='empty';
-      p.textContent=filter==='live'?'No live games right now.':'No games loaded yet â€” open Home on your TV first.';
+      p.textContent=filter==='live'?'No live games right now.':'No games loaded yet — open Home on your TV first.';
       box.appendChild(p); return;
     }
     var lastGroup='';
@@ -963,7 +1097,7 @@ h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-0.3px}
         st.appendChild(b); st.appendChild(c);
       } else if(g.final){
         var f=document.createElement('span'); f.className='finalTxt';
-        if(g.favorite){var star=document.createElement('span');star.className='favStar';star.textContent='â˜…';f.appendChild(star);}
+        if(g.favorite){var star=document.createElement('span');star.className='favStar';star.textContent='★';f.appendChild(star);}
         f.appendChild(document.createTextNode('Final'));
         st.appendChild(f);
       } else {
@@ -977,7 +1111,7 @@ h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-0.3px}
 
   async function openChannels(game){
     $('sheetTitle').textContent=game.awayName+' vs '+game.homeName;
-    var list=$('sheetList'); list.innerHTML='<p class="empty">Finding best channelsâ€¦</p>';
+    var list=$('sheetList'); list.innerHTML='<p class="empty">Finding best channels…</p>';
     $('overlay').classList.remove('hidden');
     try{
       var r=await fetch('/api/watch/channels?compositeKey='+encodeURIComponent(game.compositeKey));
@@ -999,17 +1133,17 @@ h1{font-size:22px;font-weight:800;margin:0;letter-spacing:-0.3px}
           nm.appendChild(qb);
         }
         var meta=document.createElement('div'); meta.className='chMeta';
-        meta.textContent=(ch.playlist?ch.playlist+' â€¢ ':'')+(ch.reason||'Matched');
+        meta.textContent=(ch.playlist?ch.playlist+' • ':'')+(ch.reason||'Matched');
         info.appendChild(nm); info.appendChild(meta);
         var btn=document.createElement('span'); btn.className='playPill'; btn.textContent='Play';
         row.appendChild(info); row.appendChild(btn);
         row.addEventListener('click',async function(){
-          btn.textContent='â€¦';
+          btn.textContent='…';
           try{
             var pr=await fetch('/api/watch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({compositeKey:game.compositeKey,channelId:ch.id,matchup:game.matchup})});
             if(pr.ok){
               $('overlay').classList.add('hidden');
-              showToast('âœ“ Playing on TV: '+ch.name);
+              showToast('✓ Playing on TV: '+ch.name);
             } else {
               showToast('Could not start channel on TV.');
               btn.textContent='Play';
