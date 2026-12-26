@@ -227,9 +227,12 @@ fun MatchupBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = game.awayTeam.abbreviation,
+                                text = if (game.league.isCombat) game.awayTeam.shortDisplayName else game.awayTeam.abbreviation,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             IconButton(
                                 onClick = { onToggleFavoriteTeam(game.awayTeam.toFavoriteTeam(game.league)) },
@@ -255,10 +258,18 @@ fun MatchupBottomSheet(
                     ) {
                         if (game.isUpcoming) {
                             Text(
-                                text = "AT",
+                                text = if (game.league.isCombat) "VS" else "AT",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ApexColors.TextTertiary,
                                 fontWeight = FontWeight.Bold
+                            )
+                        } else if (game.league.isCombat && game.isFinal) {
+                            Text(
+                                text = game.shortDetail.ifBlank { "FINAL" },
+                                style = TabularTextStyles.clock,
+                                color = ApexColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
                             )
                         } else {
                             Row(
@@ -303,9 +314,12 @@ fun MatchupBottomSheet(
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = game.homeTeam.abbreviation,
+                                text = if (game.league.isCombat) game.homeTeam.shortDisplayName else game.homeTeam.abbreviation,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             IconButton(
                                 onClick = { onToggleFavoriteTeam(game.homeTeam.toFavoriteTeam(game.league)) },

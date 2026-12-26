@@ -402,6 +402,61 @@ fun EventDetailScreen(
                         item(key = "game_details") {
                             GameDetailsCard(game, d?.oddsSummary, d?.seasonSeries)
                         }
+                        if (game.league.isCombat && game.bouts.isNotEmpty()) {
+                            item(key = "fight_card_header") {
+                                Text(
+                                    "Fight Card (${game.bouts.size})",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ApexColors.TextPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            items(game.bouts, key = { "bout_${it.id}" }) { bout ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ApexColors.CardSurface)
+                                        .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = buildString {
+                                            append(bout.cardSegment)
+                                            if (bout.isTitleFight) append(" • Title Fight")
+                                            bout.scheduledRounds?.let { append(" • ${it}R") }
+                                            bout.startTimeLabel?.let { append(" • $it") }
+                                        },
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (bout.isTitleFight) ApexColors.PrimaryCta else ApexColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = "${bout.redCorner} vs ${bout.blueCorner}",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ApexColors.TextPrimary
+                                    )
+                                    val meta = buildList {
+                                        bout.weightClass?.let(::add)
+                                        if (!bout.redRecord.isNullOrBlank() || !bout.blueRecord.isNullOrBlank()) {
+                                            add("${bout.redRecord ?: "—"} vs ${bout.blueRecord ?: "—"}")
+                                        }
+                                        bout.result?.let(::add)
+                                    }.joinToString("  •  ")
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            fontSize = 11.5.sp,
+                                            color = ApexColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (d?.topPlayers?.isNotEmpty() == true) {
                             item(key = "top_players") {
                                 TopPlayersCard(game, d.topPlayers)

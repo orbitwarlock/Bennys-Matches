@@ -72,7 +72,13 @@ class EspnRepository(
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     suspend fun loadInstantCachedGames(): List<Game> = withContext(Dispatchers.IO) {
-        runCatching { database.searchCachedGames("", limit = 200) }.getOrDefault(emptyList())
+        runCatching {
+            database.searchCachedGames("", limit = 200).filterNot { g ->
+                g.league == League.BOXING &&
+                    g.awayTeam.displayName.equals("TBD", ignoreCase = true) &&
+                    g.homeTeam.displayName.equals("TBD", ignoreCase = true)
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchScoreboard(
@@ -182,6 +188,7 @@ class EspnRepository(
         val ickxByPair = fetchResults.second.associateBy {
             "${it.league.id}|${it.awayTeam.shortDisplayName.lowercase().take(5)}|${it.homeTeam.shortDisplayName.lowercase().take(5)}"
         }
+        val ickxBoxing = fetchResults.second.filter { it.league == League.BOXING && it.broadcasts.isNotEmpty() }
 
         for ((target, result) in fetchResults.first) {
             val key = cacheKey(target, dateParam)
@@ -228,21 +235,46 @@ class EspnRepository(
             }
         }
 
-        // Merge supplementary ICKX & Boxerbook events without duplicating ESPN events
+        // Merge supplementary ICKX & Boxerbook events without duplicating ESPN events.
+        // Put Boxerbook results before schedule so completed cards win over scheduled copies.
         val existingSignatures = collectedGames.map { eventSignature(it) }.toMutableSet()
-        val supplementaryAll = fetchResults.second + fetchResults.third
+        val existingIds = collectedGames.map { it.compositeKey }.toMutableSet()
+        val boxerbookOrdered = fetchResults.third.sortedByDescending { it.isFinal }
+        val supplementaryAll = boxerbookOrdered + fetchResults.second
         for (suppGame in supplementaryAll) {
-            val sig = eventSignature(suppGame)
-            if (sig !in existingSignatures) {
-                val leagueMatches = league == League.ALL || suppGame.league == league
+            if (suppGame.league == League.BOXING &&
+                suppGame.awayTeam.displayName.equals("TBD", ignoreCase = true) &&
+                suppGame.homeTeam.displayName.equals("TBD", ignoreCase = true)
+            ) {
+                continue
+            }
+            // Enrich Boxerbook card broadcasts with matching ICKX boxing broadcast networks
+            val mergedSupp = if (suppGame.league == League.BOXING && suppGame.sourceProvider == "Boxerbook" && ickxBoxing.isNotEmpty()) {
+                val fighterLastNames = listOf(suppGame.awayTeam.displayName, suppGame.homeTeam.displayName)
+                    .mapNotNull { it.trim().split(' ').lastOrNull()?.lowercase()?.takeIf { n -> n.length >= 4 } }
+                val ickxMatch = ickxBoxing.firstOrNull { ix ->
+                    val blob = "${ix.eventTitle.orEmpty()} ${ix.awayTeam.displayName} ${ix.homeTeam.displayName}".lowercase()
+                    fighterLastNames.size == 2 && fighterLastNames.all { blob.contains(it) }
+                }
+                if (ickxMatch != null) {
+                    suppGame.copy(broadcasts = (suppGame.broadcasts + ickxMatch.broadcasts).distinctBy { it.lowercase() })
+                } else suppGame
+            } else suppGame
+
+            val sig = eventSignature(mergedSupp)
+            if (mergedSupp.compositeKey !in existingIds && sig !in existingSignatures) {
+                val leagueMatches = league == League.ALL || mergedSupp.league == league
                 val dateMatches = requestedLocalDate == null ||
                     league == League.BOXING ||
-                    suppGame.startEpochMillis?.let {
+                    mergedSupp.startEpochMillis?.let {
                         Instant.ofEpochMilli(it).atZone(zone).toLocalDate() == requestedLocalDate
+                    } ?: mergedSupp.startTimeIso?.take(10)?.let { isoDate ->
+                        runCatching { LocalDate.parse(isoDate) == requestedLocalDate }.getOrNull()
                     } ?: true
                 if (leagueMatches && dateMatches) {
-                    collectedGames.add(suppGame)
+                    collectedGames.add(mergedSupp)
                     existingSignatures.add(sig)
+                    existingIds.add(mergedSupp.compositeKey)
                 }
             }
         }
@@ -770,14 +802,19 @@ class EspnRepository(
         else -> throwable.localizedMessage?.take(100) ?: "Unable to load scores"
     }
 
-    private fun eventSignature(g: Game): String =
-        "${g.league.id}|${g.awayTeam.abbreviation.lowercase()}|${g.homeTeam.abbreviation.lowercase()}|${(g.startEpochMillis ?: 0L) / 3600_000L}"
+    private fun eventSignature(g: Game): String {
+        val dateBucket = g.startEpochMillis?.let { (it / 3600_000L).toString() }
+            ?: g.startTimeIso?.take(10)
+            ?: "0"
+        return "${g.league.id}|${g.awayTeam.abbreviation.lowercase()}|${g.homeTeam.abbreviation.lowercase()}|$dateBucket"
+    }
 
     private fun cacheKey(league: League, dateParam: String?): String =
         "${league.id}_${dateParam ?: "today"}"
 
     private fun sortGames(games: List<Game>): List<Game> = games.sortedWith(
-        compareBy<Game> { it.startEpochMillis ?: Long.MAX_VALUE }
+        compareBy<Game> { it.startTimeIso?.take(10) ?: "9999-99-99" }
+            .thenBy { it.startEpochMillis ?: Long.MAX_VALUE }
             .thenBy { it.league.ordinal }
             .thenBy { it.displayMatchup }
     )

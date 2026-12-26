@@ -272,14 +272,35 @@ data class Game(
 
     fun formattedLocalStartTime(): String {
         val instant = startEpochMillis?.let { Instant.ofEpochMilli(it) }
-            ?: startTimeIso?.let { runCatching { Instant.parse(it) }.getOrNull() }
-            ?: return shortDetail
-        val localDateTime = instant.atZone(ZoneId.systemDefault())
-        return localDateTime.format(TIME_FORMATTER)
+            ?: startTimeIso?.let { raw ->
+                val normalized = normalizeIsoInstant(raw)
+                runCatching { Instant.parse(normalized) }.getOrNull()
+            }
+        if (instant != null) {
+            val localDateTime = instant.atZone(ZoneId.systemDefault())
+            return localDateTime.format(TIME_FORMATTER)
+        }
+        // Date-only event (e.g. Boxerbook "2026-12-29" with no announced ring-walk time yet)
+        val dateOnly = startTimeIso?.trim()?.takeIf { it.length >= 10 && it[4] == '-' && it[7] == '-' }
+            ?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+        if (dateOnly != null) {
+            return "${dateOnly.format(DATE_ONLY_FORMATTER)} • TBA"
+        }
+        return shortDetail
     }
 
     companion object {
         private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+        private val DATE_ONLY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
+
+        private fun normalizeIsoInstant(raw: String): String {
+            val s = raw.trim()
+            return if (s.endsWith("Z") && s.contains('T') && s.count { it == ':' } == 1) {
+                s.dropLast(1) + ":00Z"
+            } else {
+                s
+            }
+        }
     }
 }
 

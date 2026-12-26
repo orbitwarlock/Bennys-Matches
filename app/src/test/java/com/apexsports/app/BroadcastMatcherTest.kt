@@ -243,4 +243,35 @@ class BroadcastMatcherTest {
         val typoGame = rsnGame.copy(id = "g5", league = League.UCL, broadcasts = listOf("Paramount+"))
         assertEquals("2", BroadcastMatcher.matchGameIndexed(typoGame, BroadcastMatcher.buildIndex(channels)).first().channel.id)
     }
+
+    @Test
+    fun `matches boxing card by fighter names undercard bout and DAZN broadcaster`() {
+        val boxingCard = Game(
+            id = "boxerbook_11954",
+            league = League.BOXING,
+            state = GameState.PRE,
+            statusDetail = "Scheduled",
+            shortDetail = "Scheduled",
+            startTimeIso = "2027-01-10T03:00Z",
+            startEpochMillis = null,
+            awayTeam = TeamInfo("skye falzon", "FAL", "Skye Falzon", "Skye Falzon", null, null, null, "0", "5-0-0", false),
+            homeTeam = TeamInfo("amanda serrano", "SER", "Amanda Serrano", "Amanda Serrano", null, null, null, "0", "54-4-1", true),
+            broadcasts = listOf("TNT Sports", "truTV", "DAZN"),
+            sourceProvider = "Boxerbook",
+            eventTitle = "Amanda Serrano vs Skye Falzon",
+            bouts = listOf(
+                com.apexsports.app.domain.model.BoutInfo("1", "Amanda Serrano", "Skye Falzon", isTitleFight = true, cardSegment = "Main Event"),
+                com.apexsports.app.domain.model.BoutInfo("2", "Oscar Collazo", "Joey Canoy", cardSegment = "Main Card")
+            )
+        )
+        val channels = listOf(
+            channel("ppv_main", "PPV 01: Amanda Serrano vs Skye Falzon FHD", "Boxing PPV"),
+            channel("ppv_under", "Boxing 02: Collazo vs Canoy HD", "Boxing"),
+            channel("dazn_ch", "US: DAZN 1 HD", "Sports")
+        )
+        val matches = BroadcastMatcher.matchGameIndexed(boxingCard, BroadcastMatcher.buildIndex(channels))
+        assertEquals("ppv_main", matches.first().channel.id)
+        assertTrue(matches.any { it.channel.id == "ppv_under" && it.matchReason == "Undercard feed" })
+        assertTrue(matches.any { it.channel.id == "dazn_ch" })
+    }
 }

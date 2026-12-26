@@ -31,10 +31,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Supplementary sports data providers:
- * - ICKX Sports API (https://data-api.ickx.st) â€” user-supplied token stored encrypted in SecureStorage (NEVER hardcoded!)
- * - Boxerbook API v1 (https://boxerbook.com/v1) â€” open read-only boxing schedules, fight times, results & where_to_watch
- * - Jolpica F1 (Ergast replacement) â€” live Formula 1 driver standings
- * - TheSportsDB (optional) â€” supplementary broadcast network enrichment
+ * - ICKX Sports API (https://data-api.ickx.st) — user-supplied token stored encrypted in SecureStorage (NEVER hardcoded!)
+ * - Boxerbook API v1 (https://boxerbook.com/v1) — open read-only boxing schedules, fight times, results & where_to_watch
+ * - Jolpica F1 (Ergast replacement) — live Formula 1 driver standings
+ * - TheSportsDB (optional) — supplementary broadcast network enrichment
  *
  * Every provider fails gracefully so core ESPN + IPTV playback always stays up.
  */
@@ -423,8 +423,8 @@ class SupplementarySportsClient(
         private val XMLTV_PLAIN = DateTimeFormatter.ofPattern("yyyyMMddHHmmss", Locale.US)
 
         /**
-         * Parses XMLTV timestamps ("20261212170000 +0000"), ISO-8601 instants,
-         * local datetimes, or date-only strings into UTC epoch millis.
+         * Parses XMLTV timestamps ("20261212170000 +0000"), ISO-8601 instants (including
+         * minute-precision like "2027-01-10T03:00Z"), local datetimes, or date-only strings.
          */
         fun parseFlexibleTimestampMillis(raw: String?): Long? {
             val s = raw?.trim()?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
@@ -434,11 +434,42 @@ class SupplementarySportsClient(
                 runCatching { return ZonedDateTime.parse(s, XMLTV_NO_SPACE_OFFSET).toInstant().toEpochMilli() }
                 runCatching { return LocalDateTime.parse(s.take(14), XMLTV_PLAIN).toInstant(ZoneOffset.UTC).toEpochMilli() }
             }
+            // Normalize minute-precision UTC timestamps (e.g. Boxerbook "2027-01-10T03:00Z") for API 26-33
+            val normalizedIso = normalizeIsoTimestamp(s)
             // ISO-8601 instant with offset/Z
-            runCatching { return Instant.parse(s).toEpochMilli() }
-            runCatching { return ZonedDateTime.parse(s).toInstant().toEpochMilli() }
-            runCatching { return LocalDateTime.parse(s).toInstant(ZoneOffset.UTC).toEpochMilli() }
+            runCatching { return Instant.parse(normalizedIso).toEpochMilli() }
+            runCatching { return ZonedDateTime.parse(normalizedIso).toInstant().toEpochMilli() }
+            runCatching { return LocalDateTime.parse(normalizedIso).toInstant(ZoneOffset.UTC).toEpochMilli() }
             runCatching { return LocalDate.parse(s.take(10)).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
+            return null
+        }
+
+        private fun normalizeIsoTimestamp(raw: String): String {
+            var s = raw.trim()
+            if (s.length == 16 && s[10] == ' ' && s[13] == ':') {
+                s = s.replace(' ', 'T') + ":00Z"
+            } else if (s.contains('T') && s.endsWith("Z") && s.count { it == ':' } == 1) {
+                s = s.dropLast(1) + ":00Z"
+            }
+            return s
+        }
+
+        private fun isDateOnlyString(raw: String?): Boolean {
+            val s = raw?.trim() ?: return false
+            return s.length == 10 && s[4] == '-' && s[7] == '-' && s.take(4).all { it.isDigit() }
+        }
+
+        private fun splitVersusTitle(title: String?): Pair<String, String>? {
+            val clean = title?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val delimiters = listOf(" vs. ", " vs ", " VS. ", " VS ", " v. ", " v ", " @ ", " – ", " - ")
+            for (d in delimiters) {
+                val idx = clean.indexOf(d)
+                if (idx > 0 && idx + d.length < clean.length) {
+                    val left = clean.substring(0, idx).trim()
+                    val right = clean.substring(idx + d.length).trim()
+                    if (left.isNotEmpty() && right.isNotEmpty()) return left to right
+                }
+            }
             return null
         }
 
@@ -451,19 +482,30 @@ class SupplementarySportsClient(
                 val leagueRaw = (obj.str("league_name") ?: obj.str("league") ?: "").lowercase()
                 val league = mapIckxLeague(sportRaw, leagueRaw) ?: return@mapNotNull null
 
-                val startIso = obj.str("start_time") ?: obj.str("startTime") ?: obj.str("event_date") ?: obj.str("date")
-                val epoch = parseFlexibleTimestampMillis(startIso)
-                val homeName = obj.str("home_team") ?: obj.str("home") ?: title.substringAfter(" vs ", title.substringAfter(" @ ", title))
-                val awayName = obj.str("away_team") ?: obj.str("away") ?: title.substringBefore(" vs ", title.substringBefore(" @ ", title))
+                val rawStart = obj.str("start_time") ?: obj.str("startTime") ?: obj.str("start_utc")
+                    ?: obj.str("commence_time") ?: obj.str("event_date") ?: obj.str("date")
+                val isDateOnly = isDateOnlyString(rawStart)
+                val epoch = if (isDateOnly) null else parseFlexibleTimestampMillis(rawStart)
+
+                val competitors = obj["competitors"].asArr() ?: obj["fighters"].asArr()
+                val parsedPair = splitVersusTitle(title)
+                val homeName = extractNestedName(obj, "home_team", "home", "fighter_b", "boxer_b", "b")
+                    ?: competitors?.getOrNull(1).asObj()?.let { it.str("name") ?: it.str("display_name") }
+                    ?: parsedPair?.second
+                    ?: title
+                val awayName = extractNestedName(obj, "away_team", "away", "fighter_a", "boxer_a", "a")
+                    ?: competitors?.getOrNull(0).asObj()?.let { it.str("name") ?: it.str("display_name") }
+                    ?: parsedPair?.first
+                    ?: title
 
                 val broadcasts = buildList {
-                    listOf("broadcasts", "channels", "tv_channels", "broadcasters").forEach { key ->
+                    listOf("broadcasts", "channels", "tv_channels", "broadcasters", "where_to_watch").forEach { key ->
                         val field = obj[key]
                         when (field) {
                             is JsonArray -> field.forEach { b ->
                                 (b as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
                                 b.asObj()?.let { bo ->
-                                    (bo.str("name") ?: bo.str("channel_name") ?: bo.str("short_name"))?.let(::add)
+                                    (bo.str("platform") ?: bo.str("name") ?: bo.str("channel_name") ?: bo.str("short_name") ?: bo.str("network"))?.let(::add)
                                 }
                             }
                             is JsonPrimitive -> field.contentOrNull?.split(",", "|", "/")
@@ -481,9 +523,9 @@ class SupplementarySportsClient(
                     league = league,
                     leagueSubtitle = obj.str("league_name") ?: league.label,
                     state = GameState.fromEspn(rawState),
-                    statusDetail = obj.str("status") ?: "Scheduled",
-                    shortDetail = obj.str("short_status") ?: obj.str("status") ?: "Scheduled",
-                    startTimeIso = startIso,
+                    statusDetail = obj.str("status") ?: if (isDateOnly) "Time TBA" else "Scheduled",
+                    shortDetail = obj.str("short_status") ?: obj.str("status") ?: if (isDateOnly) "TBA" else "Scheduled",
+                    startTimeIso = rawStart,
                     startEpochMillis = epoch,
                     awayTeam = TeamInfo(awayName.lowercase(), awayName.take(3).uppercase(), awayName, awayName, obj.str("away_logo"), null, null, obj.str("away_score") ?: "0", null, false),
                     homeTeam = TeamInfo(homeName.lowercase(), homeName.take(3).uppercase(), homeName, homeName, obj.str("home_logo"), null, null, obj.str("home_score") ?: "0", null, true),
@@ -516,88 +558,402 @@ class SupplementarySportsClient(
             }
         }
 
+        /**
+         * Parses live Boxerbook API v1 responses:
+         * - GET /v1/schedule -> { "events": [ { id, date, start_utc?, venue, city, country, broadcasts: [{platform, region}], bouts: [{ id, date, start_utc?, a: {name, record}, b: {name, record}, display: ["b","a"], division, scheduled_rounds, title_text, market? }] } ] }
+         * - GET /v1/results  -> { "bouts":  [ { id, event_id, date, a: {name, record}, b: {name, record}, display, winner, method, round, time, division, title_text } ] }
+         * Also remains backward compatible with legacy fighter_a/fighter_b fixtures.
+         */
         internal fun parseBoxerbookGames(root: JsonElement, isResults: Boolean): List<Game> {
+            val rootObj = root.asObj()
+            // Live Boxerbook /v1/results returns flat bouts[] linked by event_id — group them by fight card!
+            val rootResultsBouts = rootObj?.get("bouts").asArr()
+            if (isResults && rootObj?.get("events").asArr() == null && rootResultsBouts != null) {
+                return groupBoxerbookResultBouts(rootResultsBouts.mapNotNull { it.asObj() })
+            }
+
             val arr = extractArray(root, "events", "results", "bouts", "schedule", "data", "items")
             return arr.mapNotNull { elem ->
                 val obj = elem.asObj() ?: return@mapNotNull null
-                val id = obj.str("id") ?: obj.str("event_id") ?: obj.str("bout_id")
-                    ?: (obj.str("title") ?: obj.str("name") ?: return@mapNotNull null).hashCode().toString()
-                val title = obj.str("title") ?: obj.str("name") ?: obj.str("event_name")
-                val startRaw = obj.str("start_time") ?: obj.str("starts_at") ?: obj.str("start_utc")
-                    ?: obj.str("date") ?: obj.str("event_date")
-                val epoch = parseFlexibleTimestampMillis(startRaw)
-                val venue = obj.str("venue") ?: obj.str("location") ?: obj.str("city")
+                val rawEventId = obj.str("id") ?: obj.str("event_id") ?: obj.str("bout_id")
+                    ?: (obj.str("title") ?: obj.str("name") ?: obj.str("date") ?: return@mapNotNull null).hashCode().toString()
+                val cardTitle = obj.str("title") ?: obj.str("name") ?: obj.str("event_name")
+                val cardDate = obj.str("date") ?: obj.str("event_date")
+                val cardStartUtc = obj.str("start_utc") ?: obj.str("start_time") ?: obj.str("starts_at")
+                val venue = formatBoxerbookVenue(obj)
+                val broadcasts = extractBoxerbookBroadcasts(obj)
 
-                // Extract where_to_watch broadcast/streaming networks
-                val broadcasts = buildList {
-                    listOf("where_to_watch", "broadcasts", "broadcasters", "tv", "networks").forEach { key ->
-                        when (val f = obj[key]) {
-                            is JsonArray -> f.forEach { b ->
-                                (b as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
-                                b.asObj()?.let { bo ->
-                                    (bo.str("name") ?: bo.str("network") ?: bo.str("channel") ?: bo.str("platform"))?.let(::add)
-                                }
-                            }
-                            is JsonPrimitive -> f.contentOrNull?.split(",", "/", "|")
-                                ?.map { it.trim() }?.filter { it.isNotEmpty() }?.forEach(::add)
-                            else -> Unit
-                        }
-                    }
-                }.distinctBy { it.lowercase() }
-
-                // Parse nested bouts[] if this is a card/event object
+                // Parse nested bouts[] preserving richer metadata to pick the real Main Event
                 val boutsArr = obj["bouts"].asArr().orEmpty()
-                val parsedBouts = boutsArr.mapIndexedNotNull { idx, bElem ->
+                data class ParsedBoutCandidate(
+                    val bout: BoutInfo,
+                    val startUtc: String?,
+                    val hasMarket: Boolean,
+                    val hasBothRecords: Boolean,
+                    val rawDivision: String?,
+                    val origIndex: Int
+                )
+
+                val candidates = boutsArr.mapIndexedNotNull { idx, bElem ->
                     val bo = bElem.asObj() ?: return@mapIndexedNotNull null
-                    val red = bo.str("fighter_a") ?: bo.str("boxer_a") ?: bo.str("home_name")
-                        ?: bo["red"].asObj()?.str("name") ?: bo["boxer_a"].asObj()?.str("name") ?: bo.str("red_corner") ?: return@mapIndexedNotNull null
-                    val blue = bo.str("fighter_b") ?: bo.str("boxer_b") ?: bo.str("away_name")
-                        ?: bo["blue"].asObj()?.str("name") ?: bo["boxer_b"].asObj()?.str("name") ?: bo.str("blue_corner") ?: return@mapIndexedNotNull null
-                    BoutInfo(
-                        id = bo.str("id") ?: "${id}_$idx",
-                        redCorner = red,
-                        blueCorner = blue,
-                        redRecord = bo.str("fighter_a_record") ?: bo["boxer_a"].asObj()?.str("record"),
-                        blueRecord = bo.str("fighter_b_record") ?: bo["boxer_b"].asObj()?.str("record"),
-                        weightClass = bo.str("division") ?: bo.str("weight_class"),
-                        scheduledRounds = bo.str("rounds")?.toIntOrNull(),
-                        isTitleFight = bo.str("title_fight") == "true" || !bo.str("titles").isNullOrBlank(),
-                        cardSegment = if (idx == 0) "Main Event" else "Undercard",
-                        isEstimatedTime = idx > 0,
-                        result = if (isResults) (bo.str("method") ?: bo.str("result")) else null
+                    val pair = extractBoxerbookFighters(bo) ?: return@mapIndexedNotNull null
+                    val divRaw = bo.str("division") ?: bo.str("weight_class")
+                    val divLabel = formatBoxerbookDivision(divRaw)
+                    val rounds = bo.str("scheduled_rounds")?.toIntOrNull() ?: bo.str("rounds")?.toIntOrNull()
+                    val titleText = bo.str("title_text") ?: bo.str("titles")
+                    val isTitle = bo.str("title_fight") == "true" || !titleText.isNullOrBlank()
+                    val boutStartUtc = bo.str("start_utc") ?: bo.str("start_time") ?: bo.str("starts_at") ?: cardStartUtc
+                    val boutStartLabel = boutStartUtc?.let { parseFlexibleTimestampMillis(it) }?.let { ms ->
+                        Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+                            .format(DateTimeFormatter.ofPattern("h:mm a"))
+                    }
+                    val resultStr = if (isResults) formatBoxerbookResult(bo, pair.first, pair.second) else null
+
+                    ParsedBoutCandidate(
+                        bout = BoutInfo(
+                            id = bo.str("id") ?: "${rawEventId}_$idx",
+                            redCorner = pair.first,
+                            blueCorner = pair.second,
+                            redRecord = pair.third,
+                            blueRecord = pair.fourth,
+                            weightClass = listOfNotNull(divLabel, titleText).joinToString(" • ").ifBlank { null },
+                            scheduledRounds = rounds,
+                            isTitleFight = isTitle,
+                            cardSegment = "Undercard",
+                            startTimeLabel = boutStartLabel,
+                            isEstimatedTime = boutStartLabel == null,
+                            result = resultStr
+                        ),
+                        startUtc = boutStartUtc,
+                        hasMarket = bo["market"].asObj() != null,
+                        hasBothRecords = !pair.third.isNullOrBlank() && !pair.fourth.isNullOrBlank(),
+                        rawDivision = divRaw,
+                        origIndex = idx
                     )
                 }
 
-                // Determine fighter A vs B display names (handles flat bout objects too!)
-                val mainBout = parsedBouts.firstOrNull()
-                val redName = mainBout?.redCorner
-                    ?: obj.str("fighter_a") ?: obj.str("boxer_a") ?: obj["boxer_a"].asObj()?.str("name")
-                    ?: title?.substringBefore(" vs ", title.substringBefore(" v ", title)) ?: "TBD"
-                val blueName = mainBout?.blueCorner
-                    ?: obj.str("fighter_b") ?: obj.str("boxer_b") ?: obj["boxer_b"].asObj()?.str("name")
-                    ?: title?.substringAfter(" vs ", title.substringAfter(" v ", "TBD")) ?: "TBD"
-                val displayTitle = title?.takeIf { it.isNotBlank() } ?: "$redName vs $blueName"
-                val statusLabel = if (isResults) (obj.str("method") ?: obj.str("result") ?: "Final") else "Scheduled"
+                // Choose the headline Main Event (title fight -> odds market -> highest rounds -> records -> original order)
+                val rankedCandidates = candidates.sortedWith(
+                    compareByDescending<ParsedBoutCandidate> { it.bout.isTitleFight }
+                        .thenByDescending { it.hasMarket }
+                        .thenByDescending { it.bout.scheduledRounds ?: 0 }
+                        .thenByDescending { it.hasBothRecords }
+                        .thenBy { it.origIndex }
+                )
+                val orderedBouts = rankedCandidates.mapIndexed { idx, c ->
+                    c.bout.copy(
+                        cardSegment = when {
+                            idx == 0 -> "Main Event"
+                            idx < 4 -> "Main Card"
+                            else -> "Undercard"
+                        },
+                        isEstimatedTime = idx > 0 || c.bout.isEstimatedTime
+                    )
+                }
+                val mainCandidate = rankedCandidates.firstOrNull()
+                val mainBout = orderedBouts.firstOrNull()
+
+                // Fallback for flat single-bout objects
+                val flatPair = if (mainBout == null) extractBoxerbookFighters(obj) else null
+                val titlePair = if (mainBout == null && flatPair == null) splitVersusTitle(cardTitle) else null
+
+                val redName = mainBout?.redCorner ?: flatPair?.first ?: titlePair?.first
+                val blueName = mainBout?.blueCorner ?: flatPair?.second ?: titlePair?.second
+                if (redName.isNullOrBlank() || blueName.isNullOrBlank()) {
+                    // Never emit meaningless "TBD vs TBD" ghost cards
+                    return@mapNotNull null
+                }
+
+                val effectiveStartUtc = (mainCandidate?.startUtc ?: cardStartUtc)?.takeIf { !isDateOnlyString(it) }
+                val effectiveStartIso = effectiveStartUtc ?: cardDate
+                val epoch = effectiveStartUtc?.let { parseFlexibleTimestampMillis(it) }
+
+                val displayTitle = cardTitle?.takeIf { it.isNotBlank() } ?: "$redName vs $blueName"
+                val statusLabel = when {
+                    isResults -> mainBout?.result ?: formatBoxerbookResult(obj, redName, blueName) ?: "Final"
+                    effectiveStartUtc != null -> "Scheduled"
+                    else -> "Time TBA"
+                }
+                val shortLabel = when {
+                    isResults -> mainBout?.result?.substringBefore(" • ") ?: obj.str("method") ?: "Final"
+                    effectiveStartUtc != null -> "Scheduled"
+                    else -> "TBA"
+                }
+                val subtitle = formatBoxerbookDivision(mainCandidate?.rawDivision ?: obj.str("division")) ?: "Boxing"
 
                 Game(
-                    id = "boxerbook_$id",
+                    id = "boxerbook_$rawEventId",
                     league = League.BOXING,
-                    leagueSubtitle = obj.str("division") ?: "Boxing",
+                    leagueSubtitle = subtitle,
                     state = if (isResults) GameState.POST else GameState.PRE,
                     statusDetail = statusLabel,
-                    shortDetail = statusLabel,
-                    startTimeIso = startRaw,
+                    shortDetail = shortLabel,
+                    startTimeIso = effectiveStartIso,
                     startEpochMillis = epoch,
-                    awayTeam = TeamInfo(blueName.lowercase(), blueName.take(3).uppercase(), blueName, blueName, null, null, null, "0", mainBout?.blueRecord, false),
-                    homeTeam = TeamInfo(redName.lowercase(), redName.take(3).uppercase(), redName, redName, null, null, null, "0", mainBout?.redRecord, true),
+                    awayTeam = TeamInfo(
+                        id = blueName.lowercase(),
+                        abbreviation = fighterAbbrev(blueName),
+                        displayName = blueName,
+                        shortDisplayName = blueName,
+                        logoUrl = null,
+                        colorHex = null,
+                        alternateColorHex = null,
+                        score = "0",
+                        record = mainBout?.blueRecord ?: flatPair?.fourth,
+                        isHome = false
+                    ),
+                    homeTeam = TeamInfo(
+                        id = redName.lowercase(),
+                        abbreviation = fighterAbbrev(redName),
+                        displayName = redName,
+                        shortDisplayName = redName,
+                        logoUrl = null,
+                        colorHex = null,
+                        alternateColorHex = null,
+                        score = "0",
+                        record = mainBout?.redRecord ?: flatPair?.third,
+                        isHome = true
+                    ),
                     broadcasts = broadcasts,
                     venue = venue,
                     sourceProvider = "Boxerbook",
-                    isPpv = displayTitle.contains("PPV", ignoreCase = true) || mainBout?.isTitleFight == true,
+                    isPpv = displayTitle.contains("PPV", ignoreCase = true) ||
+                        mainBout?.isTitleFight == true ||
+                        broadcasts.any { it.contains("PPV", ignoreCase = true) || it.contains("Box Office", ignoreCase = true) },
                     eventTitle = displayTitle,
-                    bouts = parsedBouts
+                    bouts = orderedBouts
                 )
             }
+        }
+
+        private fun groupBoxerbookResultBouts(bouts: List<JsonObject>): List<Game> {
+            val byEvent = bouts.groupBy { bo ->
+                bo.str("event_id") ?: bo.str("date") ?: bo.str("id") ?: "unknown"
+            }
+            return byEvent.entries.mapNotNull { (eventKey, group) ->
+                val dateStr = group.firstNotNullOfOrNull { it.str("date") }
+                data class ResCand(
+                    val bout: BoutInfo,
+                    val hasBothRecords: Boolean,
+                    val rawDiv: String?,
+                    val winnerSide: String?,
+                    val origIndex: Int
+                )
+                val cands = group.mapIndexedNotNull { idx, bo ->
+                    val pair = extractBoxerbookFighters(bo) ?: return@mapIndexedNotNull null
+                    val divRaw = bo.str("division") ?: bo.str("weight_class")
+                    val titleText = bo.str("title_text") ?: bo.str("titles")
+                    val res = formatBoxerbookResult(bo, pair.first, pair.second)
+                    ResCand(
+                        bout = BoutInfo(
+                            id = bo.str("id") ?: "${eventKey}_$idx",
+                            redCorner = pair.first,
+                            blueCorner = pair.second,
+                            redRecord = pair.third,
+                            blueRecord = pair.fourth,
+                            weightClass = listOfNotNull(formatBoxerbookDivision(divRaw), titleText).joinToString(" • ").ifBlank { null },
+                            scheduledRounds = bo.str("scheduled_rounds")?.toIntOrNull(),
+                            isTitleFight = !titleText.isNullOrBlank(),
+                            cardSegment = "Undercard",
+                            isEstimatedTime = false,
+                            result = res
+                        ),
+                        hasBothRecords = !pair.third.isNullOrBlank() && !pair.fourth.isNullOrBlank(),
+                        rawDiv = divRaw,
+                        winnerSide = bo.str("winner")?.lowercase(),
+                        origIndex = idx
+                    )
+                }
+                val ranked = cands.sortedWith(
+                    compareByDescending<ResCand> { it.bout.isTitleFight }
+                        .thenByDescending { it.hasBothRecords }
+                        .thenByDescending { it.bout.scheduledRounds ?: 0 }
+                        .thenBy { it.origIndex }
+                )
+                val main = ranked.firstOrNull() ?: return@mapNotNull null
+                val ordered = ranked.mapIndexed { idx, c ->
+                    c.bout.copy(cardSegment = if (idx == 0) "Main Event" else "Undercard")
+                }
+                val mainBout = ordered.first()
+                val shortRes = mainBout.result?.substringBefore(" • ") ?: "Final"
+                val redWon = main.winnerSide == "a" || main.winnerSide == "red"
+                val blueWon = main.winnerSide == "b" || main.winnerSide == "blue"
+
+                Game(
+                    id = "boxerbook_$eventKey",
+                    league = League.BOXING,
+                    leagueSubtitle = formatBoxerbookDivision(main.rawDiv) ?: "Boxing",
+                    state = GameState.POST,
+                    statusDetail = mainBout.result ?: "Final",
+                    shortDetail = shortRes,
+                    startTimeIso = dateStr,
+                    startEpochMillis = null,
+                    awayTeam = TeamInfo(
+                        id = mainBout.blueCorner.lowercase(),
+                        abbreviation = fighterAbbrev(mainBout.blueCorner),
+                        displayName = mainBout.blueCorner,
+                        shortDisplayName = mainBout.blueCorner,
+                        logoUrl = null,
+                        colorHex = null,
+                        alternateColorHex = null,
+                        score = if (blueWon) "W" else if (redWon) "L" else "–",
+                        record = mainBout.blueRecord,
+                        isHome = false,
+                        isWinner = blueWon
+                    ),
+                    homeTeam = TeamInfo(
+                        id = mainBout.redCorner.lowercase(),
+                        abbreviation = fighterAbbrev(mainBout.redCorner),
+                        displayName = mainBout.redCorner,
+                        shortDisplayName = mainBout.redCorner,
+                        logoUrl = null,
+                        colorHex = null,
+                        alternateColorHex = null,
+                        score = if (redWon) "W" else if (blueWon) "L" else "–",
+                        record = mainBout.redRecord,
+                        isHome = true,
+                        isWinner = redWon
+                    ),
+                    broadcasts = emptyList(),
+                    venue = null,
+                    sourceProvider = "Boxerbook",
+                    isPpv = mainBout.isTitleFight,
+                    eventTitle = "${mainBout.redCorner} vs ${mainBout.blueCorner}",
+                    bouts = ordered
+                )
+            }
+        }
+
+        private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+        /**
+         * Extracts (headlineFighter, opponent, headlineRecord, opponentRecord) from either
+         * live Boxerbook v1 (`a`, `b`, `display`) or legacy (`fighter_a`/`boxer_a`) objects.
+         */
+        private fun extractBoxerbookFighters(obj: JsonObject): Quad<String, String, String?, String?>? {
+            val aObj = obj["a"].asObj() ?: obj["boxer_a"].asObj() ?: obj["red"].asObj()
+            val bObj = obj["b"].asObj() ?: obj["boxer_b"].asObj() ?: obj["blue"].asObj()
+            val aName = aObj?.str("name") ?: obj.str("fighter_a") ?: obj.str("boxer_a")
+                ?: obj.str("home_name") ?: obj.str("red_corner")
+            val bName = bObj?.str("name") ?: obj.str("fighter_b") ?: obj.str("boxer_b")
+                ?: obj.str("away_name") ?: obj.str("blue_corner")
+            if (aName.isNullOrBlank() || bName.isNullOrBlank()) return null
+
+            val aRec = aObj?.str("record") ?: obj.str("fighter_a_record") ?: obj.str("a_record")
+            val bRec = bObj?.str("record") ?: obj.str("fighter_b_record") ?: obj.str("b_record")
+
+            // Respect Boxerbook's display ordering (e.g. ["b", "a"] puts the A-side / favourite first)
+            val displayFirst = obj["display"].asArr()?.firstOrNull()
+                ?.let { (it as? JsonPrimitive)?.contentOrNull?.lowercase() }
+            return if (displayFirst == "b") {
+                Quad(bName, aName, bRec, aRec)
+            } else {
+                Quad(aName, bName, aRec, bRec)
+            }
+        }
+
+        private fun extractBoxerbookBroadcasts(obj: JsonObject): List<String> {
+            val regionOrder = mapOf("us" to 0, "worldwide" to 1, "global" to 1, "gb" to 2, "uk" to 2, "ca" to 3, "au" to 4)
+            val ranked = mutableListOf<Pair<Int, String>>()
+            listOf("broadcasts", "where_to_watch", "broadcasters", "tv", "networks").forEach { key ->
+                when (val f = obj[key]) {
+                    is JsonArray -> f.forEach { b ->
+                        (b as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                            ranked.add(5 to it)
+                        }
+                        b.asObj()?.let { bo ->
+                            val platform = bo.str("platform") ?: bo.str("name") ?: bo.str("network") ?: bo.str("channel")
+                            if (!platform.isNullOrBlank()) {
+                                val reg = bo.str("region")?.lowercase().orEmpty()
+                                ranked.add((regionOrder[reg] ?: 6) to platform)
+                            }
+                        }
+                    }
+                    is JsonPrimitive -> f.contentOrNull?.split(",", "/", "|")
+                        ?.map { it.trim() }?.filter { it.isNotEmpty() }?.forEach { ranked.add(5 to it) }
+                    else -> Unit
+                }
+            }
+            return ranked.sortedBy { it.first }.map { it.second }.distinctBy { it.lowercase() }
+        }
+
+        private fun formatBoxerbookVenue(obj: JsonObject): String? {
+            val venue = obj.str("venue")
+            val city = obj.str("city")?.let { raw ->
+                // Normalize occasional weird casing like "sAn Francisco"
+                if (raw.length > 2 && raw.any { it.isUpperCase() } && raw[0].isLowerCase()) {
+                    raw.split(" ").joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+                } else raw
+            }
+            val country = obj.str("country")
+            return listOfNotNull(venue, city, country.takeIf { it != "US" || venue == null })
+                .filter { it.isNotBlank() }
+                .joinToString(", ")
+                .ifBlank { null }
+        }
+
+        private fun formatBoxerbookResult(bo: JsonObject, first: String, second: String): String? {
+            val method = bo.str("method") ?: bo.str("result") ?: return null
+            val round = bo.str("round")
+            val time = bo.str("time")
+            val winnerSide = bo.str("winner")?.lowercase()
+            val winnerName = when (winnerSide) {
+                "a" -> first
+                "b" -> second
+                "draw" -> "Draw"
+                else -> null
+            }
+            return buildString {
+                append(method)
+                if (!round.isNullOrBlank() && round != "null") append(" R$round")
+                if (!time.isNullOrBlank() && time != "null") append(" $time")
+                if (!winnerName.isNullOrBlank()) append(" • $winnerName")
+            }
+        }
+
+        private fun formatBoxerbookDivision(code: String?): String? {
+            val c = code?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "other" } ?: return null
+            val isWomen = c.startsWith("w_")
+            val base = if (isWomen) c.removePrefix("w_") else c
+            val name = when (base) {
+                "hea", "heavy", "heavyweight" -> "Heavyweight"
+                "bri" -> "Bridgerweight"
+                "cru", "cw" -> "Cruiserweight"
+                "lhea" -> "Light Heavyweight"
+                "smid" -> "Super Middleweight"
+                "mid" -> "Middleweight"
+                "swel" -> "Super Welterweight"
+                "wel" -> "Welterweight"
+                "slig" -> "Super Lightweight"
+                "lig" -> "Lightweight"
+                "sfea" -> "Super Featherweight"
+                "fea" -> "Featherweight"
+                "sban" -> "Super Bantamweight"
+                "ban" -> "Bantamweight"
+                "sfly" -> "Super Flyweight"
+                "fly" -> "Flyweight"
+                "lfly" -> "Light Flyweight"
+                "min", "straw" -> "Strawweight"
+                "atom" -> "Atomweight"
+                else -> return code.replaceFirstChar { it.uppercase() }
+            }
+            return if (isWomen) "Women's $name" else name
+        }
+
+        private fun fighterAbbrev(name: String): String {
+            val parts = name.trim().split(' ').filter { it.isNotBlank() }
+            val last = parts.lastOrNull()?.replace(Regex("[^A-Za-z]"), "").orEmpty()
+            return if (last.length >= 3) last.take(3).uppercase() else name.take(3).uppercase()
+        }
+
+        private fun extractNestedName(obj: JsonObject, vararg keys: String): String? {
+            for (k in keys) {
+                obj.str(k)?.let { return it }
+                obj[k].asObj()?.let { nested ->
+                    (nested.str("name") ?: nested.str("display_name"))?.let { return it }
+                }
+            }
+            return null
         }
 
         private fun mapIckxLeague(sport: String, league: String): League? = when {

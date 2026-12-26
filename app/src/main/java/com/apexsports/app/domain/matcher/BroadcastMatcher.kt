@@ -107,14 +107,16 @@ object BroadcastMatcher {
 
     private val EVENT_MARKERS = setOf(
         "ppv", "ticket", "sunday", "pass", "league", "center", "ice",
-        "extra", "innings", "season", "event", "match", "live"
+        "extra", "innings", "season", "event", "match", "live",
+        "box", "boxing", "fight", "bout", "ring", "dazn", "main"
     )
 
     private val SPORTS_GROUP_KEYWORDS = listOf(
         "sport", "nfl", "nba", "mlb", "nhl", "mls", "epl", "premier",
         "soccer", "football", "ucl", "champions", "laliga", "la liga",
         "bundesliga", "serie a", "ligue 1", "espn", "fox sports", "ppv",
-        "league pass", "sunday ticket", "center ice", "extra innings", "live event"
+        "league pass", "sunday ticket", "center ice", "extra innings", "live event",
+        "boxing", "box office", "ufc", "mma", "combat", "fight", "dazn"
     )
 
     private val NOISE_GROUP_KEYWORDS = listOf(
@@ -226,7 +228,15 @@ object BroadcastMatcher {
         "bein sports" to listOf("bein sports", "bein sport", "bein"),
         "supersport" to listOf("supersport", "super sport"),
         "optus sport" to listOf("optus sport", "optus"),
-        "dazn" to listOf("dazn"),
+        "dazn" to listOf("dazn", "dazn ppv", "dazn 1"),
+        "dazn ppv" to listOf("dazn ppv", "dazn"),
+        "sky sports box office" to listOf("sky sports box office", "sky box office", "box office"),
+        "box office" to listOf("box office", "sky sports box office", "tnt sports box office"),
+        "tnt sports box office" to listOf("tnt sports box office", "bt sport box office", "box office"),
+        "showtime" to listOf("showtime", "showtime championship boxing"),
+        "top rank" to listOf("top rank", "espn plus", "espn"),
+        "probox" to listOf("probox", "probox tv"),
+        "triller" to listOf("triller", "trillertv", "fite"),
         "viaplay" to listOf("viaplay"),
         "canal+" to listOf("canal plus", "canal+"),
         "stan sport" to listOf("stan sport"),
@@ -453,9 +463,16 @@ object BroadcastMatcher {
     ) {
         val awayTerms = extractTeamTerms(game.awayTeam.displayName, game.awayTeam.shortDisplayName, game.awayTeam.abbreviation)
         val homeTerms = extractTeamTerms(game.homeTeam.displayName, game.homeTeam.shortDisplayName, game.homeTeam.abbreviation)
-        if (awayTerms.isEmpty() && homeTerms.isEmpty()) return
+        val undercardPairs = if (game.league.isCombat && game.bouts.size > 1) {
+            game.bouts.drop(1).map { b ->
+                extractFighterLastName(b.redCorner) to extractFighterLastName(b.blueCorner)
+            }.filter { it.first != null && it.second != null }
+        } else emptyList()
+        val undercardTokens = undercardPairs.flatMap { listOfNotNull(it.first, it.second) }.toSet()
 
-        val allTeamTokens = awayTerms + homeTerms
+        if (awayTerms.isEmpty() && homeTerms.isEmpty() && undercardTokens.isEmpty()) return
+
+        val allTeamTokens = awayTerms + homeTerms + undercardTokens
         val pool = index.candidatesFor(allTeamTokens)
         val leagueToken = game.league.id.lowercase()
 
@@ -464,13 +481,19 @@ object BroadcastMatcher {
             val tokenSet = item.tokens.toSet()
             val hasAway = awayTerms.any { it in tokenSet || item.normalizedName.contains(it) }
             val hasHome = homeTerms.any { it in tokenSet || item.normalizedName.contains(it) }
+            val hasUndercardPair = undercardPairs.any { (r, b) ->
+                r != null && b != null &&
+                    (r in tokenSet || item.normalizedName.contains(r)) &&
+                    (b in tokenSet || item.normalizedName.contains(b))
+            }
             val hasLeagueOrEvent = leagueToken in tokenSet ||
                 item.channel.groupTitle.lowercase().contains(leagueToken) ||
                 EVENT_MARKERS.any { it in tokenSet }
 
             val baseScore = when {
-                hasAway && hasHome -> 104 // Strongest possible dedicated game feed!
-                (hasAway || hasHome) && hasLeagueOrEvent -> 88
+                hasAway && hasHome -> 114 // Strongest possible dedicated game / main-event fight feed!
+                hasUndercardPair -> 106
+                (hasAway || hasHome) && hasLeagueOrEvent -> 90
                 else -> 0
             }
             if (baseScore == 0) continue
@@ -478,11 +501,16 @@ object BroadcastMatcher {
             recordIfBetter(
                 out,
                 item,
-                "${game.awayTeam.abbreviation} @ ${game.homeTeam.abbreviation}",
+                if (game.league.isCombat) game.displayMatchup else "${game.awayTeam.abbreviation} @ ${game.homeTeam.abbreviation}",
                 adjusted,
-                "Event feed"
+                if (hasUndercardPair && !(hasAway && hasHome)) "Undercard feed" else "Event feed"
             )
         }
+    }
+
+    private fun extractFighterLastName(fullName: String): String? {
+        val parts = normalize(fullName).split(' ').filter { it.length >= 4 && it !in SHORT_AMBIGUOUS_NETWORKS }
+        return parts.lastOrNull()
     }
 
     private fun extractTeamTerms(displayName: String, shortName: String, abbrev: String): Set<String> {
@@ -847,7 +875,7 @@ object BroadcastMatcher {
     }
 
     private fun isSeparatorChar(ch: Char): Boolean =
-        ch == ':' || ch == '|' || ch == '-' || ch == 'â€“' || ch == 'â€”' || ch == '/'
+        ch == ':' || ch == '|' || ch == '-' || ch == '–' || ch == '—' || ch == '/'
 
     fun extractQualityTag(raw: String): String? {
         if (raw.isEmpty()) return null

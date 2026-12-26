@@ -1,8 +1,8 @@
 {
-  "versionCode": 17,
-  "versionName": "1.6.1",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.6.1.apk",
-  "sha256": "0cef9f94c2fd36c36bb1c00b7b8ce24f923bcb79f069ce3c41f40fdf73ce53ac",
-  "releaseNotes": "Ultra-compact slim Event Cards (~72dp tall — see 4–5 games at once! Shows just teams, scores, LIVE/FINAL/time, and Watch/Replay pill; odds, TV networks, records & stats move inside the Event Page & pop-up). Fixed Benny's Matches header clipping on narrow phones. Featured Event Carousel now rotates every 5.5s through live games (and top upcoming games when fewer than 2 are live).",
+  "versionCode": 18,
+  "versionName": "1.6.2",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.6.2.apk",
+  "sha256": "c214c1e559bff321198aec64627cf7bbb29babc64c840ad39050c7deab6e9bf5",
+  "releaseNotes": "Fixed Boxing showing TBD vs TBD & missing start times across Mobile and TV. Updated Boxerbook v1 parser for live schedule (events[].bouts[].a/b, display order, scheduled_rounds, title_text, broadcasts[].platform) and flat results grouped by event_id, normalized minute-precision UTC start times (e.g. 2027-01-10T03:00Z), fixed date-only cards showing fake shifted times, improved boxing/undercard/DAZN BroadcastMatcher ranking, and added full Fight Card breakdown on Event Detail & fighter names in Matchup sheet.",
   "minAndroidSdk": 26
 }

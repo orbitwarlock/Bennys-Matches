@@ -1,8 +1,8 @@
 {
-  "versionCode": 17,
-  "versionName": "1.6.1",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.6.1.apk",
-  "sha256": "25d95f55de5af77ed817d7b7b1c1dfe9ec756c657918aaacdf42645e0c127153",
-  "releaseNotes": "Synchronized v1.6.1 build matching mobile compact GameCard & rotating Featured Event Carousel improvements.",
+  "versionCode": 18,
+  "versionName": "1.6.2",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.6.2.apk",
+  "sha256": "cd2f4fb4923d699459b603b73e8e62afce5e795ceea51f23c3bf2ea3dfb33c93",
+  "releaseNotes": "Fixed Boxing showing TBD vs TBD & missing start times on Android TV. Updated Boxerbook v1 live schedule/results parsing, minute-precision UTC start time & date-only TBA formatting, ICKX boxing broadcast enrichment, improved boxing/undercard/DAZN BroadcastMatcher ranking, and full fighter names + VS/result display inside the TV Matchup dialog.",
   "minAndroidSdk": 26
 }

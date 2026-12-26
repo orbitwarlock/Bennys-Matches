@@ -132,4 +132,153 @@ class SupplementaryProvidersTest {
         val resultGames = SupplementarySportsClient.parseBoxerbookGames(root, isResults = true)
         assertEquals(GameState.POST, resultGames.single().state)
     }
+
+    @Test
+    fun parsesLiveBoxerbookV1ScheduleSchemaWithDisplayOrderAndStartUtc() {
+        val liveScheduleJson = """
+            {
+              "events": [
+                {
+                  "id": 11954,
+                  "date": "2027-01-09",
+                  "start_utc": "2027-01-10T03:00Z",
+                  "venue": null,
+                  "city": "San Juan",
+                  "country": "PR",
+                  "broadcasts": [
+                    { "platform": "BOXING RAISE", "region": "JP", "url": null },
+                    { "platform": "DAZN", "region": "worldwide", "url": null },
+                    { "platform": "TNT Sports", "region": "US", "url": null },
+                    { "platform": "truTV", "region": "US", "url": null }
+                  ],
+                  "bouts": [
+                    {
+                      "id": 200001,
+                      "date": "2027-01-09",
+                      "a": { "name": "Opener One", "record": null },
+                      "b": { "name": "Opener Two", "record": null },
+                      "display": ["a", "b"],
+                      "division": "other",
+                      "scheduled_rounds": 4,
+                      "title_text": null
+                    },
+                    {
+                      "id": 193262,
+                      "date": "2027-01-09",
+                      "start_utc": "2027-01-10T03:00Z",
+                      "a": { "id": 30057, "name": "Skye Falzon", "record": "5-0-0" },
+                      "b": { "id": 12343, "name": "Amanda Serrano", "record": "54-4-1" },
+                      "display": ["b", "a"],
+                      "division": "w_fea",
+                      "scheduled_rounds": 12,
+                      "title_text": "WBA and WBO women's featherweight titles",
+                      "market": { "favourite": "b", "p_a": 0.0756 }
+                    }
+                  ]
+                },
+                {
+                  "id": 23879,
+                  "date": "2026-12-27",
+                  "venue": null,
+                  "city": "Lusaka",
+                  "country": null,
+                  "broadcasts": [],
+                  "bouts": [
+                    {
+                      "id": 210161,
+                      "date": "2026-12-27",
+                      "a": { "name": "Hassan Tiamiyu", "record": null },
+                      "b": { "name": "Jacques Tshikubu Muvuud", "record": null },
+                      "display": ["a", "b"],
+                      "division": "other",
+                      "scheduled_rounds": null,
+                      "title_text": null
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val root = NetworkModule.json.parseToJsonElement(liveScheduleJson)
+        val games = SupplementarySportsClient.parseBoxerbookGames(root, isResults = false)
+        assertEquals(2, games.size)
+
+        // Timed title card: main event promoted over 4R opener, display=["b","a"] puts Amanda Serrano first!
+        val serranoCard = games.first { it.id == "boxerbook_11954" }
+        assertEquals("Amanda Serrano", serranoCard.homeTeam.displayName)
+        assertEquals("Skye Falzon", serranoCard.awayTeam.displayName)
+        assertEquals("54-4-1", serranoCard.homeTeam.record)
+        assertEquals("5-0-0", serranoCard.awayTeam.record)
+        assertEquals("Women's Featherweight", serranoCard.leagueSubtitle)
+        assertEquals("2027-01-10T03:00:00Z", Instant.ofEpochMilli(serranoCard.startEpochMillis!!).toString())
+        assertEquals(listOf("TNT Sports", "truTV", "DAZN", "BOXING RAISE"), serranoCard.broadcasts)
+        assertEquals("Main Event", serranoCard.bouts.first().cardSegment)
+        assertTrue(serranoCard.bouts.first().isTitleFight)
+
+        // Date-only card: never creates fake midnight-UTC time or "TBD vs TBD"
+        val dateOnlyCard = games.first { it.id == "boxerbook_23879" }
+        assertEquals("Hassan Tiamiyu", dateOnlyCard.homeTeam.displayName)
+        assertEquals("Jacques Tshikubu Muvuud", dateOnlyCard.awayTeam.displayName)
+        assertNull(dateOnlyCard.startEpochMillis)
+        assertEquals("2026-12-27", dateOnlyCard.startTimeIso)
+        assertTrue(dateOnlyCard.formattedLocalStartTime().contains("Dec 27"))
+    }
+
+    @Test
+    fun groupsLiveBoxerbookV1FlatResultsByEventId() {
+        val resultsJson = """
+            {
+              "bouts": [
+                {
+                  "id": 194105,
+                  "event_id": 12895,
+                  "date": "2026-12-24",
+                  "a": { "name": "Cédric Doumbé", "record": "1-0-0" },
+                  "b": { "name": "Jake Paul", "record": "12-2-0" },
+                  "display": ["b", "a"],
+                  "winner": "a",
+                  "method": "KO",
+                  "round": 6,
+                  "time": "2:59",
+                  "division": "hea",
+                  "title_text": "Title"
+                },
+                {
+                  "id": 194106,
+                  "event_id": 12895,
+                  "date": "2026-12-24",
+                  "a": { "name": "Under One", "record": null },
+                  "b": { "name": "Under Two", "record": null },
+                  "display": ["a", "b"],
+                  "winner": "b",
+                  "method": "UD",
+                  "round": null,
+                  "time": null,
+                  "division": "wel",
+                  "title_text": null
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val root = NetworkModule.json.parseToJsonElement(resultsJson)
+        val games = SupplementarySportsClient.parseBoxerbookGames(root, isResults = true)
+        assertEquals(1, games.size)
+        val g = games.single()
+        assertEquals("boxerbook_12895", g.id)
+        assertEquals(GameState.POST, g.state)
+        assertEquals(2, g.bouts.size)
+        assertEquals("Jake Paul", g.homeTeam.displayName)
+        assertEquals("Cédric Doumbé", g.awayTeam.displayName)
+        assertTrue(g.statusDetail.contains("KO R6 2:59"))
+        assertNull(g.startEpochMillis)
+    }
+
+    @Test
+    fun parsesMinutePrecisionUtcTimestamp() {
+        val ms = SupplementarySportsClient.parseFlexibleTimestampMillis("2027-01-10T03:00Z")
+        assertNotNull(ms)
+        assertEquals("2027-01-10T03:00:00Z", Instant.ofEpochMilli(ms!!).toString())
+    }
 }
