@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsScore
@@ -67,6 +68,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -625,6 +627,26 @@ fun ScoresScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        // Featured Hero Live Match Card at top of Home
+                        val heroLive = if (!isMyTeamsTab && !state.isSearchActive && statusFilter in setOf(HomeStatusFilter.ALL, HomeStatusFilter.LIVE)) {
+                            favoriteGames.firstOrNull { it.isLive } ?: liveGames.firstOrNull()
+                        } else null
+                        if (heroLive != null) {
+                            item(key = "home_hero_${heroLive.compositeKey}") {
+                                val heroMatches = state.matchedByGameId[heroLive.id].orEmpty()
+                                val heroHideScore = state.spoilerSettings.hideAllLiveScores ||
+                                    (state.spoilerSettings.hideFavoriteLiveScores && heroLive.hasFavoriteTeam(state.favoriteTeamKeys))
+                                HomeHeroLiveCard(
+                                    game = heroLive,
+                                    isFavorite = heroLive.hasFavoriteTeam(state.favoriteTeamKeys),
+                                    matchCount = heroMatches.size,
+                                    hideScore = heroHideScore,
+                                    onWatch = { viewModel.openGameSheet(heroLive) },
+                                    onOpenDetail = { eventDetailGame = heroLive }
+                                )
+                            }
+                        }
+
                         if (!state.groupByStatus) {
                             stickyHeader(key = "header_day") {
                                 SectionHeader(
@@ -774,6 +796,131 @@ fun ScoresScreen(
                 onNavigateToSettings()
             }
         )
+    }
+}
+
+@Composable
+private fun HomeHeroLiveCard(
+    game: Game,
+    isFavorite: Boolean,
+    matchCount: Int,
+    hideScore: Boolean,
+    onWatch: () -> Unit,
+    onOpenDetail: () -> Unit
+) {
+    val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF1A3A5C))
+    val homeTint = com.apexsports.app.ui.theme.parseHexColor(game.homeTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF14422E))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(ApexColors.CardSurface)
+            .background(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    0.0f to awayTint.copy(alpha = 0.50f),
+                    0.5f to androidx.compose.ui.graphics.Color.Transparent,
+                    1.0f to homeTint.copy(alpha = 0.50f)
+                )
+            )
+            .border(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenDetail)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PulsingLiveDot(size = 6.dp)
+                Text(
+                    text = game.shortDetail.ifBlank { "LIVE" },
+                    style = com.apexsports.app.ui.theme.TabularTextStyles.clock,
+                    color = androidx.compose.ui.graphics.Color(0xFFFF7B72),
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            Text(
+                text = buildString {
+                    append(game.leagueSubtitle ?: game.league.label)
+                    if (isFavorite) append(" • ★ Following")
+                },
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ApexColors.TextSecondary
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                com.apexsports.app.ui.components.TeamLogo(game.awayTeam.logoUrl, game.awayTeam.abbreviation, game.awayTeam.colorHex, size = 38.dp)
+                Column {
+                    Text(game.awayTeam.shortDisplayName, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    game.awayTeam.record?.let { Text(it, style = com.apexsports.app.ui.theme.TabularTextStyles.record, color = ApexColors.TextSecondary) }
+                }
+            }
+            Text(
+                text = if (hideScore) "– : –" else "${game.awayTeam.score} – ${game.homeTeam.score}",
+                style = com.apexsports.app.ui.theme.TabularTextStyles.scoreLarge,
+                fontSize = 24.sp,
+                color = ApexColors.TextPrimary,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+            ) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(game.homeTeam.shortDisplayName, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    game.homeTeam.record?.let { Text(it, style = com.apexsports.app.ui.theme.TabularTextStyles.record, color = ApexColors.TextSecondary) }
+                }
+                com.apexsports.app.ui.components.TeamLogo(game.homeTeam.logoUrl, game.homeTeam.abbreviation, game.homeTeam.colorHex, size = 38.dp)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = buildString {
+                    if (game.broadcasts.isNotEmpty()) append(game.broadcasts.take(2).joinToString(" • "))
+                    if (matchCount > 0) {
+                        if (isNotEmpty()) append(" • ")
+                        append("$matchCount feeds ready")
+                    }
+                }.ifBlank { "Tap for stats & streams" },
+                fontSize = 11.5.sp,
+                color = ApexColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ApexColors.PrimaryCta)
+                    .clickable(onClick = onWatch)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = ApexColors.OnPrimaryCta, modifier = Modifier.size(16.dp))
+                Text("Watch Live", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.OnPrimaryCta)
+            }
+        }
     }
 }
 

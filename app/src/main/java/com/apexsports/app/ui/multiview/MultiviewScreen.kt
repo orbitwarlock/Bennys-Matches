@@ -1,10 +1,14 @@
 package com.apexsports.app.ui.multiview
 
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -331,9 +335,19 @@ fun MultiviewScreen(
 
     DisposableEffect(Unit) {
         val activity = context as? android.app.Activity
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val window = activity?.window
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val insetsController = if (!BuildConfig.IS_TV && window != null) {
+            WindowCompat.getInsetsController(window, window.decorView).also {
+                it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                it.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        } else null
         onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            activity?.requestedOrientation = originalOrientation
             players.values.forEach { runCatching { it.release() } }
             players.clear()
             trackSelectors.clear()
@@ -358,19 +372,22 @@ fun MultiviewScreen(
 
     val gamesById = remember(liveGames) { liveGames.associateBy { it.id } }
     val overConnectionLimit = maxProviderConnections != null && slots.size > maxProviderConnections
+    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsTick by remember { mutableStateOf(0) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .safeDrawingPadding()
-    ) {
-        // Top toolbar with crisp D-pad focus highlights
+    LaunchedEffect(BuildConfig.IS_TV, controlsVisible, controlsTick, slots.size, pickingSlotIndex, slotActionIndex) {
+        if (!BuildConfig.IS_TV && controlsVisible && slots.isNotEmpty() && pickingSlotIndex == null && slotActionIndex == null) {
+            delay(4_500L)
+            controlsVisible = false
+        }
+    }
+
+    val multiviewToolbar: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0E1015))
-                .border(0.5.dp, Color.White.copy(alpha = 0.08f))
+                .background(if (BuildConfig.IS_TV) Color(0xFF0E1015) else Color(0xCC06120E))
+                .border(0.5.dp, Color.White.copy(alpha = 0.12f))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -386,11 +403,12 @@ fun MultiviewScreen(
                 Text(
                     text = statusBanner
                         ?: if (overConnectionLimit) "Exceeds provider limit ($maxProviderConnections conn.)"
-                        else "OK selects audio • OK again for Menu / Fullscreen / Audio Only",
+                        else if (BuildConfig.IS_TV) "OK selects audio • OK again for Menu / Fullscreen / Audio Only"
+                        else "Tap tile for audio • Tap again for menu",
                     color = when {
                         statusBanner != null -> Color(0xFF34D399)
                         overConnectionLimit -> Color(0xFFFFD60A)
-                        else -> Color(0xFF8E8E93)
+                        else -> Color(0xFFB5C4BD)
                     },
                     fontSize = 10.5.sp,
                     maxLines = 1,
@@ -402,26 +420,41 @@ fun MultiviewScreen(
                 val next = all[(all.indexOf(layout) + 1) % all.size]
                 layout = next
                 onLayoutChanged(next)
+                controlsTick++
             }
             if (slots.size < 4) {
-                MvFocusPill(icon = Icons.Rounded.Add, label = "Add Stream", emphasized = true) {
+                MvFocusPill(icon = Icons.Rounded.Add, label = "Add", emphasized = true) {
                     pickerTabIsLive = liveGames.isNotEmpty()
                     pickingSlotIndex = -1
+                    controlsTick++
                 }
             }
         }
+    }
 
-        // Video Grid (landscape-aware AUTO layout so 2 streams sit SIDE_BY_SIDE on TV!)
-        val borderDp = if (layout == MultiviewLayout.GRID_BORDERLESS) 0.dp else 2.dp
-        val effectiveLayout = if (layout == MultiviewLayout.AUTO) {
-            when {
-                slots.size <= 1 -> MultiviewLayout.SIDE_BY_SIDE
-                slots.size == 2 -> if (isLandscape) MultiviewLayout.SIDE_BY_SIDE else MultiviewLayout.STACKED
-                else -> MultiviewLayout.GRID_BORDERED
+    // 100% edge-to-edge container on mobile; docked toolbar on TV
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .then(if (BuildConfig.IS_TV) Modifier.safeDrawingPadding() else Modifier)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (BuildConfig.IS_TV) {
+                multiviewToolbar()
             }
-        } else layout
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Video Grid (landscape-aware AUTO layout so 2 streams sit SIDE_BY_SIDE!)
+            val borderDp = if (layout == MultiviewLayout.GRID_BORDERLESS) 0.dp else 2.dp
+            val effectiveLayout = if (layout == MultiviewLayout.AUTO) {
+                when {
+                    slots.size <= 1 -> MultiviewLayout.SIDE_BY_SIDE
+                    slots.size == 2 -> if (isLandscape) MultiviewLayout.SIDE_BY_SIDE else MultiviewLayout.STACKED
+                    else -> MultiviewLayout.GRID_BORDERED
+                }
+            } else layout
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 slots.isEmpty() -> {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -813,6 +846,35 @@ fun MultiviewScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+        }
+
+        // Mobile floating auto-hiding toolbar overlay (keeps 100% of phone screen edge-to-edge video!)
+        if (!BuildConfig.IS_TV) {
+            if (controlsVisible || slots.isEmpty()) {
+                Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+                    multiviewToolbar()
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                        .clickable {
+                            controlsVisible = true
+                            controlsTick++
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.GridView, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text("Controls", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }

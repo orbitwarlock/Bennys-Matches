@@ -620,39 +620,46 @@ fun TvSettingsScreen(
                                     })
                                 )
                             }
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                AppThemeOption.entries.forEach { opt ->
-                                    val pal = ApexPalettes.forOption(opt)
-                                    var focused by remember { mutableStateOf(false) }
-                                    val isActive = opt == theme
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(pal.background)
-                                            .border(
-                                                width = if (focused) 2.5.dp else if (isActive) 1.5.dp else 1.dp,
-                                                color = if (focused) Color.White else if (isActive) ApexColors.PrimaryCta else pal.hairlineBorder,
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            .tvFocusableClick(
-                                                onClick = { scope.launch { container.settingsRepository.setAppTheme(opt) } },
-                                                onFocusedChange = { focused = it }
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 11.dp),
-                                        contentAlignment = Alignment.Center
+                                AppThemeOption.entries.chunked(6).forEach { rowOpts ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = (if (isActive) "★ " else "") + opt.label.substringBefore(" "),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = pal.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        rowOpts.forEach { opt ->
+                                            val pal = ApexPalettes.forOption(opt)
+                                            var focused by remember { mutableStateOf(false) }
+                                            val isActive = opt == theme
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(pal.background)
+                                                    .border(
+                                                        width = if (focused) 2.5.dp else if (isActive) 1.5.dp else 1.dp,
+                                                        color = if (focused) Color.White else if (isActive) ApexColors.PrimaryCta else pal.hairlineBorder,
+                                                        shape = RoundedCornerShape(10.dp)
+                                                    )
+                                                    .tvFocusableClick(
+                                                        onClick = { scope.launch { container.settingsRepository.setAppTheme(opt) } },
+                                                        onFocusedChange = { focused = it }
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = (if (isActive) "★ " else "") + opt.label.substringBefore(" "),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = pal.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

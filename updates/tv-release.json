@@ -1,8 +1,8 @@
 {
-  "versionCode": 11,
-  "versionName": "1.2.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.2.0.apk",
-  "sha256": "6e1d6264f19e8482449d07b3a6098fbbc1c38c77e13995602d36409045f0b928",
-  "releaseNotes": "Synchronized v1.2.0 release with enriched ESPN summary & standings parser (zero extra API calls) plus shared StreamHealthProber and WireGuard config support.",
+  "versionCode": 12,
+  "versionName": "1.3.0",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.3.0.apk",
+  "sha256": "568985bf194a5d422803bd9994b89ee72c2a9208c3c70384dae0bacbd6aa4220",
+  "releaseNotes": "5 new color themes (12 total — Obsidian Emerald, Fight Night, Arctic Ice, Gold Rush, Mint Carbon) displayed in a balanced 2×6 D-pad theme grid on TV Settings.",
   "minAndroidSdk": 26
 }

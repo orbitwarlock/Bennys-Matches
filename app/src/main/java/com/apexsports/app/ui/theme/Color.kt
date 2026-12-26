@@ -171,10 +171,120 @@ object ApexPalettes {
         swatchPreview = Color(0xFFFFFFFF)
     )
 
+    val MatchdayObsidian = ApexThemePalette(
+        isLight = false,
+        background = Color(0xFF06120E),
+        cardSurface = Color(0xFF0E2119),
+        secondarySurface = Color(0xFF153025),
+        tertiarySurface = Color(0xFF1E4234),
+        hairlineBorder = Color(0xFF1C3A2E),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFF9EBBA9),
+        textTertiary = Color(0xFF698A77),
+        liveRed = Color(0xFFFF3B30),
+        liveRedSoft = Color(0x33FF3B30),
+        accentBlue = Color(0xFFF6DC90),
+        successGreen = Color(0xFF34D399),
+        successGreenSoft = Color(0x2E34D399),
+        warningAmber = Color(0xFFF6DC90),
+        swatchPreview = Color(0xFF0E2119),
+        primaryCta = Color(0xFFF6DC90),
+        onPrimaryCta = Color(0xFF082419)
+    )
+
+    val CrimsonArena = ApexThemePalette(
+        isLight = false,
+        background = Color(0xFF140709),
+        cardSurface = Color(0xFF240D11),
+        secondarySurface = Color(0xFF35141A),
+        tertiarySurface = Color(0xFF471C24),
+        hairlineBorder = Color(0xFF441921),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFD9B4B9),
+        textTertiary = Color(0xFFA2767C),
+        liveRed = Color(0xFFFF453A),
+        liveRedSoft = Color(0x36FF453A),
+        accentBlue = Color(0xFFFFD166),
+        successGreen = Color(0xFF4ADE80),
+        successGreenSoft = Color(0x2A4ADE80),
+        warningAmber = Color(0xFFFFD166),
+        swatchPreview = Color(0xFF240D11),
+        primaryCta = Color(0xFFFFD166),
+        onPrimaryCta = Color(0xFF210A0E)
+    )
+
+    val ArcticNight = ApexThemePalette(
+        isLight = false,
+        background = Color(0xFF071320),
+        cardSurface = Color(0xFF0F2238),
+        secondarySurface = Color(0xFF17314F),
+        tertiarySurface = Color(0xFF21426A),
+        hairlineBorder = Color(0xFF213F63),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFAECAE6),
+        textTertiary = Color(0xFF7496B8),
+        liveRed = Color(0xFFFF453A),
+        liveRedSoft = Color(0x33FF453A),
+        accentBlue = Color(0xFF7DD3FC),
+        successGreen = Color(0xFF34D399),
+        successGreenSoft = Color(0x2A34D399),
+        warningAmber = Color(0xFFFDE047),
+        swatchPreview = Color(0xFF0F2238),
+        primaryCta = Color(0xFF7DD3FC),
+        onPrimaryCta = Color(0xFF061A2B)
+    )
+
+    val ChampionshipGold = ApexThemePalette(
+        isLight = false,
+        background = Color(0xFF100E09),
+        cardSurface = Color(0xFF1C1911),
+        secondarySurface = Color(0xFF2A2519),
+        tertiarySurface = Color(0xFF393221),
+        hairlineBorder = Color(0xFF3B331F),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFD6C9A5),
+        textTertiary = Color(0xFF9C8F6D),
+        liveRed = Color(0xFFFF453A),
+        liveRedSoft = Color(0x33FF453A),
+        accentBlue = Color(0xFFF8CF58),
+        successGreen = Color(0xFF4ADE80),
+        successGreenSoft = Color(0x284ADE80),
+        warningAmber = Color(0xFFF8CF58),
+        swatchPreview = Color(0xFF1C1911),
+        primaryCta = Color(0xFFF8CF58),
+        onPrimaryCta = Color(0xFF1C1606)
+    )
+
+    val MintCarbon = ApexThemePalette(
+        isLight = false,
+        background = Color(0xFF090E10),
+        cardSurface = Color(0xFF121C1F),
+        secondarySurface = Color(0xFF1B2A2F),
+        tertiarySurface = Color(0xFF253940),
+        hairlineBorder = Color(0xFF20353B),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFFA7C4C8),
+        textTertiary = Color(0xFF6B8A8F),
+        liveRed = Color(0xFFFF453A),
+        liveRedSoft = Color(0x33FF453A),
+        accentBlue = Color(0xFF34F5C5),
+        successGreen = Color(0xFF34F5C5),
+        successGreenSoft = Color(0x2834F5C5),
+        warningAmber = Color(0xFFFDE047),
+        swatchPreview = Color(0xFF121C1F),
+        primaryCta = Color(0xFF34F5C5),
+        onPrimaryCta = Color(0xFF05241D)
+    )
+
     fun forOption(option: AppThemeOption): ApexThemePalette = when (option) {
         AppThemeOption.MIDNIGHT -> Midnight
+        AppThemeOption.MATCHDAY_OBSIDIAN -> MatchdayObsidian
         AppThemeOption.PITCH_EMERALD -> PitchEmerald
+        AppThemeOption.CRIMSON_ARENA -> CrimsonArena
+        AppThemeOption.ARCTIC_NIGHT -> ArcticNight
         AppThemeOption.COBALT -> Cobalt
+        AppThemeOption.CHAMPIONSHIP_GOLD -> ChampionshipGold
+        AppThemeOption.MINT_CARBON -> MintCarbon
         AppThemeOption.CORAL -> Coral
         AppThemeOption.TEAL -> Teal
         AppThemeOption.VIOLET -> Violet

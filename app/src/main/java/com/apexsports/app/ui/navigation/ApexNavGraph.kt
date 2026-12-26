@@ -157,8 +157,10 @@ fun ApexNavGraph(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ApexColors.TrueBlack.copy(alpha = 0.96f))
+                        .background(ApexColors.TrueBlack.copy(alpha = 0.94f))
                         .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     playbackState.currentChannel?.let { activeChannel ->
                         MiniNowPlayingBar(
@@ -347,12 +349,11 @@ private fun MiniNowPlayingBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(ApexColors.CardSurface)
-            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
+            .border(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
             .clickable(onClick = onExpand)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         PulsingLiveDot(size = 5.dp)
@@ -397,54 +398,47 @@ private fun ApexBottomBar(
     currentRoute: String?,
     onSelect: (TopDestination) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(thickness = 0.5.dp, color = ApexColors.HairlineBorder)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(66.dp)
-                .background(ApexColors.TrueBlack.copy(alpha = 0.96f))
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            TopDestination.entries.forEach { destination ->
-                val selected = currentRoute == destination.route
-                val tint = if (selected) ApexColors.PrimaryCta else ApexColors.TextSecondary
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() }
-                        ) { onSelect(destination) }
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (selected) ApexColors.PrimaryCta.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = destination.icon,
-                            contentDescription = destination.label,
-                            tint = tint,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = destination.label,
-                        fontSize = 10.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = tint,
-                        maxLines = 1
-                    )
-                }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clip(RoundedCornerShape(30.dp))
+            .background(ApexColors.CardSurface)
+            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(30.dp))
+            .padding(horizontal = 5.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        TopDestination.entries.forEach { destination ->
+            val selected = currentRoute == destination.route
+            val tint = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextSecondary
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(25.dp))
+                    .background(if (selected) ApexColors.PrimaryCta else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { onSelect(destination) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = destination.icon,
+                    contentDescription = destination.label,
+                    tint = tint,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = destination.label,
+                    fontSize = 9.5.sp,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                    color = tint,
+                    maxLines = 1
+                )
             }
         }
     }
