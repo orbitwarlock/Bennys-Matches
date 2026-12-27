@@ -84,7 +84,12 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        val threshold = if (BuildConfig.IS_TV) {
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        } else {
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        }
+        if (level >= threshold) {
             runCatching { Coil.imageLoader(this).memoryCache?.clear() }
         }
     }

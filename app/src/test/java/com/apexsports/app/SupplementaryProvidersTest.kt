@@ -281,4 +281,46 @@ class SupplementaryProvidersTest {
         assertNotNull(ms)
         assertEquals("2027-01-10T03:00:00Z", Instant.ofEpochMilli(ms!!).toString())
     }
+
+    @Test
+    fun cleansIckxNsStatusAndExtractsAlternateLogosAndSplitDateTime() {
+        val json = """
+            [
+              {
+                "id": "ix_77",
+                "name": "Charlotte Hornets vs Atlanta Hawks",
+                "sport_name": "basketball",
+                "league_name": "NBA",
+                "date": "2026-12-26",
+                "time": "23:00:00Z",
+                "status": "NS",
+                "awayLogo": "https://cdn.example.com/cha.png",
+                "homeLogo": "https://cdn.example.com/atl.png",
+                "broadcasts": ["NBA TV"]
+              },
+              {
+                "id": "ix_78",
+                "name": "Indiana Pacers vs Utah Jazz",
+                "sport_name": "basketball",
+                "league_name": "NBA",
+                "date": "2026-12-26",
+                "status": "NS"
+              }
+            ]
+        """.trimIndent()
+        val arr = NetworkModule.json.parseToJsonElement(json) as JsonArray
+        val games = SupplementarySportsClient.parseIckxEvents(arr)
+        assertEquals(2, games.size)
+
+        val timed = games[0]
+        assertEquals("https://cdn.example.com/cha.png", timed.awayTeam.logoUrl)
+        assertEquals("https://cdn.example.com/atl.png", timed.homeTeam.logoUrl)
+        assertNotNull(timed.startEpochMillis)
+        assertEquals("Scheduled", timed.shortDetail)
+
+        val untimed = games[1]
+        assertNull(untimed.startEpochMillis)
+        assertEquals("TBA", untimed.shortDetail)
+        assertEquals("Time TBA", untimed.statusDetail)
+    }
 }

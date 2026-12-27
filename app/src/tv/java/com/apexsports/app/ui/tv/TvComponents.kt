@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.apexsports.app.core.QrCodeEncoder
@@ -710,6 +711,10 @@ fun TvSmallLogo(
         val request = remember(logoUrl, context) {
             ImageRequest.Builder(context)
                 .data(logoUrl)
+                .memoryCacheKey(logoUrl)
+                .diskCacheKey(logoUrl)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
                 .size(48, 48)
                 .precision(Precision.INEXACT)
                 .allowRgb565(true)

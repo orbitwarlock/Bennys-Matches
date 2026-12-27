@@ -73,10 +73,19 @@ class EspnRepository(
 
     suspend fun loadInstantCachedGames(): List<Game> = withContext(Dispatchers.IO) {
         runCatching {
-            database.searchCachedGames("", limit = 200).filterNot { g ->
+            val raw = database.searchCachedGames("", limit = 200).filterNot { g ->
                 g.league == League.BOXING &&
                     g.awayTeam.displayName.equals("TBD", ignoreCase = true) &&
                     g.homeTeam.displayName.equals("TBD", ignoreCase = true)
+            }
+            val espnNonCombatKeys = raw
+                .filter { it.sourceProvider == "ESPN" && !it.league.isCombat }
+                .map { it.league }
+                .toSet()
+            raw.filterNot { g ->
+                g.sourceProvider == "ICKX" &&
+                    !g.league.isCombat &&
+                    g.league in espnNonCombatKeys
             }
         }.getOrDefault(emptyList())
     }
@@ -184,19 +193,18 @@ class EspnRepository(
         }
         val zone = ZoneId.systemDefault()
 
-        // Enrich ESPN games with any extra broadcast networks found in ICKX for matching events
-        val ickxByPair = fetchResults.second.associateBy {
-            "${it.league.id}|${it.awayTeam.shortDisplayName.lowercase().take(5)}|${it.homeTeam.shortDisplayName.lowercase().take(5)}"
-        }
+        // Enrich ESPN games with any extra broadcast networks found in ICKX using unordered normalized team matching
+        val ickxByUnorderedPair = fetchResults.second.associateBy { unorderedPairKey(it) }
         val ickxBoxing = fetchResults.second.filter { it.league == League.BOXING && it.broadcasts.isNotEmpty() }
+        val espnSucceededLeagues = mutableSetOf<League>()
 
         for ((target, result) in fetchResults.first) {
             val key = cacheKey(target, dateParam)
             result.onSuccess { games ->
-                val enriched = if (ickxByPair.isNotEmpty()) {
+                espnSucceededLeagues.add(target)
+                val enriched = if (ickxByUnorderedPair.isNotEmpty()) {
                     games.map { g ->
-                        val pairKey = "${g.league.id}|${g.awayTeam.shortDisplayName.lowercase().take(5)}|${g.homeTeam.shortDisplayName.lowercase().take(5)}"
-                        val match = ickxByPair[pairKey]
+                        val match = ickxByUnorderedPair[unorderedPairKey(g)]
                         if (match != null && match.broadcasts.isNotEmpty()) {
                             g.copy(broadcasts = (g.broadcasts + match.broadcasts).distinctBy { it.lowercase() })
                         } else g
@@ -238,10 +246,18 @@ class EspnRepository(
         // Merge supplementary ICKX & Boxerbook events without duplicating ESPN events.
         // Put Boxerbook results before schedule so completed cards win over scheduled copies.
         val existingSignatures = collectedGames.map { eventSignature(it) }.toMutableSet()
+        val existingPairKeys = collectedGames.map { unorderedPairKey(it) }.toMutableSet()
         val existingIds = collectedGames.map { it.compositeKey }.toMutableSet()
         val boxerbookOrdered = fetchResults.third.sortedByDescending { it.isFinal }
         val supplementaryAll = boxerbookOrdered + fetchResults.second
         for (suppGame in supplementaryAll) {
+            // Never let ICKX inject duplicate logo-less "NS" cards for leagues ESPN already returned cleanly!
+            if (suppGame.sourceProvider == "ICKX" &&
+                !suppGame.league.isCombat &&
+                suppGame.league in espnSucceededLeagues
+            ) {
+                continue
+            }
             if (suppGame.league == League.BOXING &&
                 suppGame.awayTeam.displayName.equals("TBD", ignoreCase = true) &&
                 suppGame.homeTeam.displayName.equals("TBD", ignoreCase = true)
@@ -262,7 +278,8 @@ class EspnRepository(
             } else suppGame
 
             val sig = eventSignature(mergedSupp)
-            if (mergedSupp.compositeKey !in existingIds && sig !in existingSignatures) {
+            val pairKey = unorderedPairKey(mergedSupp)
+            if (mergedSupp.compositeKey !in existingIds && sig !in existingSignatures && pairKey !in existingPairKeys) {
                 val leagueMatches = league == League.ALL || mergedSupp.league == league
                 val dateMatches = requestedLocalDate == null ||
                     league == League.BOXING ||
@@ -272,9 +289,13 @@ class EspnRepository(
                         runCatching { LocalDate.parse(isoDate) == requestedLocalDate }.getOrNull()
                     } ?: true
                 if (leagueMatches && dateMatches) {
-                    collectedGames.add(mergedSupp)
+                    val backfilled = if (mergedSupp.sourceProvider == "ICKX" && !mergedSupp.league.isCombat) {
+                        backfillTeamMetadataFromCache(mergedSupp)
+                    } else mergedSupp
+                    collectedGames.add(backfilled)
                     existingSignatures.add(sig)
-                    existingIds.add(mergedSupp.compositeKey)
+                    existingPairKeys.add(pairKey)
+                    existingIds.add(backfilled.compositeKey)
                 }
             }
         }
@@ -803,10 +824,49 @@ class EspnRepository(
     }
 
     private fun eventSignature(g: Game): String {
-        val dateBucket = g.startEpochMillis?.let { (it / 3600_000L).toString() }
-            ?: g.startTimeIso?.take(10)
-            ?: "0"
-        return "${g.league.id}|${g.awayTeam.abbreviation.lowercase()}|${g.homeTeam.abbreviation.lowercase()}|$dateBucket"
+        val dateBucket = g.startEpochMillis?.let {
+            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        } ?: g.startTimeIso?.take(10) ?: "0"
+        return "${g.league.id}|${unorderedPairKey(g)}|$dateBucket"
+    }
+
+    private fun unorderedPairKey(g: Game): String {
+        val a = teamMatchToken(g.awayTeam)
+        val b = teamMatchToken(g.homeTeam)
+        val ordered = if (a <= b) "$a|$b" else "$b|$a"
+        return "${g.league.id}|$ordered"
+    }
+
+    private fun teamMatchToken(team: TeamInfo): String {
+        val src = team.displayName.ifBlank { team.shortDisplayName }.ifBlank { team.abbreviation }
+        val clean = src.lowercase().replace(Regex("[^a-z0-9 ]"), " ")
+        val words = clean.split(' ').filter { it.isNotBlank() }
+        // Mascot / final word uniquely identifies US pro teams (e.g. "Los Angeles Lakers" -> "lakers", "Lakers" -> "lakers")
+        return words.lastOrNull()?.takeIf { it.length >= 3 }
+            ?: words.joinToString("")
+    }
+
+    private fun backfillTeamMetadataFromCache(game: Game): Game {
+        if (!game.awayTeam.logoUrl.isNullOrBlank() && !game.homeTeam.logoUrl.isNullOrBlank()) return game
+        val cachedTeams = runCatching {
+            database.getCachedGamesForLeague(game.league.id, limit = 120)
+                .filter { it.sourceProvider == "ESPN" }
+                .flatMap { listOf(it.awayTeam, it.homeTeam) }
+                .filter { !it.logoUrl.isNullOrBlank() }
+        }.getOrDefault(emptyList())
+        if (cachedTeams.isEmpty()) return game
+        val byToken = cachedTeams.associateBy { teamMatchToken(it) }
+        fun enrich(t: TeamInfo): TeamInfo {
+            if (!t.logoUrl.isNullOrBlank() && !t.colorHex.isNullOrBlank()) return t
+            val match = byToken[teamMatchToken(t)] ?: return t
+            return t.copy(
+                abbreviation = match.abbreviation.ifBlank { t.abbreviation },
+                logoUrl = t.logoUrl ?: match.logoUrl,
+                colorHex = t.colorHex ?: match.colorHex,
+                shortDisplayName = match.shortDisplayName.ifBlank { t.shortDisplayName }
+            )
+        }
+        return game.copy(awayTeam = enrich(game.awayTeam), homeTeam = enrich(game.homeTeam))
     }
 
     private fun cacheKey(league: League, dateParam: String?): String =

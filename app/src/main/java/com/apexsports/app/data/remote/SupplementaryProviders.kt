@@ -482,10 +482,20 @@ class SupplementarySportsClient(
                 val leagueRaw = (obj.str("league_name") ?: obj.str("league") ?: "").lowercase()
                 val league = mapIckxLeague(sportRaw, leagueRaw) ?: return@mapNotNull null
 
+                val rawDate = obj.str("event_date") ?: obj.str("date")
+                val rawTime = obj.str("time") ?: obj.str("event_time") ?: obj.str("start_time_only")
                 val rawStart = obj.str("start_time") ?: obj.str("startTime") ?: obj.str("start_utc")
-                    ?: obj.str("commence_time") ?: obj.str("event_date") ?: obj.str("date")
+                    ?: obj.str("commence_time") ?: obj.str("kickoff") ?: obj.str("start")
+                    ?: obj.str("datetime")
+                    ?: if (!rawDate.isNullOrBlank() && !rawTime.isNullOrBlank()) "${rawDate}T$rawTime" else rawDate
                 val isDateOnly = isDateOnlyString(rawStart)
-                val epoch = if (isDateOnly) null else parseFlexibleTimestampMillis(rawStart)
+                val epoch = if (isDateOnly) {
+                    null
+                } else {
+                    rawStart?.toLongOrNull()?.let { num ->
+                        if (num > 1_000_000_000_000L) num else if (num > 1_000_000_000L) num * 1000L else null
+                    } ?: parseFlexibleTimestampMillis(rawStart)
+                }
 
                 val competitors = obj["competitors"].asArr() ?: obj["fighters"].asArr()
                 val parsedPair = splitVersusTitle(title)
@@ -497,6 +507,10 @@ class SupplementarySportsClient(
                     ?: competitors?.getOrNull(0).asObj()?.let { it.str("name") ?: it.str("display_name") }
                     ?: parsedPair?.first
                     ?: title
+                val awayLogo = obj.str("away_logo") ?: obj.str("awayLogo") ?: obj.str("away_team_logo")
+                    ?: obj["away_team"].asObj()?.str("logo") ?: obj["away"].asObj()?.str("logo")
+                val homeLogo = obj.str("home_logo") ?: obj.str("homeLogo") ?: obj.str("home_team_logo")
+                    ?: obj["home_team"].asObj()?.str("logo") ?: obj["home"].asObj()?.str("logo")
 
                 val broadcasts = buildList {
                     listOf("broadcasts", "channels", "tv_channels", "broadcasters", "where_to_watch").forEach { key ->
@@ -518,17 +532,23 @@ class SupplementarySportsClient(
                 }.distinctBy { it.lowercase() }
 
                 val rawState = obj.str("state") ?: obj.str("status")
+                val cleanStatus = obj.str("status")?.trim()?.takeUnless {
+                    it.equals("NS", ignoreCase = true) || it.equals("NOT STARTED", ignoreCase = true) || it.equals("TBD", ignoreCase = true)
+                }
+                val cleanShort = obj.str("short_status")?.trim()?.takeUnless {
+                    it.equals("NS", ignoreCase = true) || it.equals("NOT STARTED", ignoreCase = true) || it.equals("TBD", ignoreCase = true)
+                }
                 Game(
                     id = "ickx_$id",
                     league = league,
                     leagueSubtitle = obj.str("league_name") ?: league.label,
                     state = GameState.fromEspn(rawState),
-                    statusDetail = obj.str("status") ?: if (isDateOnly) "Time TBA" else "Scheduled",
-                    shortDetail = obj.str("short_status") ?: obj.str("status") ?: if (isDateOnly) "TBA" else "Scheduled",
+                    statusDetail = cleanStatus ?: if (epoch == null) "Time TBA" else "Scheduled",
+                    shortDetail = cleanShort ?: cleanStatus ?: if (epoch == null) "TBA" else "Scheduled",
                     startTimeIso = rawStart,
                     startEpochMillis = epoch,
-                    awayTeam = TeamInfo(awayName.lowercase(), awayName.take(3).uppercase(), awayName, awayName, obj.str("away_logo"), null, null, obj.str("away_score") ?: "0", null, false),
-                    homeTeam = TeamInfo(homeName.lowercase(), homeName.take(3).uppercase(), homeName, homeName, obj.str("home_logo"), null, null, obj.str("home_score") ?: "0", null, true),
+                    awayTeam = TeamInfo(awayName.lowercase(), awayName.take(3).uppercase(), awayName, awayName, awayLogo, null, null, obj.str("away_score") ?: "0", null, false),
+                    homeTeam = TeamInfo(homeName.lowercase(), homeName.take(3).uppercase(), homeName, homeName, homeLogo, null, null, obj.str("home_score") ?: "0", null, true),
                     broadcasts = broadcasts,
                     venue = obj.str("venue"),
                     sourceProvider = "ICKX",
