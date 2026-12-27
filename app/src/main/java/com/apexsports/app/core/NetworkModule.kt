@@ -78,6 +78,19 @@ object NetworkModule {
         }
         .build()
 
+    /**
+     * Clean OkHttpClient dedicated to GitHub / jsDelivr OTA updates so APK downloads
+     * never send the IPTV `VLC/3.0.20` User-Agent (which triggers HTTP 503 throttling on Fastly).
+     */
+    val updateOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
+
     val espnApiService: EspnApiService by lazy {
         Retrofit.Builder()
             .baseUrl("https://site.api.espn.com/")

@@ -102,6 +102,10 @@ class SettingsRepository(private val context: Context) {
         AppThemeOption.fromId(prefs[KEY_APP_THEME])
     }
 
+    val eventCardStyle: Flow<com.apexsports.app.domain.model.EventCardStyle> = context.settingsDataStore.data.map { prefs ->
+        com.apexsports.app.domain.model.EventCardStyle.fromId(prefs[KEY_EVENT_CARD_STYLE])
+    }
+
     val multiviewLayout: Flow<com.apexsports.app.domain.model.MultiviewLayout> = context.settingsDataStore.data.map { prefs ->
         val raw = prefs[KEY_MULTIVIEW_LAYOUT]
         com.apexsports.app.domain.model.MultiviewLayout.entries.firstOrNull { it.name == raw }
@@ -302,6 +306,10 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[KEY_APP_THEME] = theme.id }
     }
 
+    suspend fun setEventCardStyle(style: com.apexsports.app.domain.model.EventCardStyle) {
+        context.settingsDataStore.edit { it[KEY_EVENT_CARD_STYLE] = style.id }
+    }
+
     suspend fun setMultiviewLayout(layout: com.apexsports.app.domain.model.MultiviewLayout) {
         context.settingsDataStore.edit { it[KEY_MULTIVIEW_LAYOUT] = layout.name }
     }
@@ -426,6 +434,7 @@ class SettingsRepository(private val context: Context) {
         private val KEY_SPOILERS_JSON = stringPreferencesKey("spoilers_json")
         private val KEY_NOTIFICATIONS_JSON = stringPreferencesKey("notifications_json")
         private val KEY_APP_THEME = stringPreferencesKey("app_theme_id")
+        private val KEY_EVENT_CARD_STYLE = stringPreferencesKey("event_card_style_id")
         private val KEY_MULTIVIEW_LAYOUT = stringPreferencesKey("multiview_layout")
         private val KEY_AUTO_FAILOVER = booleanPreferencesKey("auto_failover_enabled")
         private val KEY_STALL_TIMEOUT_SECONDS = intPreferencesKey("stall_timeout_seconds")

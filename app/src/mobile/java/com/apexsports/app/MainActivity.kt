@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
             val savedTheme by container.settingsRepository.appTheme.collectAsStateWithLifecycle(
                 initialValue = AppThemeOption.MIDNIGHT
             )
+            val savedCardStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
+                initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
+            )
             val palette = ApexPalettes.forOption(savedTheme)
 
             LaunchedEffect(palette.isLight) {
@@ -42,7 +45,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            ApexSportsTheme(themeOption = savedTheme) {
+            ApexSportsTheme(themeOption = savedTheme, eventCardStyle = savedCardStyle) {
                 ApexNavGraph(container = container, initialShortcutRoute = shortcutRoute)
             }
         }

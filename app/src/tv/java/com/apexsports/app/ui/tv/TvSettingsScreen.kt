@@ -100,6 +100,8 @@ import com.apexsports.app.domain.model.SpoilerSettings
 import com.apexsports.app.domain.model.StreamFormat
 import com.apexsports.app.domain.model.TeamInfo
 import com.apexsports.app.domain.model.VideoResizePreference
+import com.apexsports.app.ui.components.eventCardBorderBrush
+import com.apexsports.app.ui.components.eventCardSurfaceBackground
 import com.apexsports.app.ui.theme.ApexColors
 import com.apexsports.app.ui.theme.ApexPalettes
 import kotlinx.coroutines.Dispatchers
@@ -966,6 +968,80 @@ fun TvSettingsScreen(
 
                 // Theme Picker: FULL pill tinted with the theme's real colors (no little circle dot!)
                 TvSettingsSection.APPEARANCE -> {
+                    item(key = "tv_card_style_hdr") {
+                        Text(
+                            text = "EVENT CARD STYLE",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = ApexColors.TextSecondary,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                        )
+                    }
+                    items(com.apexsports.app.domain.model.EventCardStyle.entries, key = { "tv_cs_${it.id}" }) { style ->
+                        val activeStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
+                            initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
+                        )
+                        val isSel = style == activeStyle
+                        var focused by remember { mutableStateOf(false) }
+                        val previewAway = Color(0xFF552583)
+                        val previewHome = Color(0xFF007A33)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .eventCardSurfaceBackground(
+                                    style = style,
+                                    awayTint = previewAway,
+                                    homeTint = previewHome,
+                                    cardSurface = ApexColors.CardSurface
+                                )
+                                .border(
+                                    width = if (focused) 3.dp else if (isSel) 2.dp else 1.dp,
+                                    brush = eventCardBorderBrush(
+                                        style = style,
+                                        awayTint = previewAway,
+                                        homeTint = previewHome,
+                                        isLive = false,
+                                        isFocused = focused,
+                                        defaultBorder = Color.White.copy(alpha = 0.22f)
+                                    ),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .tvFocusableClick(
+                                    onClick = { scope.launch { container.settingsRepository.setEventCardStyle(style) } },
+                                    onFocusedChange = { focused = it }
+                                )
+                                .padding(horizontal = 20.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(style.label, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(style.subtitle, fontSize = 12.sp, color = Color.White.copy(alpha = 0.80f))
+                            }
+                            if (isSel) {
+                                Text(
+                                    text = "✓ Active",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.Black,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    item(key = "tv_theme_hdr") {
+                        Text(
+                            text = "APP THEME",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = ApexColors.TextSecondary,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                        )
+                    }
                     items(AppThemeOption.entries, key = { it.id }) { opt ->
                         val pal = ApexPalettes.forOption(opt)
                         var focused by remember { mutableStateOf(false) }

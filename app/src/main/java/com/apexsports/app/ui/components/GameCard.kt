@@ -45,9 +45,11 @@ import androidx.compose.runtime.remember
 import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.apexsports.app.domain.model.EventCardStyle
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.TeamInfo
 import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.LocalEventCardStyle
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
 
@@ -65,38 +67,32 @@ fun GameCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val awayTint = parseHexColor(game.awayTeam.colorHex, ApexColors.SecondarySurface)
-    val homeTint = parseHexColor(game.homeTeam.colorHex, ApexColors.SecondarySurface)
+    val cardStyle = LocalEventCardStyle.current
+    val awayTint = parseHexColor(game.awayTeam.colorHex, Color(0xFF1E4E82))
+    val homeTint = parseHexColor(game.homeTeam.colorHex, Color(0xFF2C3E50))
     val cardShape = RoundedCornerShape(14.dp)
 
-    val borderBrush = if (game.isLive) {
-        Brush.horizontalGradient(
-            colors = listOf(
-                awayTint.copy(alpha = 0.60f),
-                ApexColors.HairlineBorder,
-                homeTint.copy(alpha = 0.60f)
-            )
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(ApexColors.HairlineBorder, ApexColors.HairlineBorder)
-        )
-    }
+    val borderBrush = eventCardBorderBrush(
+        style = cardStyle,
+        awayTint = awayTint,
+        homeTint = homeTint,
+        isLive = game.isLive,
+        isFocused = false,
+        defaultBorder = ApexColors.HairlineBorder
+    )
+    val borderWidth = if (cardStyle == EventCardStyle.GLOW_FRAME) 1.75.dp else 1.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(ApexColors.CardSurface)
-            .background(
-                Brush.horizontalGradient(
-                    0.0f to awayTint.copy(alpha = 0.24f),
-                    0.35f to Color.Transparent,
-                    0.70f to Color.Transparent,
-                    1.0f to homeTint.copy(alpha = 0.24f)
-                )
+            .eventCardSurfaceBackground(
+                style = cardStyle,
+                awayTint = awayTint,
+                homeTint = homeTint,
+                cardSurface = ApexColors.CardSurface
             )
-            .border(width = 1.dp, brush = borderBrush, shape = cardShape)
+            .border(width = borderWidth, brush = borderBrush, shape = cardShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
@@ -114,13 +110,15 @@ fun GameCard(
                     team = game.awayTeam,
                     showScore = !game.isUpcoming,
                     hideScore = hideScores,
-                    dimmed = !hideScores && game.isFinal && game.homeTeam.isWinner && !game.awayTeam.isWinner
+                    dimmed = !hideScores && game.isFinal && game.homeTeam.isWinner && !game.awayTeam.isWinner,
+                    accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) awayTint else null
                 )
                 TeamRowItem(
                     team = game.homeTeam,
                     showScore = !game.isUpcoming,
                     hideScore = hideScores,
-                    dimmed = !hideScores && game.isFinal && game.awayTeam.isWinner && !game.homeTeam.isWinner
+                    dimmed = !hideScores && game.isFinal && game.awayTeam.isWinner && !game.homeTeam.isWinner,
+                    accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) homeTint else null
                 )
             }
 
@@ -252,13 +250,24 @@ private fun TeamRowItem(
     team: TeamInfo,
     showScore: Boolean,
     hideScore: Boolean = false,
-    dimmed: Boolean
+    dimmed: Boolean,
+    accentBarColor: Color? = null
 ) {
     val contentAlpha = if (dimmed) 0.52f else 1f
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (accentBarColor != null) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accentBarColor)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         TeamLogo(
             logoUrl = team.logoUrl,
             abbreviation = team.abbreviation,

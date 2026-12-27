@@ -1,8 +1,8 @@
 {
-  "versionCode": 19,
-  "versionName": "1.6.3",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.6.3.apk",
-  "sha256": "0cf235844942494ce162c3e3b0b7905344e2abb6431bf5d8433c1ed124336235",
-  "releaseNotes": "Fixed missing team logos & duplicate logo-less 'NS' cards from ICKX. Unordered team-name/mascot deduplication now enriches ESPN games with ICKX broadcasts without injecting duplicate non-combat cards when ESPN succeeds. Added ESPN team logo/color cache backfill for ICKX-only fallback cards, explicit Coil RAM/disk cache keys across GameCard & TvSmallLogo, cleaned raw 'NS' statuses to 'TBA', and stopped clearing Mobile RAM logo cache on routine app switches.",
+  "versionCode": 20,
+  "versionName": "1.6.4",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.6.4.apk",
+  "sha256": "b89e957908fe0b63f4330a7d6078154ceb393ad8af0a1f641aa8d688ce842c8c",
+  "releaseNotes": "New Diagonal Slash event card style (default) plus 6 selectable options in Settings → Appearance (50/50 Color Split, Row Tint Bands, Side Color Bars, Dual-Color Frame, Corner Wedges, and Soft Gradient) — all zero-allocation for smooth 60fps scrolling. Fixed OTA HTTP 503 updater errors with a dedicated update client (no VLC User-Agent on APK downloads), CDN caching for versioned APKs, and automatic jsDelivr mirror fallback.",
   "minAndroidSdk": 26
 }

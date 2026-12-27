@@ -36,6 +36,8 @@ object AppUpdater {
     const val REPO_NAME = "Bennys-Matches"
     const val MOBILE_MANIFEST_URL = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/updates/mobile-release.json"
     const val TV_MANIFEST_URL = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/updates/tv-release.json"
+    private const val JSDELIVR_PREFIX = "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/"
+    private const val RAW_GITHUB_PREFIX = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/"
 
     private const val CHANNEL_ID = "bennys_updates"
     private const val NOTIFICATION_ID = 9401
@@ -78,41 +80,54 @@ object AppUpdater {
         result
     }
 
+    private fun mirrorUrlFor(url: String): String? =
+        if (url.startsWith(RAW_GITHUB_PREFIX)) {
+            JSDELIVR_PREFIX + url.removePrefix(RAW_GITHUB_PREFIX)
+        } else null
+
     private suspend fun <T> executeWithRetry(
         baseUrl: String,
         cacheBust: Boolean = false,
-        useStreamingClient: Boolean = false,
         maxAttempts: Int = 4,
         block: (okhttp3.Response) -> T
     ): T {
-        val client = if (useStreamingClient) NetworkModule.streamingOkHttpClient else NetworkModule.okHttpClient
-        val retryDelaysMs = longArrayOf(0L, 1_200L, 2_500L, 4_500L)
+        val client = NetworkModule.updateOkHttpClient
+        val mirror = mirrorUrlFor(baseUrl)
+        val urlsToTry = buildList {
+            add(baseUrl)
+            if (mirror != null) add(mirror)
+            add(baseUrl)
+            if (mirror != null) add(mirror)
+        }.take(maxAttempts)
+        val retryDelaysMs = longArrayOf(0L, 900L, 2_000L, 3_500L)
         var lastError: Throwable? = null
-        for (attempt in 0 until maxAttempts) {
-            val wait = retryDelaysMs.getOrElse(attempt) { 4_500L }
+        val userAgent = "BennysMatches-Updater/${BuildConfig.VERSION_NAME} (Android)"
+        for ((attempt, candidateBase) in urlsToTry.withIndex()) {
+            val wait = retryDelaysMs.getOrElse(attempt) { 3_500L }
             if (wait > 0L) delay(wait)
-            val url = if (cacheBust && attempt > 0) {
-                val sep = if (baseUrl.contains('?')) '&' else '?'
-                "$baseUrl${sep}cb=${System.currentTimeMillis()}"
-            } else baseUrl
-            val req = Request.Builder()
+            val url = if (cacheBust && attempt >= 1 && candidateBase.startsWith(RAW_GITHUB_PREFIX)) {
+                val sep = if (candidateBase.contains('?')) '&' else '?'
+                "$candidateBase${sep}cb=${System.currentTimeMillis()}"
+            } else candidateBase
+            val reqBuilder = Request.Builder()
                 .url(url)
-                .header("Cache-Control", "no-cache")
-                .header("User-Agent", "BennysMatches/${BuildConfig.VERSION_NAME}")
-                .build()
+                .header("User-Agent", userAgent)
+            if (cacheBust) {
+                reqBuilder.header("Cache-Control", "no-cache")
+            }
             try {
-                client.newCall(req).execute().use { resp ->
+                client.newCall(reqBuilder.build()).execute().use { resp ->
                     val code = resp.code
                     if (resp.isSuccessful) {
                         return block(resp)
                     }
                     val retryable = code == 429 || code == 500 || code == 502 || code == 503 || code == 504
                     lastError = IllegalStateException("Update request failed (HTTP $code)")
-                    if (!retryable || attempt == maxAttempts - 1) throw lastError!!
+                    if (!retryable || attempt == urlsToTry.lastIndex) throw lastError!!
                 }
             } catch (e: java.io.IOException) {
                 lastError = e
-                if (attempt == maxAttempts - 1) throw e
+                if (attempt == urlsToTry.lastIndex) throw e
             }
         }
         throw (lastError ?: IllegalStateException("Update request failed"))
@@ -196,7 +211,8 @@ object AppUpdater {
             val outDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val apkFile = File(outDir, "matchday-update-${manifest.versionCode}.apk")
 
-            executeWithRetry(manifest.apkUrl, cacheBust = true, useStreamingClient = true) { resp ->
+            // Versioned APK filenames are immutable & SHA-256 verified, so allow CDN edge caching (avoids GitHub 503!)
+            executeWithRetry(manifest.apkUrl, cacheBust = false) { resp ->
                 val total = resp.body?.contentLength() ?: -1L
                 val input = resp.body?.byteStream() ?: throw IllegalStateException("Empty APK stream")
                 val digest = MessageDigest.getInstance("SHA-256")

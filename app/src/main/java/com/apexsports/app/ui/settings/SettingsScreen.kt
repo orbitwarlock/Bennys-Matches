@@ -111,6 +111,8 @@ import com.apexsports.app.domain.model.RefreshInterval
 import com.apexsports.app.domain.model.StreamFormat
 import com.apexsports.app.domain.model.TeamInfo
 import com.apexsports.app.ui.components.BennysBrandIcon
+import com.apexsports.app.ui.components.eventCardBorderBrush
+import com.apexsports.app.ui.components.eventCardSurfaceBackground
 import com.apexsports.app.ui.components.TeamLogo
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -885,6 +887,67 @@ fun SettingsScreen(
                                         }
                                         Text(option.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                                         Text(option.subtitle, fontSize = 10.sp, color = palette.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        val currentCardStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
+                            initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
+                        )
+                        val previewAway = Color(0xFF552583)
+                        val previewHome = Color(0xFF007A33)
+                        SettingsCard(title = "EVENT CARD STYLE") {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                items(com.apexsports.app.domain.model.EventCardStyle.entries, key = { "cs_${it.id}" }) { style ->
+                                    val selected = style == currentCardStyle
+                                    Column(
+                                        modifier = Modifier
+                                            .width(132.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(ApexColors.CardSurface)
+                                            .border(
+                                                if (selected) 2.dp else 1.dp,
+                                                if (selected) ApexColors.TextPrimary else ApexColors.HairlineBorder,
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable {
+                                                scope.launch { container.settingsRepository.setEventCardStyle(style) }
+                                            }
+                                            .padding(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(40.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .eventCardSurfaceBackground(
+                                                    style = style,
+                                                    awayTint = previewAway,
+                                                    homeTint = previewHome,
+                                                    cardSurface = ApexColors.SecondarySurface
+                                                )
+                                                .border(
+                                                    width = if (style == com.apexsports.app.domain.model.EventCardStyle.GLOW_FRAME) 1.5.dp else 0.75.dp,
+                                                    brush = eventCardBorderBrush(
+                                                        style = style,
+                                                        awayTint = previewAway,
+                                                        homeTint = previewHome,
+                                                        isLive = false,
+                                                        isFocused = false,
+                                                        defaultBorder = Color.White.copy(alpha = 0.2f)
+                                                    ),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(horizontal = 8.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text("LAL  108 – 104  BOS", fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                        }
+                                        Text(style.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(style.subtitle, fontSize = 9.5.sp, color = ApexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }

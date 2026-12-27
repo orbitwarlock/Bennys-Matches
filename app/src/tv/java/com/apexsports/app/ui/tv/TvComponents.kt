@@ -72,10 +72,14 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.apexsports.app.core.QrCodeEncoder
+import com.apexsports.app.domain.model.EventCardStyle
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.components.BennysBrandIcon
+import com.apexsports.app.ui.components.eventCardBorderBrush
+import com.apexsports.app.ui.components.eventCardSurfaceBackground
 import com.apexsports.app.ui.theme.ApexColors
+import com.apexsports.app.ui.theme.LocalEventCardStyle
 import com.apexsports.app.ui.theme.sportsTextureOverlay
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
@@ -492,38 +496,34 @@ fun TvGameCard(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
+    val cardStyle = LocalEventCardStyle.current
     val cardSurface = ApexColors.CardSurface
-    val cardGradient = remember(game.awayTeam.colorHex, game.homeTeam.colorHex, cardSurface) {
-        val awayTint = parseHexColor(game.awayTeam.colorHex, Color(0xFF1E4E82))
-        val homeTint = parseHexColor(game.homeTeam.colorHex, cardSurface)
-        Brush.linearGradient(
-            colors = listOf(
-                awayTint.copy(alpha = 0.88f),
-                awayTint.copy(alpha = 0.42f).blendOver(homeTint.copy(alpha = 0.72f)),
-                homeTint.copy(alpha = 0.88f)
-            )
-        )
-    }
-    val scrimBrush = remember {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.Black.copy(alpha = 0.14f),
-                Color.Black.copy(alpha = 0.34f)
-            )
-        )
-    }
+    val awayTint = remember(game.awayTeam.colorHex) { parseHexColor(game.awayTeam.colorHex, Color(0xFF1E4E82)) }
+    val homeTint = remember(game.homeTeam.colorHex, cardSurface) { parseHexColor(game.homeTeam.colorHex, cardSurface) }
     val shape = remember { RoundedCornerShape(14.dp) }
+    val borderBrush = eventCardBorderBrush(
+        style = cardStyle,
+        awayTint = awayTint,
+        homeTint = homeTint,
+        isLive = game.isLive,
+        isFocused = focused,
+        defaultBorder = Color.White.copy(alpha = 0.18f)
+    )
+    val borderWidth = if (focused) 2.5.dp else if (cardStyle == EventCardStyle.GLOW_FRAME) 2.dp else 1.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(cardSurface)
-            .background(cardGradient)
-            .background(scrimBrush)
+            .eventCardSurfaceBackground(
+                style = cardStyle,
+                awayTint = awayTint,
+                homeTint = homeTint,
+                cardSurface = cardSurface
+            )
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.18f),
+                width = borderWidth,
+                brush = borderBrush,
                 shape = shape
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
@@ -534,13 +534,15 @@ fun TvGameCard(
                 logoUrl = game.awayTeam.logoUrl,
                 name = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
                 isFavorite = isFavorite,
-                score = if (game.isUpcoming) null else if (hideScores) "••" else game.awayTeam.score
+                score = if (game.isUpcoming) null else if (hideScores) "••" else game.awayTeam.score,
+                accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) awayTint else null
             )
             TvTeamLine(
                 logoUrl = game.homeTeam.logoUrl,
                 name = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
                 isFavorite = false,
-                score = if (game.isUpcoming) null else if (hideScores) "••" else game.homeTeam.score
+                score = if (game.isUpcoming) null else if (hideScores) "••" else game.homeTeam.score,
+                accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) homeTint else null
             )
             Spacer(modifier = Modifier.height(1.dp))
             Row(
@@ -629,12 +631,23 @@ private fun TvTeamLine(
     logoUrl: String?,
     name: String,
     isFavorite: Boolean,
-    score: String?
+    score: String?,
+    accentBarColor: Color? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (accentBarColor != null) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accentBarColor)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         TvSmallLogo(logoUrl = logoUrl, size = 22.dp)
         Spacer(modifier = Modifier.width(8.dp))
         Row(

@@ -249,6 +249,21 @@ enum class SportsTextureStyle {
     STADIUM_RAYS
 }
 
+enum class EventCardStyle(val id: String, val label: String, val subtitle: String) {
+    DIAGONAL("diagonal", "Diagonal Slash", "Angled split of both solid team colors"),
+    SPLIT_50_50("split50", "50/50 Color Split", "Crisp vertical away & home split"),
+    ROW_BANDS("row_bands", "Row Tint Bands", "Each team row wears its own color strip"),
+    SIDE_BARS("side_bars", "Side Color Bars", "Matte dark card with bold color pills"),
+    GLOW_FRAME("glow_frame", "Dual-Color Frame", "Minimal dark card with gradient border"),
+    JERSEY_WEDGES("wedges", "Corner Wedges", "Angled team bumper stripes on edges"),
+    GRADIENT("gradient", "Soft Gradient", "Classic smooth blend across card");
+
+    companion object {
+        fun fromId(id: String?): EventCardStyle =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DIAGONAL
+    }
+}
+
 enum class AppThemeOption(val id: String, val label: String, val subtitle: String) {
     MIDNIGHT("midnight", "Midnight", "Apple Sports true black"),
     PITCH_EMERALD("emerald", "Pitch Emerald", "Stadium turf + pitch lines"),

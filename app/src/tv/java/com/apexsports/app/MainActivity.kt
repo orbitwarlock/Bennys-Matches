@@ -25,7 +25,10 @@ class MainActivity : ComponentActivity() {
             val savedTheme by container.settingsRepository.appTheme.collectAsStateWithLifecycle(
                 initialValue = AppThemeOption.MIDNIGHT
             )
-            ApexSportsTheme(themeOption = savedTheme) {
+            val savedCardStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
+                initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
+            )
+            ApexSportsTheme(themeOption = savedTheme, eventCardStyle = savedCardStyle) {
                 BennysTvApp(container = container)
             }
         }

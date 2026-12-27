@@ -13,17 +13,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import com.apexsports.app.domain.model.AppThemeOption
+import com.apexsports.app.domain.model.EventCardStyle
 import kotlin.math.sin
 import kotlin.random.Random
+
+val LocalEventCardStyle = staticCompositionLocalOf { EventCardStyle.DIAGONAL }
 
 @Composable
 fun ApexSportsTheme(
     themeOption: AppThemeOption = AppThemeOption.MIDNIGHT,
+    eventCardStyle: EventCardStyle = EventCardStyle.DIAGONAL,
     content: @Composable () -> Unit
 ) {
     val palette = ApexPalettes.forOption(themeOption)
@@ -75,7 +80,10 @@ fun ApexSportsTheme(
         )
     }
 
-    CompositionLocalProvider(LocalApexPalette provides palette) {
+    CompositionLocalProvider(
+        LocalApexPalette provides palette,
+        LocalEventCardStyle provides eventCardStyle
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = apexTypography(palette),
