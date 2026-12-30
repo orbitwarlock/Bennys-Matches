@@ -43,7 +43,6 @@ import com.apexsports.app.domain.model.MultiviewLayout
 import com.apexsports.app.domain.model.SpoilerSettings
 import com.apexsports.app.ui.channels.ChannelsViewModel
 import com.apexsports.app.ui.components.UpdateAvailableDialog
-import com.apexsports.app.ui.multiview.MultiviewScreen
 import com.apexsports.app.ui.scores.ScoresViewModel
 import com.apexsports.app.ui.theme.ApexColors
 import kotlinx.coroutines.Dispatchers
@@ -335,7 +334,7 @@ fun BennysTvApp(container: AppContainer) {
         }
 
         isMultiviewOpen -> {
-            MultiviewScreen(
+            TvMultiviewScreen(
                 initialChannel = multiviewPrimaryChannel,
                 secondaryInitialChannel = multiviewSecondaryChannel,
                 secondaryInitialGameId = multiviewSecondaryGameId,
@@ -343,6 +342,7 @@ fun BennysTvApp(container: AppContainer) {
                 allChannels = allChannels,
                 liveGames = scoresState.games,
                 initialLayout = savedMultiviewLayout,
+                maxProviderConnections = container.iptvRepository.getMaxActiveConnectionsAllowed(),
                 onLayoutChanged = { layout -> scope.launch { container.settingsRepository.setMultiviewLayout(layout) } },
                 onExpandToFullscreen = { ch, q, label ->
                     isMultiviewOpen = false
@@ -352,7 +352,6 @@ fun BennysTvApp(container: AppContainer) {
                     multiviewSecondaryBackups = emptyList()
                     openPlayer(ch, q, label, false)
                 },
-                maxProviderConnections = container.iptvRepository.getMaxActiveConnectionsAllowed(),
                 onBack = {
                     isMultiviewOpen = false
                     multiviewPrimaryChannel = null

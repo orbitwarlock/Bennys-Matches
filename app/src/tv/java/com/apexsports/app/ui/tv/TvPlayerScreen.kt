@@ -527,12 +527,42 @@ fun TvPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Screenshot #6: Top Live Score Ticker (toggle with ↑↑ or Ticker button!)
-        if (showTicker && liveGames.isNotEmpty()) {
-            TvLiveScoreTicker(
-                games = liveGames,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
+        // Clean-sheet Top Row: Rounded-pill Broadcast Ticker (left) + Ticker/Filmstrip toggle pills (right)
+        AnimatedVisibility(
+            visible = showTicker || showOsd || showFilmstrip,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (showTicker && liveGames.isNotEmpty()) {
+                    TvLiveScoreTicker(
+                        games = liveGames,
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp)
+                    )
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                if (showOsd || showFilmstrip || showTicker) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TvTopGlassChip(label = if (showTicker) "Hide Ticker" else "Show Ticker") {
+                            showTicker = !showTicker
+                        }
+                        if (liveGames.any { it.isLive }) {
+                            TvTopGlassChip(label = if (showFilmstrip) "Hide Filmstrip" else "Show Filmstrip") {
+                                showFilmstrip = !showFilmstrip
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Buffering indicator
@@ -612,63 +642,57 @@ fun TvPlayerScreen(
                 ?: Color.White
         }
 
-        // Clean-sheet bottom Live Game Filmstrip (press ↓ while watching to surf without hiding the game!)
+        // Exact Clean-Sheet Mockup Filmstrip + Ultra-Sleek Single-Row Bottom Glass Ribbon
         val liveOnlyFilmstrip = remember(liveGames) { liveGames.filter { it.isLive } }
+        val bottomPad = when {
+            showOsd && state.isReplay -> 148.dp
+            showOsd -> 98.dp
+            else -> 20.dp
+        }
         AnimatedVisibility(
             visible = showFilmstrip && activeDrawer == TvPlayerDrawer.NONE && liveOnlyFilmstrip.isNotEmpty(),
-            enter = fadeIn(tween(160)),
+            enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = if (showOsd) 196.dp else 20.dp)
+                .padding(start = 20.dp, end = 20.dp, bottom = bottomPad)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "SURF OTHER LIVE GAMES  •  PRESS BACK TO CLOSE",
+                    text = "SURF OTHER LIVE GAMES (↓)",
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp,
-                    color = Color.White.copy(alpha = 0.8f),
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.1.sp,
+                    color = Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(liveOnlyFilmstrip, key = { "fs_${it.compositeKey}" }) { lg ->
-                        var fsFocused by remember { mutableStateOf(false) }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (fsFocused) Color.White else Color(0xDD0B1018))
-                                .border(
-                                    width = if (fsFocused) 2.5.dp else 1.dp,
-                                    color = if (fsFocused) Color.White else Color.White.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .tvFocusableClick(
-                                    onClick = {
-                                        showFilmstrip = false
-                                        onPickLiveGame(lg)
-                                    },
-                                    onFocusedChange = { fsFocused = it }
-                                )
-                                .padding(horizontal = 12.dp, vertical = 9.dp)
-                        ) {
-                            TvSmallLogo(lg.awayTeam.logoUrl, size = 20.dp)
-                            Text(
-                                text = "${lg.awayTeam.abbreviation} ${lg.awayTeam.score}–${lg.homeTeam.score} ${lg.homeTeam.abbreviation}",
-                                style = TabularTextStyles.clock,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (fsFocused) Color.Black else Color.White
+                if (liveOnlyFilmstrip.size <= 4) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        liveOnlyFilmstrip.forEach { lg ->
+                            TvFilmstripCard(
+                                game = lg,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showFilmstrip = false
+                                    onPickLiveGame(lg)
+                                }
                             )
-                            TvSmallLogo(lg.homeTeam.logoUrl, size = 20.dp)
-                            Text(
-                                text = lg.shortDetail.ifBlank { "LIVE" },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (fsFocused) Color(0xFFC62828) else Color(0xFFFF6B6B)
+                        }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(liveOnlyFilmstrip, key = { "fs_${it.compositeKey}" }) { lg ->
+                            TvFilmstripCard(
+                                game = lg,
+                                modifier = Modifier.width(210.dp),
+                                onClick = {
+                                    showFilmstrip = false
+                                    onPickLiveGame(lg)
+                                }
                             )
                         }
                     }
@@ -678,234 +702,177 @@ fun TvPlayerScreen(
 
         AnimatedVisibility(
             visible = showOsd && activeDrawer == TvPlayerDrawer.NONE,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(140)),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(130)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 18.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            Box(
+            val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+            val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            else if (state.isReplay) 0.5f else 1f
+            val bufferedFraction = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(progress, 1f)
+            else progress
+            val ribbonMeta = remember(state.currentChannel, formatTag, resBadge, fpsLabel) {
+                listOfNotNull(
+                    state.currentChannel?.name,
+                    state.currentChannel?.playlistName?.takeIf { it.isNotBlank() },
+                    if (state.isReplay) "Replay Seek Ready" else "Auto Failover On"
+                ).joinToString(" • ")
+            }
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xEE090B0F))
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
-                    .padding(horizontal = 22.dp, vertical = 16.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xB80B101A))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Header: Channel pill | Title + single dot-separated metadata line | Clean LIVE/REPLAY + Tier on right
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White)
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = channelBadge,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.Black
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = state.queueLabel.ifBlank { state.currentChannel?.name ?: "Live TV" },
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = metaLine,
-                                fontSize = 12.sp,
-                                color = Color(0xFFAEAEB2),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            qualityTier?.let { TvMetaChip(it) }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (state.isReplay) Color.White.copy(alpha = 0.14f) else Color(0x33FF3B30))
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                if (!state.isReplay) {
-                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFFF3B30)))
-                                }
-                                Text(
-                                    text = if (state.isReplay) "REPLAY" else "LIVE",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (state.isReplay) Color.White else Color(0xFFFF5E54)
-                                )
-                            }
-                        }
-                    }
-
-                    // Focusable Seek Bar with Buffered Track, Round Scrubber Thumb & Floating Timestamp Bubble
-                    val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
-                    val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                    else if (state.isReplay) 0.5f else 1f
-                    val bufferedFraction = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(progress, 1f)
-                    else progress
+                // Show seek bar inside the ribbon on replays (or while actively scrubbing)
+                if (state.isReplay || seekBarFocused) {
                     val seekBarInteraction = remember { MutableInteractionSource() }
-
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (seekBarFocused) Color.White.copy(alpha = 0.10f) else Color.Transparent)
                             .border(
                                 width = if (seekBarFocused) 1.5.dp else 0.dp,
                                 color = if (seekBarFocused) Color.White.copy(alpha = 0.85f) else Color.Transparent,
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(8.dp)
                             )
                             .onFocusChanged { seekBarFocused = it.isFocused }
                             .clickable(interactionSource = seekBarInteraction, indication = null) {
                                 if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
                                 else playbackManager.togglePlayPause()
                             }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
                             text = formatTimeMs(displayPosMs + (replayUrlOffsetSec * 1000L)),
                             style = TabularTextStyles.clock,
-                            fontSize = 12.sp,
-                            fontWeight = if (seekBarFocused) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = if (seekBarFocused) Color.White else Color.White.copy(alpha = 0.85f)
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
                         BoxWithConstraints(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(if (seekBarFocused) 24.dp else 18.dp),
+                            modifier = Modifier.weight(1f).height(if (seekBarFocused) 20.dp else 14.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             val trackWidth = maxWidth
-                            val trackHeight = if (seekBarFocused) 6.dp else 4.dp
-                            val thumbSize = if (seekBarFocused) 16.dp else 11.dp
+                            val trackHeight = if (seekBarFocused) 5.dp else 3.5.dp
+                            val thumbSize = if (seekBarFocused) 14.dp else 10.dp
                             val thumbOffsetX = ((trackWidth - thumbSize) * progress).coerceAtLeast(0.dp)
 
-                            // Track background
+                            Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.18f)))
+                            Box(Modifier.fillMaxWidth(bufferedFraction).height(trackHeight).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.34f)))
+                            Box(Modifier.fillMaxWidth(progress).height(trackHeight).clip(RoundedCornerShape(3.dp)).background(if (seekBarFocused) Color(0xFFFF3B30) else ApexColors.PrimaryCta))
                             Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(trackHeight)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color.White.copy(alpha = 0.18f))
-                            )
-                            // Buffered track
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(bufferedFraction)
-                                    .height(trackHeight)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color.White.copy(alpha = 0.34f))
-                            )
-                            // Active progress fill
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress)
-                                    .height(trackHeight)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(if (seekBarFocused || !state.isReplay) Color(0xFFFF3B30) else Color.White)
-                            )
-                            // Visible round thumb
-                            Box(
-                                modifier = Modifier
+                                Modifier
                                     .offset(x = thumbOffsetX)
                                     .size(thumbSize)
                                     .clip(CircleShape)
                                     .background(Color.White)
-                                    .border(
-                                        width = if (seekBarFocused) 2.dp else 0.dp,
-                                        color = if (seekBarFocused) Color(0xFFFF3B30) else Color.Transparent,
-                                        shape = CircleShape
-                                    )
                             )
-                            // Floating timestamp bubble while scrubbing
                             if (pendingSeekMs >= 0L) {
-                                val bubbleOffsetX = (thumbOffsetX - 38.dp).coerceIn(0.dp, (trackWidth - 96.dp).coerceAtLeast(0.dp))
+                                val bubbleOffsetX = (thumbOffsetX - 36.dp).coerceIn(0.dp, (trackWidth - 96.dp).coerceAtLeast(0.dp))
                                 Text(
-                                    text = "${formatTimeMs(pendingSeekMs)}  $pendingSeekLabel",
+                                    text = "${formatTimeMs(pendingSeekMs)} $pendingSeekLabel",
                                     style = TabularTextStyles.clock,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.Black,
-                                    maxLines = 1,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .offset(x = bubbleOffsetX, y = (-32).dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .offset(x = bubbleOffsetX, y = (-28).dp)
+                                        .clip(RoundedCornerShape(7.dp))
                                         .background(Color.White)
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
                         Text(
-                            text = if (durationMs > 0L) formatTimeMs(durationMs) else if (state.isReplay) "--:--" else "LIVE",
+                            text = if (durationMs > 0L) formatTimeMs(durationMs) else "--:--",
                             style = TabularTextStyles.clock,
-                            fontSize = 12.sp,
-                            color = if (!state.isReplay && durationMs == 0L) Color(0xFFFF5E54) else Color(0xFFAEAEB2),
-                            fontWeight = if (!state.isReplay && durationMs == 0L) FontWeight.Bold else FontWeight.Normal
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                }
+
+                // Single-line sleek glass ribbon matching Mockup Tab 6!
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                text = state.queueLabel.ifBlank { state.currentChannel?.name ?: "Live TV" },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                text = if (state.isReplay) "REPLAY" else "LIVE",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (state.isReplay) Color.White.copy(alpha = 0.22f) else Color(0xFFDC2626))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                            val badgeText = listOfNotNull(resBadge, fpsLabel).joinToString("").ifBlank { qualityTier }
+                            if (!badgeText.isNullOrBlank()) {
+                                Text(
+                                    text = badgeText,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = ApexColors.PrimaryCta,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = ribbonMeta,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.68f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // 2-Tier Symmetrical Controls Row (6 icon+label pills, ZERO horizontal scrolling!)
+                    // 5 crisp pill buttons on the exact same row!
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TvOsdPill(
                             label = if (state.isPlaying) "Pause" else "Play",
                             icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            isPrimaryDefault = true,
                             modifier = Modifier.focusRequester(primaryOsdFocus)
                         ) { playbackManager.togglePlayPause() }
-
-                        TvOsdPill("Channels", Icons.Rounded.LiveTv) { activeDrawer = TvPlayerDrawer.CHANNELS }
-                        TvOsdPill("Live Scores", Icons.Rounded.SportsScore) { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
-                        TvOsdPill("Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
+                        TvOsdPill("Streams", Icons.Rounded.SwapHoriz) { activeDrawer = TvPlayerDrawer.CHANNELS }
+                        TvOsdPill("Multi", Icons.Rounded.GridView) { onOpenMultiview() }
                         TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
                         TvOsdPill("More", Icons.Rounded.MoreHoriz) { activeDrawer = TvPlayerDrawer.MORE }
-                    }
-
-                    // Dedicated clean row UNDERNEATH the pills so remote hints never get clipped!
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (state.isReplay) {
-                            TvKeycapHint("▲", "Seek Bar (hold ◄/► fast scrub)")
-                            TvKeycapHint("▼", "Live Games")
-                            TvKeycapHint("▲▲", "Score Ticker")
-                            TvKeycapHint("OK", "Controls")
-                            TvKeycapHint("Back", "Hide / Exit")
-                        } else {
-                            TvKeycapHint("▼", "Live Filmstrip")
-                            TvKeycapHint("▲", "Live Scores")
-                            TvKeycapHint("▲▲", "Score Ticker")
-                            TvKeycapHint("◄", "Recent")
-                            TvKeycapHint("►", "Last Channel")
-                            TvKeycapHint("Back", "Hide / Exit")
-                        }
                     }
                 }
             }
@@ -1255,77 +1222,143 @@ fun TvPlayerScreen(
     }
 }
 
-/** Screenshot #6: Sleek live score ticker bar across the top of the screen (toggle with ↑↑). */
+/** Clean-sheet rounded-pill live score ticker matching Mockup Tab 6. */
 @Composable
 private fun TvLiveScoreTicker(games: List<Game>, modifier: Modifier = Modifier) {
+    val liveFirst = remember(games) {
+        games.filter { it.isLive }.ifEmpty { games }.take(10)
+    }
     Row(
         modifier = modifier
-            .fillMaxWidth()
-            .background(Color(0xEB0B0F14))
-            .border(width = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xB80B101A))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        games.take(24).forEach { g ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TvSmallLogo(g.awayTeam.logoUrl, size = 16.dp)
-                Text(g.awayTeam.abbreviation, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                if (!g.isUpcoming) {
-                    Text(g.awayTeam.score, style = TabularTextStyles.clock, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                }
-                TvSmallLogo(g.homeTeam.logoUrl, size = 16.dp)
-                Text(g.homeTeam.abbreviation, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                if (!g.isUpcoming) {
-                    Text(g.homeTeam.score, style = TabularTextStyles.clock, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                }
-                Text(
-                    text = if (g.isLive) g.shortDetail else if (g.isFinal) "Final" else g.formattedLocalStartTime(),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (g.isLive) Color(0xFFFF6B4A) else Color.White.copy(alpha = 0.65f)
-                )
-                Box(modifier = Modifier.width(1.dp).height(14.dp).background(Color.White.copy(alpha = 0.2f)))
+        Text("● TICKER", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color(0xFFF87171))
+        liveFirst.forEachIndexed { idx, g ->
+            Text(
+                text = if (g.isUpcoming) "${g.awayTeam.abbreviation} vs ${g.homeTeam.abbreviation} · ${g.formattedLocalStartTime()}"
+                else "${g.awayTeam.abbreviation} ${g.awayTeam.score}–${g.homeTeam.score} ${g.homeTeam.abbreviation} · ${if (g.isLive) g.shortDetail else "Final"}",
+                style = TabularTextStyles.clock,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1
+            )
+            if (idx < liveFirst.lastIndex) {
+                Text("|", fontSize = 11.sp, color = Color.White.copy(alpha = 0.28f))
             }
         }
     }
 }
 
-/** Bold, unmistakable D-pad focus highlight pill (solid white fill + black text/icon!). */
 @Composable
-private fun TvOsdPill(
-    label: String,
-    icon: ImageVector?,
+private fun TvTopGlassChip(label: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    Text(
+        text = label,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        color = if (focused) Color.Black else Color.White,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (focused) Color.White else Color(0xB00B101A))
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(20.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun TvFilmstripCard(
+    game: Game,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
-    val bg = if (focused) Color.White else Color.White.copy(alpha = 0.16f)
-    val fg = if (focused) Color.Black else Color.White
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) Color(0xE8131B28) else Color(0xBA0B101A))
+            .border(
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+    ) {
+        Text(
+            text = "${game.awayTeam.abbreviation} ${game.awayTeam.score}–${game.homeTeam.score} ${game.homeTeam.abbreviation}",
+            style = TabularTextStyles.clock,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp)
+        )
+        Text(
+            text = game.shortDetail.ifBlank { "LIVE" },
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFFCA5A5),
+            maxLines = 1
+        )
+    }
+}
+
+/** Bold, unmistakable D-pad focus highlight pill matching Mockup Tab 6. */
+@Composable
+private fun TvOsdPill(
+    label: String,
+    icon: ImageVector?,
+    isPrimaryDefault: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val bg = when {
+        focused -> Color.White
+        isPrimaryDefault -> Color.White.copy(alpha = 0.92f)
+        else -> Color.White.copy(alpha = 0.11f)
+    }
+    val fg = if (focused || isPrimaryDefault) Color(0xFF0A0E16) else Color.White
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
             .background(bg)
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.24f),
+                width = if (focused) 2.5.dp else 0.75.dp,
+                color = if (focused) ApexColors.PrimaryCta else Color.White.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(22.dp)
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
+            Icon(icon, null, tint = fg, modifier = Modifier.size(14.dp))
         }
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = fg, maxLines = 1)
     }
 }
 
