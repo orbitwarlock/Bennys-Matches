@@ -6,6 +6,7 @@ import com.apexsports.app.domain.model.EpgProgram
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
 import com.apexsports.app.domain.model.League
+import com.apexsports.app.domain.model.PlaylistProfile
 import com.apexsports.app.domain.model.ReplayCandidate
 import com.apexsports.app.domain.model.ReplayEventGroup
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,17 @@ class ReplayRepository(
     @Volatile private var cachedKey: String = ""
     @Volatile private var hasScanned: Boolean = false
     @Volatile private var diskLoaded: Boolean = false
+    @Volatile private var cachedIndex: ReplayIndex? = null
+
+    private class ReplayIndex(
+        val playlistFingerprint: String,
+        val builtAtMillis: Long,
+        val windowStartMillis: Long,
+        val windowEndMillis: Long,
+        val channelsByTvg: Map<String, List<IndexedChannel>>,
+        val channelsByToken: Map<String, List<IndexedChannel>>,
+        val programsByToken: Map<String, List<IndexedProgram>>
+    )
 
     private fun ensureDiskLoaded() {
         if (diskLoaded) return
@@ -107,15 +119,26 @@ class ReplayRepository(
         return cachedGroups
     }
 
+    private fun buildCacheKey(visibleLeagues: List<League>): String {
+        val fingerprint = buildPlaylistFingerprint(iptvRepository.playlists.value)
+        val leagueSig = visibleLeagues.joinToString(",") { it.id }
+        return "fp_${fingerprint}_$leagueSig"
+    }
+
+    private fun isCacheKeyMatch(key: String, visibleLeagues: List<League>): Boolean {
+        if (cachedKey == key) return true
+        val leagueSig = visibleLeagues.joinToString(",") { it.id }
+        // Before loadCachedPlaylists() completes at cold start, keep persisted results intact
+        val playlistsNotLoadedYet = iptvRepository.playlists.value.isEmpty() && iptvRepository.playlistVersion.value == 0L
+        return playlistsNotLoadedYet && cachedGroups.isNotEmpty() && cachedKey.endsWith("_$leagueSig")
+    }
+
     /** True once a scan has already completed within the last 6 hours for the current playlists & visible leagues. */
     fun hasValidCache(visibleLeagues: List<League>): Boolean {
         ensureDiskLoaded()
-        val key = "${iptvRepository.playlistVersion.value}_${visibleLeagues.joinToString(",") { it.id }}"
+        val key = buildCacheKey(visibleLeagues)
         val isFresh = (System.currentTimeMillis() - cachedAtMillis) < CACHE_TTL_MILLIS
-        return hasScanned && isFresh && (
-            cachedKey == key ||
-                (iptvRepository.playlistVersion.value == 0L && cachedGroups.isNotEmpty() && cachedKey.endsWith("_${visibleLeagues.joinToString(",") { it.id }}"))
-            )
+        return hasScanned && isFresh && isCacheKeyMatch(key, visibleLeagues)
     }
 
     /** Timestamp of the last completed replay scan (0 if never scanned). */
@@ -130,14 +153,11 @@ class ReplayRepository(
     ): List<ReplayEventGroup> = scanMutex.withLock {
         withContext(Dispatchers.IO) {
             ensureDiskLoaded()
-            val key = "${iptvRepository.playlistVersion.value}_${visibleLeagues.joinToString(",") { it.id }}"
+            val key = buildCacheKey(visibleLeagues)
             val now = System.currentTimeMillis()
             val isFresh = (now - cachedAtMillis) < CACHE_TTL_MILLIS
             // Keep cached results across tab visits & app restarts for 6 hours (auto-refreshes after 6h or on manual rescan)
-            val matchesDiskSession = iptvRepository.playlistVersion.value == 0L &&
-                cachedGroups.isNotEmpty() &&
-                cachedKey.endsWith("_${visibleLeagues.joinToString(",") { it.id }}")
-            if (!forceRefresh && hasScanned && isFresh && (cachedKey == key || matchesDiskSession)) {
+            if (!forceRefresh && hasScanned && isFresh && isCacheKeyMatch(key, visibleLeagues)) {
                 return@withContext cachedGroups
             }
 
@@ -151,57 +171,27 @@ class ReplayRepository(
                 return@withContext emptyList()
             }
 
-            val enabledIds = iptvRepository.getEnabledPlaylistIds()
-            val catchupChannels = database.getCatchupChannels(enabledIds)
-
-            // 1. Pre-index catch-up channels ONCE (O(C))
-            val channelsByTvg = HashMap<String, MutableList<IndexedChannel>>()
-            val channelsByToken = HashMap<String, MutableList<IndexedChannel>>()
-            val catchupTvgSet = HashSet<String>(catchupChannels.size)
-
-            for (ch in catchupChannels) {
-                val tvgLower = ch.tvgId?.lowercase().orEmpty()
-                val nameNorm = normalizeText(ch.name)
-                val indexed = IndexedChannel(ch, nameNorm, tvgLower)
-                if (tvgLower.isNotEmpty()) {
-                    catchupTvgSet.add(tvgLower)
-                    channelsByTvg.getOrPut(tvgLower) { ArrayList(2) }.add(indexed)
+            val fingerprint = buildPlaylistFingerprint(iptvRepository.playlists.value)
+            val windowStart = now - REPLAY_WINDOW_MILLIS
+            val index = if (!forceRefresh) {
+                cachedIndex?.takeIf {
+                    it.playlistFingerprint == fingerprint &&
+                        (now - it.builtAtMillis) < INDEX_TTL_MILLIS
                 }
-                val tokens = tokenize(nameNorm)
-                for (tok in tokens) {
-                    if (tok.length >= 2) {
-                        channelsByToken.getOrPut(tok) { ArrayList() }.add(indexed)
-                    }
-                }
-            }
-
-            // 2. Load & index historical EPG ONLY for catch-up channels ONCE (O(P))
-            val windowStart = now - 54 * 3600_000L
-            val epgHistory = database.getProgramsForTvgIds(catchupTvgSet, windowStart, now)
-            val programsByToken = HashMap<String, MutableList<IndexedProgram>>()
-
-            for (prog in epgHistory) {
-                val titleNorm = normalizeText(prog.title)
-                if (excludedShowKeywords.any { titleNorm.contains(it) }) continue
-                val indexedProg = IndexedProgram(prog, titleNorm)
-                val tokens = tokenize(titleNorm)
-                for (tok in tokens) {
-                    if (tok.length >= 3 && tok !in stopTokens) {
-                        programsByToken.getOrPut(tok) { ArrayList() }.add(indexedProg)
-                    }
-                }
-            }
+            } else {
+                null
+            } ?: buildIndex(fingerprint, windowStart, now).also { cachedIndex = it }
 
             val today = LocalDate.now()
             val zone = ZoneId.systemDefault()
 
-            // 3. Match every completed game in near-O(1) via inverted token lookups
+            // Match every completed game in near-O(1) via inverted token lookups
             val groups = completedGames.map { game ->
                 val candidates = findCandidatesIndexed(
                     game = game,
-                    channelsByTvg = channelsByTvg,
-                    channelsByToken = channelsByToken,
-                    programsByToken = programsByToken
+                    channelsByTvg = index.channelsByTvg,
+                    channelsByToken = index.channelsByToken,
+                    programsByToken = index.programsByToken
                 )
                 val airedLocal = game.startEpochMillis?.let {
                     Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
@@ -221,6 +211,60 @@ class ReplayRepository(
             persistToDisk(key, now, groups)
             groups
         }
+    }
+
+    private fun buildIndex(
+        fingerprint: String,
+        windowStart: Long,
+        windowEnd: Long
+    ): ReplayIndex {
+        val enabledIds = iptvRepository.getEnabledPlaylistIds()
+        val catchupChannels = database.getCatchupChannels(enabledIds)
+
+        // 1. Pre-index catch-up channels ONCE (O(C))
+        val channelsByTvg = HashMap<String, MutableList<IndexedChannel>>(catchupChannels.size)
+        val channelsByToken = HashMap<String, MutableList<IndexedChannel>>()
+        val catchupTvgSet = HashSet<String>(catchupChannels.size)
+
+        for (ch in catchupChannels) {
+            val tvgLower = ch.tvgId?.lowercase().orEmpty()
+            val nameNorm = normalizeText(ch.name)
+            val indexed = IndexedChannel(ch, nameNorm, tvgLower)
+            if (tvgLower.isNotEmpty()) {
+                catchupTvgSet.add(tvgLower)
+                channelsByTvg.getOrPut(tvgLower) { ArrayList(2) }.add(indexed)
+            }
+            forEachToken(nameNorm) { tok ->
+                if (tok.length >= 2) {
+                    channelsByToken.getOrPut(tok) { ArrayList() }.add(indexed)
+                }
+            }
+        }
+
+        // 2. Load & index historical EPG strictly for catch-up channels via indexed SQL query
+        val epgHistory = database.getProgramsForTvgIds(catchupTvgSet, windowStart, windowEnd)
+        val programsByToken = HashMap<String, MutableList<IndexedProgram>>()
+
+        for (prog in epgHistory) {
+            val titleNorm = normalizeText(prog.title)
+            if (isExcludedShow(titleNorm)) continue
+            val indexedProg = IndexedProgram(prog, titleNorm)
+            forEachToken(titleNorm) { tok ->
+                if (tok.length >= 3 && tok !in stopTokens) {
+                    programsByToken.getOrPut(tok) { ArrayList() }.add(indexedProg)
+                }
+            }
+        }
+
+        return ReplayIndex(
+            playlistFingerprint = fingerprint,
+            builtAtMillis = windowEnd,
+            windowStartMillis = windowStart,
+            windowEndMillis = windowEnd,
+            channelsByTvg = channelsByTvg,
+            channelsByToken = channelsByToken,
+            programsByToken = programsByToken
+        )
     }
 
     /**
@@ -248,53 +292,46 @@ class ReplayRepository(
      */
     suspend fun findReplaysForGame(game: Game): List<ReplayCandidate> = withContext(Dispatchers.IO) {
         ensureDiskLoaded()
+        val now = System.currentTimeMillis()
         val cachedMatch = cachedGroups.firstOrNull { it.game.compositeKey == game.compositeKey }
-        if (cachedMatch != null && (System.currentTimeMillis() - cachedAtMillis) < CACHE_TTL_MILLIS && cachedMatch.candidates.isNotEmpty()) {
+        if (cachedMatch != null && (now - cachedAtMillis) < CACHE_TTL_MILLIS && cachedMatch.candidates.isNotEmpty()) {
             return@withContext cachedMatch.candidates
         }
         val gameStart = game.startEpochMillis ?: return@withContext emptyList()
-        val enabledIds = iptvRepository.getEnabledPlaylistIds()
-        val catchupChannels = database.getCatchupChannels(enabledIds)
-        if (catchupChannels.isEmpty()) return@withContext emptyList()
+        val fingerprint = buildPlaylistFingerprint(iptvRepository.playlists.value)
 
-        val channelsByTvg = HashMap<String, MutableList<IndexedChannel>>()
-        val channelsByToken = HashMap<String, MutableList<IndexedChannel>>()
-        val catchupTvgSet = HashSet<String>(catchupChannels.size)
-        for (ch in catchupChannels) {
-            val tvgLower = ch.tvgId?.lowercase().orEmpty()
-            val nameNorm = normalizeText(ch.name)
-            val indexed = IndexedChannel(ch, nameNorm, tvgLower)
-            if (tvgLower.isNotEmpty()) {
-                catchupTvgSet.add(tvgLower)
-                channelsByTvg.getOrPut(tvgLower) { ArrayList(2) }.add(indexed)
-            }
-            for (tok in tokenize(nameNorm)) {
-                if (tok.length >= 2) {
-                    channelsByToken.getOrPut(tok) { ArrayList() }.add(indexed)
-                }
-            }
+        // Reuse warm in-memory index whenever the event falls inside the indexed 54-hour window
+        val warmIndex = cachedIndex?.takeIf {
+            it.playlistFingerprint == fingerprint &&
+                (now - it.builtAtMillis) < INDEX_TTL_MILLIS &&
+                gameStart >= it.windowStartMillis &&
+                gameStart <= it.windowEndMillis
+        }
+        if (warmIndex != null) {
+            return@withContext findCandidatesIndexed(
+                game = game,
+                channelsByTvg = warmIndex.channelsByTvg,
+                channelsByToken = warmIndex.channelsByToken,
+                programsByToken = warmIndex.programsByToken
+            )
         }
 
-        val windowStart = gameStart - 6 * 3600_000L
-        val windowEnd = (gameStart + 8 * 3600_000L).coerceAtMost(System.currentTimeMillis())
-        val epgHistory = database.getProgramsForTvgIds(catchupTvgSet, windowStart, windowEnd)
-        val programsByToken = HashMap<String, MutableList<IndexedProgram>>()
-        for (prog in epgHistory) {
-            val titleNorm = normalizeText(prog.title)
-            if (excludedShowKeywords.any { titleNorm.contains(it) }) continue
-            val indexedProg = IndexedProgram(prog, titleNorm)
-            for (tok in tokenize(titleNorm)) {
-                if (tok.length >= 3 && tok !in stopTokens) {
-                    programsByToken.getOrPut(tok) { ArrayList() }.add(indexedProg)
-                }
-            }
+        // If the game is within the 54h replay window, build & cache the full reusable index once
+        val windowStart = (now - REPLAY_WINDOW_MILLIS)
+        val index = if (gameStart in windowStart..now) {
+            buildIndex(fingerprint, windowStart, now).also { cachedIndex = it }
+        } else {
+            val narrowStart = gameStart - 6 * 3600_000L
+            val narrowEnd = (gameStart + 8 * 3600_000L).coerceAtMost(now)
+            buildIndex(fingerprint, narrowStart, narrowEnd)
         }
+        if (index.channelsByTvg.isEmpty() && index.channelsByToken.isEmpty()) return@withContext emptyList()
 
         findCandidatesIndexed(
             game = game,
-            channelsByTvg = channelsByTvg,
-            channelsByToken = channelsByToken,
-            programsByToken = programsByToken
+            channelsByTvg = index.channelsByTvg,
+            channelsByToken = index.channelsByToken,
+            programsByToken = index.programsByToken
         )
     }
 
@@ -302,6 +339,7 @@ class ReplayRepository(
         cachedAtMillis = 0L
         cachedKey = ""
         hasScanned = false
+        cachedIndex = null
         runCatching { cacheFile?.delete() }
     }
 
@@ -411,31 +449,103 @@ class ReplayRepository(
         return best
     }
 
-    private fun normalizeText(input: String): String {
-        if (input.isBlank()) return ""
-        val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
-        val sb = StringBuilder(decomposed.length)
-        for (ch in decomposed) {
-            val type = Character.getType(ch)
-            if (type == Character.NON_SPACING_MARK.toInt()) continue
-            val lower = ch.lowercaseChar()
-            if (lower.isLetterOrDigit() || lower == ' ') {
-                sb.append(lower)
-            } else if (lower == '+') {
-                sb.append(" plus ")
-            } else {
-                sb.append(' ')
-            }
+    private fun isExcludedShow(titleNorm: String): Boolean {
+        for (kw in excludedShowKeywords) {
+            if (titleNorm.contains(kw)) return true
         }
-        return sb.toString().replace(MULTI_SPACE_REGEX, " ").trim()
+        return false
     }
 
-    private fun tokenize(normalized: String): List<String> =
-        if (normalized.isEmpty()) emptyList() else normalized.split(' ').filter { it.isNotEmpty() }
+    private inline fun forEachToken(normalized: String, action: (String) -> Unit) {
+        val len = normalized.length
+        var start = 0
+        while (start < len) {
+            while (start < len && normalized[start] == ' ') start++
+            if (start >= len) break
+            var end = start
+            while (end < len && normalized[end] != ' ') end++
+            action(normalized.substring(start, end))
+            start = end + 1
+        }
+    }
+
+    private fun tokenize(normalized: String): List<String> {
+        if (normalized.isEmpty()) return emptyList()
+        val tokens = ArrayList<String>(4)
+        forEachToken(normalized) { tokens.add(it) }
+        return tokens
+    }
 
     companion object {
         const val CACHE_TTL_MILLIS = 6 * 3600_000L // Auto-refresh every 6 hours
+        private const val INDEX_TTL_MILLIS = 5 * 60_000L // Reuse in-memory replay index for 5 minutes
+        private const val REPLAY_WINDOW_MILLIS = 54 * 3600_000L
         private const val MAX_CANDIDATES_PER_GAME = 30
-        private val MULTI_SPACE_REGEX = Regex("\\s+")
+
+        /**
+         * Stable fingerprint derived from persisted playlist metadata so the 6-hour replay
+         * disk cache survives app restarts and only invalidates when playlists/EPGs actually change.
+         */
+        internal fun buildPlaylistFingerprint(playlists: List<PlaylistProfile>): String {
+            val enabled = playlists.filter { it.isEnabled }.sortedBy { it.id }
+            if (enabled.isEmpty()) return "none"
+            val raw = enabled.joinToString(";") { p ->
+                "${p.id}:${p.lastSyncedEpochMillis ?: 0L}:${p.lastEpgSyncedEpochMillis ?: 0L}:${p.channelCount}"
+            }
+            return Integer.toHexString(raw.hashCode())
+        }
+
+        /**
+         * Fast text normalizer: avoids Normalizer.normalize(NFD) and Regex allocation on plain
+         * ASCII titles (the vast majority of EPG/channel names), collapsing whitespace inline.
+         */
+        internal fun normalizeText(input: String): String {
+            if (input.isBlank()) return ""
+            var hasNonAscii = false
+            for (i in 0 until input.length) {
+                if (input[i].code >= 128) {
+                    hasNonAscii = true
+                    break
+                }
+            }
+            val source = if (hasNonAscii) Normalizer.normalize(input, Normalizer.Form.NFD) else input
+            val sb = StringBuilder(source.length)
+            var lastWasSpace = true
+            for (i in 0 until source.length) {
+                val ch = source[i]
+                if (hasNonAscii && Character.getType(ch) == Character.NON_SPACING_MARK.toInt()) continue
+                val isAsciiAlnum = (ch in 'a'..'z') || (ch in '0'..'9')
+                val isAsciiUpper = ch in 'A'..'Z'
+                when {
+                    isAsciiAlnum -> {
+                        sb.append(ch)
+                        lastWasSpace = false
+                    }
+                    isAsciiUpper -> {
+                        sb.append((ch.code + 32).toChar())
+                        lastWasSpace = false
+                    }
+                    ch == '+' -> {
+                        if (!lastWasSpace) sb.append(' ')
+                        sb.append("plus ")
+                        lastWasSpace = true
+                    }
+                    hasNonAscii && ch.isLetterOrDigit() -> {
+                        sb.append(ch.lowercaseChar())
+                        lastWasSpace = false
+                    }
+                    else -> {
+                        if (!lastWasSpace) {
+                            sb.append(' ')
+                            lastWasSpace = true
+                        }
+                    }
+                }
+            }
+            if (sb.isNotEmpty() && sb[sb.length - 1] == ' ') {
+                sb.setLength(sb.length - 1)
+            }
+            return sb.toString()
+        }
     }
 }

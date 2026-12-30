@@ -94,16 +94,18 @@ class EspnRepository(
         league: League,
         dateParam: String?,
         visibleLeagues: List<League> = League.concreteLeagues.filter { it.defaultEnabled },
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        skipBroadcastEnrichment: Boolean = false
     ): ScoreboardResult {
-        val coalescingKey = "${league.id}_${dateParam ?: "default"}_${visibleLeagues.joinToString(",") { it.id }}_$forceRefresh"
+        val enrichTag = if (skipBroadcastEnrichment) "fast" else "full"
+        val coalescingKey = "${league.id}_${dateParam ?: "default"}_${visibleLeagues.joinToString(",") { it.id }}_${forceRefresh}_$enrichTag"
         val deferred = inFlightRequests.compute(coalescingKey) { _, existing ->
             if (existing != null && existing.isActive) {
                 existing
             } else {
                 repoScope.async {
                     try {
-                        executeFetchScoreboard(league, dateParam, visibleLeagues, forceRefresh)
+                        executeFetchScoreboard(league, dateParam, visibleLeagues, forceRefresh, skipBroadcastEnrichment)
                     } finally {
                         inFlightRequests.remove(coalescingKey)
                     }
@@ -117,7 +119,8 @@ class EspnRepository(
         league: League,
         dateParam: String?,
         visibleLeagues: List<League>,
-        forceRefresh: Boolean
+        forceRefresh: Boolean,
+        skipBroadcastEnrichment: Boolean = false
     ): ScoreboardResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val leaguesToFetch = if (league == League.ALL) {
@@ -175,7 +178,9 @@ class EspnRepository(
                 }
             }
             val ickxJob = if (includeIckx) async { supplementary.fetchIckxEvents(dateIso = ickxDateIso) } else null
-            val boxerbookScheduleJob = if (includeBoxerbook) async { supplementary.fetchBoxerbookSchedule(whenParam = "30d") } else null
+            val boxerbookScheduleJob = if (includeBoxerbook && !skipBroadcastEnrichment) {
+                async { supplementary.fetchBoxerbookSchedule(whenParam = "30d") }
+            } else null
             val boxerbookResultsJob = if (includeBoxerbook) async { supplementary.fetchBoxerbookResults(days = 2) } else null
 
             val espnOut = espnJobs.awaitAll()
@@ -301,7 +306,7 @@ class EspnRepository(
         }
 
         // Quietly warm ICKX EPG listings for the top broadcast networks on today's slate (cached 15m)
-        if (includeIckx && isTodayOrDefault && collectedGames.isNotEmpty()) {
+        if (!skipBroadcastEnrichment && includeIckx && isTodayOrDefault && collectedGames.isNotEmpty()) {
             val topNets = collectedGames.flatMap { it.broadcasts }.distinct().take(5)
             repoScope.launch {
                 runCatching { supplementary.syncIckxProgramsForNetworks(topNets, ickxDateIso) }
@@ -309,7 +314,7 @@ class EspnRepository(
         }
 
         // Enrich up to 6 games missing ESPN broadcast networks using TheSportsDB (free key 3 or user key, cached 60m)
-        val enrichedGames = if (supplementary != null && collectedGames.any { it.broadcasts.isEmpty() }) {
+        val enrichedGames = if (!skipBroadcastEnrichment && isTodayOrDefault && collectedGames.any { it.broadcasts.isEmpty() }) {
             val missing = collectedGames.filter { it.broadcasts.isEmpty() && !it.isFinal }.take(6)
             val tsdbMap = HashMap<String, List<String>>()
             for (g in missing) {
@@ -350,8 +355,12 @@ class EspnRepository(
         val today = LocalDate.now()
         val yesterday = today.minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE)
         coroutineScope {
-            val todayJob = async { fetchScoreboard(League.ALL, null, visibleLeagues, forceRefresh = false) }
-            val yestJob = async { fetchScoreboard(League.ALL, yesterday, visibleLeagues, forceRefresh = false) }
+            val todayJob = async {
+                fetchScoreboard(League.ALL, null, visibleLeagues, forceRefresh = false, skipBroadcastEnrichment = true)
+            }
+            val yestJob = async {
+                fetchScoreboard(League.ALL, yesterday, visibleLeagues, forceRefresh = false, skipBroadcastEnrichment = true)
+            }
             (todayJob.await().games + yestJob.await().games)
                 .filter { it.isFinal }
                 .distinctBy { it.compositeKey }

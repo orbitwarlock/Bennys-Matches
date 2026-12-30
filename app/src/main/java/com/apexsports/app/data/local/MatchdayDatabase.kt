@@ -484,8 +484,9 @@ class MatchdayDatabase(private val context: Context) :
     }
 
     /**
-     * Fast replay-only EPG lookup: skips programs belonging to non-catchup channels right
-     * inside the cursor loop to avoid allocating tens of thousands of unused objects.
+     * Indexed replay EPG lookup: queries strictly by channel_tvg_id (chunked to stay well under
+     * SQLite's bind-parameter limit) so SQLite hits idx_epg_tvg_time instead of scanning every
+     * non-catchup channel across the full 54-hour window.
      */
     fun getProgramsForTvgIds(
         tvgIdsLower: Set<String>,
@@ -493,35 +494,57 @@ class MatchdayDatabase(private val context: Context) :
         endMillis: Long
     ): List<EpgProgram> {
         if (tvgIdsLower.isEmpty()) return emptyList()
+        val normalizedIds = tvgIdsLower.asSequence()
+            .map { it.lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        if (normalizedIds.isEmpty()) return emptyList()
+
         val list = ArrayList<EpgProgram>()
-        readableDatabase.rawQuery(
-            """
-            SELECT id, source_playlist_id, channel_tvg_id, title, description, start_epoch, end_epoch, is_live_flag
-            FROM epg_programs
-            WHERE end_epoch >= ? AND start_epoch <= ?
-            ORDER BY start_epoch DESC
-            """.trimIndent(),
-            arrayOf(startMillis.toString(), endMillis.toString())
-        ).use { c ->
-            while (c.moveToNext()) {
-                val tvg = c.getString(2)?.lowercase() ?: continue
-                if (tvg !in tvgIdsLower) continue
-                val title = c.getString(3) ?: continue
-                if (title.length < 5) continue
-                list.add(
-                    EpgProgram(
-                        id = c.getLong(0),
-                        sourcePlaylistId = c.getString(1),
-                        channelTvgId = tvg,
-                        title = title,
-                        description = c.getString(4),
-                        startEpochMillis = c.getLong(5),
-                        endEpochMillis = c.getLong(6),
-                        isLiveFlag = c.getInt(7) == 1
+        val startArg = startMillis.toString()
+        val endArg = endMillis.toString()
+        val db = readableDatabase
+
+        for (chunk in normalizedIds.chunked(400)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            val args = Array(chunk.size + 2) { idx ->
+                when (idx) {
+                    chunk.size -> startArg
+                    chunk.size + 1 -> endArg
+                    else -> chunk[idx]
+                }
+            }
+            db.rawQuery(
+                """
+                SELECT id, source_playlist_id, channel_tvg_id, title, description, start_epoch, end_epoch, is_live_flag
+                FROM epg_programs
+                WHERE channel_tvg_id IN ($placeholders)
+                  AND end_epoch >= ?
+                  AND start_epoch <= ?
+                  AND LENGTH(title) >= 5
+                """.trimIndent(),
+                args
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val tvg = c.getString(2)?.lowercase() ?: continue
+                    val title = c.getString(3) ?: continue
+                    list.add(
+                        EpgProgram(
+                            id = c.getLong(0),
+                            sourcePlaylistId = c.getString(1),
+                            channelTvgId = tvg,
+                            title = title,
+                            description = c.getString(4),
+                            startEpochMillis = c.getLong(5),
+                            endEpochMillis = c.getLong(6),
+                            isLiveFlag = c.getInt(7) == 1
+                        )
                     )
-                )
+                }
             }
         }
+        list.sortByDescending { it.startEpochMillis }
         return list
     }
 

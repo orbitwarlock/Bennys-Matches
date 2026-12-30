@@ -1,8 +1,8 @@
 {
-  "versionCode": 21,
-  "versionName": "1.7.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.7.0.apk",
-  "sha256": "cb220c67fd7004448d709621a0c81aad93d84b4f371c67b809e8d9b929cfb84a",
-  "releaseNotes": "v1.7.0 Mobile Visual & UX Upgrade: Streamlined Home chrome (~150dp reclaimed — unified filter/league rail + compact date pill + slimmer Featured Hero card), adaptive luminance scrim for crisp white text over bright team colors, Live TV 1-tap Sports Quick-Jump pills & inline EPG progress bars, Replay cards styled with active EventCardStyle + per-card Peek/Hide toggle, and quick Event Card Style swatches right in the Settings Hub.",
+  "versionCode": 22,
+  "versionName": "1.7.1",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.7.1.apk",
+  "sha256": "be329465c4ecf558a6603dc301b061844097971f2bb6eaeacafd0221dae7b03c",
+  "releaseNotes": "v1.7.1 Replay Speedup: Indexed SQLite EPG lookups (filters strictly by catch-up channels using idx_epg_tvg_time instead of scanning the entire 54h table), fast replay path skipping wasted TheSportsDB/upcoming Boxerbook calls, ASCII-fast text normalizer & cached in-memory replay index for instant single-game lookups, and stable persisted playlist fingerprint so the 6-hour replay cache survives restarts.",
   "minAndroidSdk": 26
 }
