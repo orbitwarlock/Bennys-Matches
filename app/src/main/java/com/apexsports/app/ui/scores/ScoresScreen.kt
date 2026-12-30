@@ -80,6 +80,7 @@ import com.apexsports.app.domain.model.IptvChannel
 import com.apexsports.app.domain.model.League
 import com.apexsports.app.domain.model.RefreshInterval
 import com.apexsports.app.ui.components.BennysBrandIcon
+import com.apexsports.app.ui.components.eventCardSurfaceBackground
 import com.apexsports.app.ui.components.GameCard
 import com.apexsports.app.ui.components.MatchupBottomSheet
 import com.apexsports.app.ui.components.PulsingLiveDot
@@ -313,173 +314,204 @@ fun ScoresScreen(
                 )
             }
         } else {
-        // Segmented Yesterday | Today (solid white!) | Upcoming switcher + 2 filter rows + date stepper
-        val todayIdx = state.dateOptions.indexOfFirst { it.label == "Today" }.coerceAtLeast(0)
-        val yestIdx = (todayIdx - 1).coerceAtLeast(0)
-        val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
+        // Streamlined single-row compact header chrome (~150dp reclaimed!)
+        // Combines date stepper + status chips + league logos into ONE unified horizontal rail.
         val ctx = LocalContext.current
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(ApexColors.CardSurface)
-                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(24.dp))
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            listOf(
-                yestIdx to "Yesterday",
-                todayIdx to "Today",
-                tmrwIdx to "Upcoming"
-            ).forEach { (idx, label) ->
-                val sel = state.selectedDateIndex == idx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (sel) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { viewModel.selectDate(idx) }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ApexColors.CardSurface)
+                    .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                IconButton(
+                    onClick = { if (state.selectedDateIndex > 0) viewModel.selectDate(state.selectedDateIndex - 1) },
+                    enabled = state.selectedDateIndex > 0,
+                    modifier = Modifier.size(26.dp)
                 ) {
+                    Icon(Icons.Rounded.ChevronLeft, "Previous day", tint = if (state.selectedDateIndex > 0) ApexColors.PrimaryCta else ApexColors.TextTertiary, modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    text = state.selectedDate.date.format(DAY_HEADER_FORMATTER),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = ApexColors.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                IconButton(
+                    onClick = { if (state.selectedDateIndex < state.dateOptions.lastIndex) viewModel.selectDate(state.selectedDateIndex + 1) },
+                    enabled = state.selectedDateIndex < state.dateOptions.lastIndex,
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, "Next day", tint = if (state.selectedDateIndex < state.dateOptions.lastIndex) ApexColors.PrimaryCta else ApexColors.TextTertiary, modifier = Modifier.size(18.dp))
+                }
+            }
+            state.lastUpdatedEpochMillis?.let { millis ->
+                val formatted = Instant.ofEpochMilli(millis)
+                    .atZone(ZoneId.systemDefault())
+                    .format(LAST_UPDATED_FORMATTER)
+                Text(
+                    text = "Updated $formatted",
+                    fontSize = 10.5.sp,
+                    color = ApexColors.TextSecondary
+                )
+            }
+        }
+
+        // Single unified scrollable chip rail: Live | All | Fav | Upcoming | Final | League Logos
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            item(key = "uni_live") {
+                val selected = statusFilter == HomeStatusFilter.LIVE
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) ApexColors.LiveRed else ApexColors.CardSurface)
+                        .border(1.dp, if (selected) ApexColors.LiveRed else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                        .clickable {
+                            statusFilter = HomeStatusFilter.LIVE
+                            viewModel.selectLiveOnly()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    PulsingLiveDot(size = 5.dp)
                     Text(
-                        text = label,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (sel) androidx.compose.ui.graphics.Color(0xFF0A1F16) else ApexColors.TextSecondary
+                        text = if (state.totalLiveCount > 0) "Live ${state.totalLiveCount}" else "Live",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (selected) androidx.compose.ui.graphics.Color.White else ApexColors.TextPrimary
                     )
                 }
             }
-        }
-
-        // Row 1: League filter pills WITH tiny real league logos
-        if (!isMyTeamsTab) {
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item(key = "chip_all_lg") {
-                    val selected = state.selectedLeague == League.ALL && !state.liveOnly
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
-                            .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(20.dp))
-                            .clickable { viewModel.selectLeague(League.ALL) }
-                            .padding(horizontal = 15.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = "All leagues",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
-                        )
-                    }
-                }
-                items(state.visibleLeagues, key = { it.id }) { league ->
-                    val selected = league == state.selectedLeague && !state.liveOnly
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
-                            .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(20.dp))
-                            .clickable { viewModel.selectLeague(league) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        league.cdnLogoUrl?.let { url ->
-                            val req = remember(url, ctx) {
-                                ImageRequest.Builder(ctx).data(url).size(48).crossfade(false).build()
-                            }
-                            AsyncImage(model = req, contentDescription = league.label, modifier = Modifier.size(16.dp))
-                        }
-                        Text(
-                            text = league.label,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
-                        )
-                    }
-                }
-            }
-        }
-
-        // Row 2: Status filter pills (All | Live | Favorites | Upcoming | Finished)
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(HomeStatusFilter.entries, key = { it.name }) { filter ->
-                val selected = statusFilter == filter
+            item(key = "uni_all") {
+                val selected = statusFilter == HomeStatusFilter.ALL && state.selectedLeague == League.ALL && !state.liveOnly && !state.favoritesOnly
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
                         .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
                         .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
                         .clickable {
-                            statusFilter = filter
-                            when (filter) {
-                                HomeStatusFilter.LIVE -> viewModel.selectLiveOnly()
-                                HomeStatusFilter.FAVORITES -> viewModel.selectFavoritesOnly()
-                                else -> viewModel.selectLeague(state.selectedLeague)
-                            }
+                            statusFilter = HomeStatusFilter.ALL
+                            viewModel.selectLeague(League.ALL)
                         }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = if (filter == HomeStatusFilter.LIVE && state.totalLiveCount > 0) "Live (${state.totalLiveCount})" else filter.label,
+                        text = "All",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
                     )
                 }
             }
-        }
-
-        // Centered date stepper row (<  Thursday, Dec 24 / Updated 10:51 AM  >)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(
-                onClick = { if (state.selectedDateIndex > 0) viewModel.selectDate(state.selectedDateIndex - 1) },
-                enabled = state.selectedDateIndex > 0,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(Icons.Rounded.ChevronLeft, "Previous day", tint = if (state.selectedDateIndex > 0) ApexColors.PrimaryCta else ApexColors.TextTertiary)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = state.selectedDate.date.format(DAY_HEADER_FORMATTER),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = ApexColors.TextPrimary
-                )
-                state.lastUpdatedEpochMillis?.let { millis ->
-                    val formatted = Instant.ofEpochMilli(millis)
-                        .atZone(ZoneId.systemDefault())
-                        .format(LAST_UPDATED_FORMATTER)
+            item(key = "uni_fav") {
+                val selected = statusFilter == HomeStatusFilter.FAVORITES
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                        .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                        .clickable {
+                            statusFilter = HomeStatusFilter.FAVORITES
+                            viewModel.selectFavoritesOnly()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
                     Text(
-                        text = "Updated $formatted",
-                        fontSize = 10.5.sp,
-                        color = ApexColors.TextSecondary
+                        text = "★ Fav",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
                     )
                 }
             }
-            IconButton(
-                onClick = { if (state.selectedDateIndex < state.dateOptions.lastIndex) viewModel.selectDate(state.selectedDateIndex + 1) },
-                enabled = state.selectedDateIndex < state.dateOptions.lastIndex,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(Icons.Rounded.ChevronRight, "Next day", tint = if (state.selectedDateIndex < state.dateOptions.lastIndex) ApexColors.PrimaryCta else ApexColors.TextTertiary)
+            item(key = "uni_up") {
+                val selected = statusFilter == HomeStatusFilter.UPCOMING
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                        .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                        .clickable {
+                            statusFilter = HomeStatusFilter.UPCOMING
+                            viewModel.selectLeague(state.selectedLeague)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Upcoming",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
+                    )
+                }
+            }
+            item(key = "uni_fin") {
+                val selected = statusFilter == HomeStatusFilter.FINISHED
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                        .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                        .clickable {
+                            statusFilter = HomeStatusFilter.FINISHED
+                            viewModel.selectLeague(state.selectedLeague)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Final",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
+                    )
+                }
+            }
+            if (!isMyTeamsTab) {
+                items(state.visibleLeagues, key = { "uni_lg_${it.id}" }) { league ->
+                    val selected = league == state.selectedLeague && !state.liveOnly && !state.favoritesOnly
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                            .border(1.dp, if (selected) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
+                            .clickable {
+                                statusFilter = HomeStatusFilter.ALL
+                                viewModel.selectLeague(league)
+                            }
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        league.cdnLogoUrl?.let { url ->
+                            val req = remember(url, ctx) {
+                                ImageRequest.Builder(ctx).data(url).size(48).crossfade(false).build()
+                            }
+                            AsyncImage(model = req, contentDescription = league.label, modifier = Modifier.size(15.dp))
+                        }
+                        Text(
+                            text = league.label,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) ApexColors.OnPrimaryCta else ApexColors.TextPrimary
+                        )
+                    }
+                }
             }
         }
         }
@@ -854,24 +886,23 @@ private fun HomeHeroLiveCard(
     onChooseChannels: () -> Unit,
     onOpenDetail: () -> Unit
 ) {
+    val cardStyle = com.apexsports.app.ui.theme.LocalEventCardStyle.current
     val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF1A3A5C))
     val homeTint = com.apexsports.app.ui.theme.parseHexColor(game.homeTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF14422E))
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(ApexColors.CardSurface)
-            .background(
-                androidx.compose.ui.graphics.Brush.horizontalGradient(
-                    0.0f to awayTint.copy(alpha = 0.50f),
-                    0.5f to androidx.compose.ui.graphics.Color.Transparent,
-                    1.0f to homeTint.copy(alpha = 0.50f)
-                )
+            .clip(RoundedCornerShape(16.dp))
+            .eventCardSurfaceBackground(
+                style = cardStyle,
+                awayTint = awayTint,
+                homeTint = homeTint,
+                cardSurface = ApexColors.CardSurface
             )
-            .border(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
+            .border(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
             .clickable(onClick = onOpenDetail)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

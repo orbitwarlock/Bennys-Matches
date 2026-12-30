@@ -7,11 +7,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import com.apexsports.app.domain.model.EventCardStyle
 
 /**
  * Zero-allocation vector event card backgrounds drawn once via drawWithCache.
- * All 7 styles stay silky smooth at 60fps even on low-RAM Onn 4K Android TV boxes.
+ * Uses adaptive luminance scrims so bright team colors (yellows, light blues) stay crisp
+ * behind white text, while staying silky smooth at 60fps on Onn 4K Android TV boxes.
  */
 fun Modifier.eventCardSurfaceBackground(
     style: EventCardStyle,
@@ -22,11 +24,14 @@ fun Modifier.eventCardSurfaceBackground(
 ): Modifier = this.drawWithCache {
     val w = size.width
     val h = size.height
-    val awayStrong = awayTint.copy(alpha = 0.86f)
-    val homeStrong = homeTint.copy(alpha = 0.86f)
+    val maxLum = maxOf(awayTint.luminance(), homeTint.luminance())
+    val scrimTop = if (maxLum > 0.42f) 0.30f else 0.14f
+    val scrimBottom = if (maxLum > 0.42f) 0.56f else 0.44f
+    val awayStrong = awayTint.copy(alpha = 0.88f)
+    val homeStrong = homeTint.copy(alpha = 0.88f)
     val darkMatte = if (isLightTheme) cardSurface else Color(0xFF14161A)
     val scrim = Brush.verticalGradient(
-        colors = listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.44f))
+        colors = listOf(Color.Black.copy(alpha = scrimTop), Color.Black.copy(alpha = scrimBottom))
     )
     val dividerColor = Color.White.copy(alpha = 0.46f)
 

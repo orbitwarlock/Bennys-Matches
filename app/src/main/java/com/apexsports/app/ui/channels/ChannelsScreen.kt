@@ -85,7 +85,7 @@ fun ChannelsScreen(
             .fillMaxSize()
             .background(ApexColors.TrueBlack)
     ) {
-        // Header (clean â€” Guide removed, Categories moved under search bar!)
+        // Header (clean — Guide removed, Categories moved under search bar!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -110,7 +110,7 @@ fun ChannelsScreen(
                         else -> state.selectedCategory
                     }
                     Text(
-                        text = "${state.filteredChannels.size} channels â€¢ ${state.activePlaylistName} â€¢ $catName",
+                        text = "${state.filteredChannels.size} channels • ${state.activePlaylistName} • $catName",
                         style = MaterialTheme.typography.labelSmall,
                         color = ApexColors.TextSecondary,
                         maxLines = 1,
@@ -181,7 +181,36 @@ fun ChannelsScreen(
                 .padding(horizontal = 16.dp)
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Quick-jump sports network pills right under search
+        val quickNets = remember { listOf("ESPN", "TNT", "FOX", "CBS", "NBC", "DAZN", "PPV") }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(quickNets.size, key = { "qn_${quickNets[it]}" }) { idx ->
+                val net = quickNets[idx]
+                val active = state.searchQuery.equals(net, ignoreCase = true)
+                Text(
+                    text = net,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (active) ApexColors.OnPrimaryCta else ApexColors.TextPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) ApexColors.PrimaryCta else ApexColors.CardSurface)
+                        .border(1.dp, if (active) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(14.dp))
+                        .clickable {
+                            viewModel.updateSearch(if (active) "" else net)
+                        }
+                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         // Quick Categories button pinned right next to the scrolling category chips under search!
         Row(
@@ -224,7 +253,7 @@ fun ChannelsScreen(
                 }
                 item(key = "cat_fav") {
                     CategoryFilterChip(
-                        label = "â˜… Favorites (${state.favoriteIds.size})",
+                        label = "★ Favorites (${state.favoriteIds.size})",
                         selected = state.selectedCategory == ChannelsUiState.CATEGORY_FAVORITES,
                         onClick = { viewModel.selectCategory(ChannelsUiState.CATEGORY_FAVORITES) }
                     )
@@ -371,19 +400,19 @@ private fun CategoryBrowserSheet(
                 .padding(bottom = 24.dp)
         ) {
             Text(
-                text = "Categories â€¢ $playlistName",
+                text = "Categories • $playlistName",
                 style = MaterialTheme.typography.titleLarge,
                 color = ApexColors.TextPrimary
             )
             Text(
                 text = if (sortMode == CategorySortMode.PLAYLIST_DEFAULT) "Sorted by playlist provider order"
-                else "Sorted alphabetically (Aâ€“Z) per playlist",
+                else "Sorted alphabetically (A–Z) per playlist",
                 style = MaterialTheme.typography.labelSmall,
                 color = ApexColors.TextSecondary
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Sort mode segmented toggle: Playlist Default | Aâ€“Z
+            // Sort mode segmented toggle: Playlist Default | A–Z
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -659,12 +688,32 @@ private fun ChannelListRow(
                             .background(ApexColors.SuccessGreen)
                     )
                     Text(
-                        text = "${nowProgram.title} â€¢ till $endLabel",
+                        text = "${nowProgram.title} • till $endLabel",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = ApexColors.SuccessGreen,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val progFraction = remember(nowProgram.startEpochMillis, nowProgram.endEpochMillis) {
+                    val total = (nowProgram.endEpochMillis - nowProgram.startEpochMillis).coerceAtLeast(1L)
+                    ((System.currentTimeMillis() - nowProgram.startEpochMillis).toFloat() / total.toFloat()).coerceIn(0.03f, 1f)
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(ApexColors.SecondarySurface)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progFraction)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(ApexColors.SuccessGreen)
                     )
                 }
                 Spacer(modifier = Modifier.height(2.dp))

@@ -52,7 +52,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import com.apexsports.app.ui.components.eventCardSurfaceBackground
+import com.apexsports.app.ui.theme.LocalEventCardStyle
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -366,11 +369,17 @@ fun ReplaysScreen(
             ) {
                 itemsIndexed(filteredGroups, key = { idx, grp -> "replay_${grp.game.compositeKey}_$idx" }) { _, group ->
                     val game = group.game
-                    val hideScore = globalScoresHidden && game.compositeKey !in revealedKeys
+                    val isRevealed = game.compositeKey in revealedKeys
+                    val hideScore = globalScoresHidden && !isRevealed
                     ReplayMatchCard(
                         group = group,
                         hideScore = hideScore,
+                        canPeek = globalScoresHidden,
                         favoriteTeamKeys = favoriteKeys,
+                        onTogglePeek = {
+                            revealedKeys = if (isRevealed) revealedKeys - game.compositeKey
+                            else revealedKeys + game.compositeKey
+                        },
                         onOpen = { selectedGroupForSheet = group }
                     )
                 }
@@ -416,10 +425,13 @@ fun ReplaysScreen(
 private fun ReplayMatchCard(
     group: ReplayEventGroup,
     hideScore: Boolean,
+    canPeek: Boolean = false,
     favoriteTeamKeys: Set<String>,
+    onTogglePeek: () -> Unit = {},
     onOpen: () -> Unit
 ) {
     val game = group.game
+    val cardStyle = LocalEventCardStyle.current
     val awayTint = parseHexColor(game.awayTeam.colorHex, ApexColors.SecondarySurface)
     val homeTint = parseHexColor(game.homeTeam.colorHex, ApexColors.SecondarySurface)
     val cardShape = RoundedCornerShape(18.dp)
@@ -430,19 +442,15 @@ private fun ReplayMatchCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(ApexColors.CardSurface)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        awayTint.copy(alpha = 0.42f),
-                        ApexColors.CardSurface.copy(alpha = 0.65f),
-                        homeTint.copy(alpha = 0.36f)
-                    )
-                )
+            .eventCardSurfaceBackground(
+                style = cardStyle,
+                awayTint = awayTint,
+                homeTint = homeTint,
+                cardSurface = ApexColors.CardSurface
             )
-            .border(1.dp, ApexColors.HairlineBorder, cardShape)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), cardShape)
             .clickable(onClick = onOpen)
-            .padding(16.dp)
+            .padding(14.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Top row: League full name + "Aired today" / "Aired yesterday"
@@ -471,12 +479,30 @@ private fun ReplayMatchCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = group.airedLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ApexColors.TextPrimary.copy(alpha = 0.88f)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canPeek) {
+                        Text(
+                            text = if (hideScore) "Peek" else "Hide",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black.copy(alpha = 0.42f))
+                                .clickable(onClick = onTogglePeek)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text(
+                        text = group.airedLabel,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ApexColors.TextPrimary.copy(alpha = 0.88f)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

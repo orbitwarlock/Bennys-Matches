@@ -469,8 +469,45 @@ fun SettingsScreen(
                             tint = ApexColors.TextTertiary
                         )
                     }
-                    // Inline quick theme switcher pills right inside Themes & Spoilers card!
+                    // Inline quick theme & event card style switcher pills right inside Themes & Spoilers card!
                     if (category == SettingsCategory.APPEARANCE) {
+                        val activeCardStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
+                            initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(com.apexsports.app.domain.model.EventCardStyle.entries, key = { "hubcs_${it.id}" }) { cs ->
+                                val sel = cs == activeCardStyle
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .eventCardSurfaceBackground(
+                                            style = cs,
+                                            awayTint = Color(0xFF552583),
+                                            homeTint = Color(0xFF007A33),
+                                            cardSurface = ApexColors.SecondarySurface
+                                        )
+                                        .border(
+                                            width = if (sel) 2.dp else 1.dp,
+                                            color = if (sel) Color.White else Color.White.copy(alpha = 0.22f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            scope.launch { container.settingsRepository.setEventCardStyle(cs) }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = cs.label.substringBefore(" "),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
