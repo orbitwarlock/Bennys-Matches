@@ -392,76 +392,53 @@ class SupplementarySportsClient(
     }
 
     /**
-     * Fetches a widescreen matchup/stadium backdrop URL from TheSportsDB (cached in memory + SQLite).
-     * Priority: Event strThumb / strBanner → Venue strFanart1 / strThumb → Home Team strFanart1 / strBanner.
-     * Caches venues/teams for 30 days and events for 24 hours so free-tier calls stay tiny.
+     * Fetches a clean widescreen STADIUM / VENUE backdrop URL from TheSportsDB (cached 30 days in SQLite).
+     * Intentionally skips TheSportsDB event strThumb graphics because they bake Home-left/Away-right
+     * team logos & text onto the image, clashing with our Away @ Home overlays.
+     * Priority: Home Venue strFanart1 / strThumb → Home Team strFanart1 / strBanner.
      */
     suspend fun fetchEventBackdropUrl(game: Game): String? = withContext(Dispatchers.IO) {
         val homeName = game.homeTeam.displayName.trim()
-        val awayName = game.awayTeam.displayName.trim()
         if (homeName.isBlank() || homeName.equals("TBD", ignoreCase = true) || game.league == League.F1) {
             return@withContext null
         }
 
-        val eventCacheKey = "event:${game.compositeKey}"
-        tsdbArtworkMemCache[eventCacheKey]?.let { return@withContext it.ifBlank { null } }
-        database.getCachedArtworkUrl(eventCacheKey, ARTWORK_EVENT_TTL_MS)?.let { cached ->
-            tsdbArtworkMemCache[eventCacheKey] = cached
+        val venueCacheKey = "team_venue_v2:${homeName.lowercase()}"
+        tsdbArtworkMemCache[venueCacheKey]?.let { return@withContext it.ifBlank { null } }
+        database.getCachedArtworkUrl(venueCacheKey, ARTWORK_VENUE_TTL_MS)?.let { cached ->
+            tsdbArtworkMemCache[venueCacheKey] = cached
             return@withContext cached.ifBlank { null }
         }
 
         val key = resolveTheSportsDbKey()
-        val venueCacheKey = "team_venue:${homeName.lowercase()}"
+        var venueId: String? = null
+        var teamFanart: String? = null
 
-        // 1. Try exact matchup artwork first (e.g. "Manchester United vs Arsenal")
-        var resolvedUrl: String? = null
-        var venueIdFromEvent: String? = null
-        if (!awayName.equals("TBD", ignoreCase = true) && awayName.isNotBlank()) {
+        // 1. Resolve home team's venue ID (and team fanart fallback) in a single call
+        runCatching {
+            val body = fetchString("https://www.thesportsdb.com/api/v1/json/$key/searchteams.php?t=${encode(homeName)}")
+            val parsed = parseTeamArtworkJson(body)
+            venueId = parsed.venueId
+            teamFanart = parsed.fanartUrl
+        }
+
+        // 2. Fetch the actual HD stadium/arena photo via lookupvenue.php (cached 30 days)
+        val stadiumPhoto = if (!venueId.isNullOrBlank()) {
             runCatching {
-                val query = "${homeName}_vs_${awayName}".replace(' ', '_')
-                val body = fetchString("https://www.thesportsdb.com/api/v1/json/$key/searchevents.php?e=${encode(query)}")
-                val parsed = parseEventArtworkJson(body)
-                resolvedUrl = parsed.imageUrl
-                venueIdFromEvent = parsed.venueId
-            }
-        }
+                val vKey = "venue_v2:$venueId"
+                database.getCachedArtworkUrl(vKey, ARTWORK_VENUE_TTL_MS)?.ifBlank { null }
+                    ?: run {
+                        val vBody = fetchString("https://www.thesportsdb.com/api/v1/json/$key/lookupvenue.php?id=${encode(venueId!!)}")
+                        val vUrl = parseVenuePhotoJson(vBody).orEmpty()
+                        database.upsertArtworkUrl(vKey, vUrl)
+                        vUrl.ifBlank { null }
+                    }
+            }.getOrNull()
+        } else null
 
-        // 2. Fallback to cached Home Team Venue / Stadium photo (30-day TTL!)
-        if (resolvedUrl.isNullOrBlank()) {
-            val cachedVenueUrl = database.getCachedArtworkUrl(venueCacheKey, ARTWORK_VENUE_TTL_MS)
-            if (cachedVenueUrl != null) {
-                resolvedUrl = cachedVenueUrl.ifBlank { null }
-            } else {
-                var venueId = venueIdFromEvent
-                var teamFanart: String? = null
-                runCatching {
-                    val body = fetchString("https://www.thesportsdb.com/api/v1/json/$key/searchteams.php?t=${encode(homeName)}")
-                    val parsed = parseTeamArtworkJson(body)
-                    if (venueId.isNullOrBlank()) venueId = parsed.venueId
-                    teamFanart = parsed.fanartUrl
-                }
-                val stadiumPhoto = if (!venueId.isNullOrBlank()) {
-                    runCatching {
-                        val vKey = "venue:$venueId"
-                        database.getCachedArtworkUrl(vKey, ARTWORK_VENUE_TTL_MS)?.ifBlank { null }
-                            ?: run {
-                                val vBody = fetchString("https://www.thesportsdb.com/api/v1/json/$key/lookupvenue.php?id=${encode(venueId!!)}")
-                                val vUrl = parseVenuePhotoJson(vBody).orEmpty()
-                                database.upsertArtworkUrl(vKey, vUrl)
-                                vUrl.ifBlank { null }
-                            }
-                    }.getOrNull()
-                } else null
-
-                val bestFallback = stadiumPhoto ?: teamFanart.orEmpty()
-                database.upsertArtworkUrl(venueCacheKey, bestFallback)
-                resolvedUrl = bestFallback.ifBlank { null }
-            }
-        }
-
-        val finalValue = resolvedUrl.orEmpty()
-        tsdbArtworkMemCache[eventCacheKey] = finalValue
-        database.upsertArtworkUrl(eventCacheKey, finalValue)
+        val finalValue = (stadiumPhoto ?: teamFanart).orEmpty()
+        tsdbArtworkMemCache[venueCacheKey] = finalValue
+        database.upsertArtworkUrl(venueCacheKey, finalValue)
         finalValue.ifBlank { null }
     }
 

@@ -1,8 +1,8 @@
 {
-  "versionCode": 26,
-  "versionName": "1.7.5",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.7.5.apk",
-  "sha256": "21b481a42cae8279dfa851f03724c9ffd04a55a0660a97ce5ed70521f6ee339e",
-  "releaseNotes": "v1.7.5 Mobile Home Hero Backdrops: Displays cached TheSportsDB matchup/stadium artwork behind the Home featured live hero card under a dark readability scrim (keeping your active EventCardStyle underneath while loading or offline). (TV unchanged — stays on v1.7.4.)",
+  "versionCode": 27,
+  "versionName": "1.7.6",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-Mobile-v1.7.6.apk",
+  "sha256": "b5f0db8543eda504d9968a636ff9cb9c55a20875aefe8f0476945c38ae9fcd5b",
+  "releaseNotes": "v1.7.6 Clean Stadium Backdrops Fix: Switches hero and Event Detail backdrops to clean HD stadium/arena photos (lookupvenue.php) instead of TheSportsDB event strThumb graphics whose Home-left/Away-right logos clashed with our Away @ Home overlays. Bumps cache key to team_venue_v2 (30-day TTL) so existing installs refresh immediately.",
   "minAndroidSdk": 26
 }

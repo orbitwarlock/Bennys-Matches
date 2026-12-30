@@ -1,8 +1,8 @@
 {
-  "versionCode": 25,
-  "versionName": "1.7.4",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.7.4.apk",
-  "sha256": "9cc67b26bd08bf586b28216948371708f95cdbcba0e389de7e34bca2f6e7b877",
-  "releaseNotes": "v1.7.4 Stadium & Matchup Backdrops + TheSportsDB Fix: Migrates permanently disabled free key \"3\" to \"123\" (restores broadcast enrichment & unlocks HD imagery), adds persistent SQLite artwork_cache (30d venue/team TTL, 24h event TTL), and shows downsampled RGB_565 matchup/stadium backdrops behind the TV Spotlight Hero and Broadcast Game Hub header.",
+  "versionCode": 27,
+  "versionName": "1.7.6",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.7.6.apk",
+  "sha256": "87124d6dabf441bce82e9f0b1ec1ec755baf3dab1155f72e2316160afdddb632",
+  "releaseNotes": "v1.7.6 Clean Stadium Backdrops Fix: Switches Spotlight Hero and Game Hub backdrops to clean HD stadium/arena photos (lookupvenue.php) instead of TheSportsDB event strThumb graphics whose Home-left/Away-right logos clashed with our Away @ Home overlays. Bumps cache key to team_venue_v2 (30-day TTL) so existing installs refresh immediately.",
   "minAndroidSdk": 26
 }
