@@ -694,6 +694,7 @@ fun ScoresScreen(
                                     isFavorite = heroLive.hasFavoriteTeam(state.favoriteTeamKeys),
                                     matchCount = heroMatches.size,
                                     hideScore = heroHideScore,
+                                    espnRepository = espnRepo,
                                     dotCount = heroCandidates.size,
                                     activeDot = heroIndex.coerceIn(heroCandidates.indices),
                                     onSelectDot = { heroIndex = it },
@@ -879,6 +880,7 @@ private fun HomeHeroLiveCard(
     isFavorite: Boolean,
     matchCount: Int,
     hideScore: Boolean,
+    espnRepository: com.apexsports.app.data.repository.EspnRepository,
     dotCount: Int = 1,
     activeDot: Int = 0,
     onSelectDot: (Int) -> Unit = {},
@@ -889,7 +891,11 @@ private fun HomeHeroLiveCard(
     val cardStyle = com.apexsports.app.ui.theme.LocalEventCardStyle.current
     val awayTint = com.apexsports.app.ui.theme.parseHexColor(game.awayTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF1A3A5C))
     val homeTint = com.apexsports.app.ui.theme.parseHexColor(game.homeTeam.colorHex, androidx.compose.ui.graphics.Color(0xFF14422E))
-    Column(
+    var backdropUrl by remember(game.compositeKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(game.compositeKey) {
+        backdropUrl = runCatching { espnRepository.fetchEventBackdropUrl(game) }.getOrNull()
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -901,9 +907,34 @@ private fun HomeHeroLiveCard(
             )
             .border(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
             .clickable(onClick = onOpenDetail)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (!backdropUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = 0.36f,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.30f),
+                                androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.62f)
+                            )
+                        )
+                    )
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1042,6 +1073,7 @@ private fun HomeHeroLiveCard(
                     )
                 }
             }
+        }
         }
     }
 }
