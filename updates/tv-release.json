@@ -1,8 +1,8 @@
 {
-  "versionCode": 22,
-  "versionName": "1.7.1",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.7.1.apk",
-  "sha256": "5be7ed376f94a25928d4b17ec53c8e30915ad43bcd666da1d7f431530ed91edc",
-  "releaseNotes": "v1.7.1 Replay Speedup: Indexed SQLite EPG lookups (filters strictly by catch-up channels using idx_epg_tvg_time instead of scanning the entire 54h table), fast replay path skipping wasted TheSportsDB/upcoming Boxerbook calls, ASCII-fast text normalizer & cached in-memory replay index for instant single-game lookups, and stable persisted playlist fingerprint so the 6-hour replay cache survives restarts.",
+  "versionCode": 23,
+  "versionName": "1.7.2",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.7.2.apk",
+  "sha256": "630752d13b13bf92ff5746885346f142692018153b762366f27227368b1bb2ae",
+  "releaseNotes": "v1.7.2 Clean-Sheet TV Redesign: Floating Top Pill Dock (Tonight, Channels, Replays, Multiview, Settings) reclaiming ~180dp of canvas, Ambient Full-Bleed Spotlight Hero with rotating selector tiles, intent-driven horizontal swimlanes (Your Teams, Happening Right Now, Starting Soon, Browse by League), full-screen 4-tab Broadcast Game Hub (Streams w/ optional Health Check, Team Stats, Play-by-Play, Standings), Visual Sports Channel Wall with network quick-jumps & On Now/Up Next/Later rail, Editorial Replays Vault with logos/EventCardStyle & per-card Peek/Hide, bottom Live Game Filmstrip (↓) in Player, zero-keyboard first-launch QR onboarding, and 3-column Settings Hub. Fixed home-team ★ bug on game cards. (Mobile unchanged — stays on v1.7.1.)",
   "minAndroidSdk": 26
 }

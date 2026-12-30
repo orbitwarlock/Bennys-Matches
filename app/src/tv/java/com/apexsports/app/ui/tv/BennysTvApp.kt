@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,10 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.apexsports.app.ui.theme.ApexColors
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,18 +39,24 @@ import com.apexsports.app.domain.matcher.BroadcastMatcher
 import com.apexsports.app.domain.model.ContinueWatchingItem
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
-import com.apexsports.app.domain.model.League
+import com.apexsports.app.domain.model.MultiviewLayout
+import com.apexsports.app.domain.model.SpoilerSettings
 import com.apexsports.app.ui.channels.ChannelsViewModel
-import com.apexsports.app.ui.components.MatchupBottomSheet
 import com.apexsports.app.ui.components.UpdateAvailableDialog
 import com.apexsports.app.ui.multiview.MultiviewScreen
 import com.apexsports.app.ui.scores.ScoresViewModel
+import com.apexsports.app.ui.theme.ApexColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Dedicated 10-foot Android TV root composable matching all user reference screenshots.
- * Hosts TvWebServer on port 8765 while active so QR Setup (/setup), Web Remote (/watch),
- * and mobile "Send to Android TV" (/api/pair/transfer) all work seamlessly.
+ * Clean-sheet 10-foot Android TV root composable:
+ * - Floating Top Pill Dock (Tonight • Channels • Replays • Multiview • Settings) reclaiming ~180dp of canvas
+ * - Zero-Keyboard QR Onboarding on first launch when no playlists are configured
+ * - Full-screen Broadcast Game Hub (replaces mobile MatchupBottomSheet)
+ * - Always-on TvWebServer on port 8765 for QR Setup (/setup), Web Remote (/watch) & Send to TV
  */
 @Composable
 fun BennysTvApp(container: AppContainer) {
@@ -65,28 +68,29 @@ fun BennysTvApp(container: AppContainer) {
     var multiviewSecondaryChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var multiviewSecondaryGameId by remember { mutableStateOf<String?>(null) }
     var multiviewSecondaryBackups by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
-    val savedMultiviewLayout by container.settingsRepository.multiviewLayout.collectAsStateWithLifecycle(
-        initialValue = com.apexsports.app.domain.model.MultiviewLayout.AUTO
-    )
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var statsGame by remember { mutableStateOf<Game?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
+    var showHomeSearch by remember { mutableStateOf(false) }
+    var dismissedOnboarding by remember { mutableStateOf(false) }
+
+    val savedMultiviewLayout by container.settingsRepository.multiviewLayout.collectAsStateWithLifecycle(
+        initialValue = MultiviewLayout.AUTO
+    )
+    val spoilers by container.settingsRepository.spoilerSettings.collectAsStateWithLifecycle(
+        initialValue = SpoilerSettings()
+    )
+    val playlists by container.iptvRepository.playlists.collectAsStateWithLifecycle()
+    val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
+    val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
 
     LaunchedEffect(tvToastMessage) {
         if (tvToastMessage != null) {
             delay(7_000L)
             tvToastMessage = null
         }
-    }
-
-    val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
-    val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
-    val leagueOrder by container.settingsRepository.leagueOrder.collectAsStateWithLifecycle(League.concreteLeagues)
-    val hiddenLeagues by container.settingsRepository.hiddenLeagues.collectAsStateWithLifecycle(emptySet())
-    val pinnedLeagues = remember(leagueOrder, hiddenLeagues) {
-        leagueOrder.filter { it !in hiddenLeagues && it != League.ALL && it != League.SOCCER_ALL }
     }
 
     val scoresVm: ScoresViewModel = viewModel(
@@ -133,6 +137,49 @@ fun BennysTvApp(container: AppContainer) {
         isPlayerOpen = true
     }
 
+    val watchBestForGame: (Game) -> Unit = { game ->
+        scope.launch {
+            val matches = withContext(Dispatchers.Default) {
+                val cached = scoresState.matchedByGameId[game.id]
+                if (!cached.isNullOrEmpty()) cached
+                else BroadcastMatcher.matchGameIndexed(
+                    game,
+                    BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
+                )
+            }
+            val best = matches.firstOrNull()
+            if (best != null) {
+                openPlayer(best.channel, matches.map { it.channel }, game.displayMatchup, game.isFinal)
+            } else {
+                selectedGame = game
+                tvToastMessage = "No auto-matched stream yet — pick a channel or check Live TV."
+            }
+        }
+    }
+
+    val openMultiviewForGame: (Game) -> Unit = { game ->
+        scope.launch {
+            val currentPlaying = playbackState.currentChannel
+            val matches = withContext(Dispatchers.Default) {
+                val cached = scoresState.matchedByGameId[game.id]
+                if (!cached.isNullOrEmpty()) cached
+                else BroadcastMatcher.matchGameIndexed(
+                    game,
+                    BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
+                )
+            }
+            val second = matches.firstOrNull()?.channel
+            container.playbackManager.stop()
+            multiviewPrimaryChannel = currentPlaying ?: second
+            multiviewSecondaryChannel = if (currentPlaying != null) second else null
+            multiviewSecondaryGameId = if (currentPlaying != null) game.id else null
+            multiviewSecondaryBackups = matches.map { it.channel }
+            selectedGame = null
+            isPlayerOpen = false
+            isMultiviewOpen = true
+        }
+    }
+
     // Always-on lightweight local HTTP server for QR Setup, Web Remote & mobile Send to TV
     val tvWebServer = remember(container) {
         TvWebServer(
@@ -145,8 +192,7 @@ fun BennysTvApp(container: AppContainer) {
                         }).firstOrNull { it.compositeKey == compositeKey } ?: return@launch
                         val bestAndQueue = withContext(Dispatchers.Default) {
                             val idx = BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                            val matches = BroadcastMatcher.matchGameIndexed(game, idx)
-                            matches
+                            BroadcastMatcher.matchGameIndexed(game, idx)
                         }
                         val best = bestAndQueue.firstOrNull()
                         if (best != null) {
@@ -188,6 +234,7 @@ fun BennysTvApp(container: AppContainer) {
             onConfigChanged = { msg ->
                 lastWebEvent = msg
                 tvToastMessage = msg
+                if (playlists.isNotEmpty()) dismissedOnboarding = true
             }
         )
     }
@@ -200,8 +247,53 @@ fun BennysTvApp(container: AppContainer) {
     val openCurrentPlayer: (() -> Unit)? = playbackState.currentChannel?.let {
         { isPlayerOpen = true }
     }
+    val enabledCount = playlists.count { it.isEnabled }
+    val globalSpoilersHidden = spoilers.hideAllLiveScores && spoilers.hideCompletedScores
 
     when {
+        selectedGame != null -> {
+            val game = selectedGame!!
+            val matches = scoresState.matchedByGameId[game.id].orEmpty()
+            val isFav = game.hasFavoriteTeam(scoresState.favoriteTeamKeys)
+            val hide = (game.isFinal && spoilers.hideCompletedScores) ||
+                (game.isLive && spoilers.hideAllLiveScores) ||
+                (game.isLive && isFav && spoilers.hideFavoriteLiveScores)
+            TvGameHubScreen(
+                game = game,
+                matchedChannels = matches,
+                favoriteTeamKeys = scoresState.favoriteTeamKeys,
+                hideScores = hide,
+                container = container,
+                onToggleFavoriteTeam = scoresVm::toggleFavoriteTeam,
+                onTogglePinChannel = { broadcast, chId, pinned ->
+                    if (pinned) scoresVm.unpinBroadcastChannel(broadcast)
+                    else scoresVm.pinBroadcastChannel(broadcast, chId)
+                },
+                onWatchChannel = { ch, q, label ->
+                    selectedGame = null
+                    openPlayer(ch, q, label, false)
+                },
+                onWatchReplay = { ch, q, label ->
+                    selectedGame = null
+                    openPlayer(ch, q, label, true)
+                },
+                onOpenMultiview = { primary, q ->
+                    container.playbackManager.stop()
+                    multiviewPrimaryChannel = primary
+                    multiviewSecondaryChannel = null
+                    multiviewSecondaryBackups = q
+                    selectedGame = null
+                    isPlayerOpen = false
+                    isMultiviewOpen = true
+                },
+                onBrowseAllChannels = {
+                    selectedGame = null
+                    activeDestination = TvDestination.LiveTv
+                },
+                onBack = { selectedGame = null }
+            )
+        }
+
         statsGame != null -> {
             val sg = statsGame!!
             val sgMatches = scoresState.matchedByGameId[sg.id].orEmpty()
@@ -229,50 +321,12 @@ fun BennysTvApp(container: AppContainer) {
                 onRecordRecentChannel = { ch ->
                     recentTvChannels = (listOf(ch) + recentTvChannels.filterNot { it.id == ch.id }).take(12)
                 },
-                onPickLiveGame = { game ->
-                    scope.launch {
-                        val matches = withContext(Dispatchers.Default) {
-                            val cached = scoresState.matchedByGameId[game.id]
-                            if (!cached.isNullOrEmpty()) cached
-                            else BroadcastMatcher.matchGameIndexed(
-                                game,
-                                BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                            )
-                        }
-                        matches.firstOrNull()?.let { best ->
-                            openPlayer(best.channel, matches.map { it.channel }, game.displayMatchup, false)
-                        } ?: run {
-                            tvToastMessage = "No matching IPTV channel found for ${game.displayMatchup}"
-                        }
-                    }
-                },
-                onOpenLiveGameMultiview = { game ->
-                    scope.launch {
-                        val currentPlaying = playbackState.currentChannel
-                        val matches = withContext(Dispatchers.Default) {
-                            val cached = scoresState.matchedByGameId[game.id]
-                            if (!cached.isNullOrEmpty()) cached
-                            else BroadcastMatcher.matchGameIndexed(
-                                game,
-                                BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                            )
-                        }
-                        val second = matches.firstOrNull()?.channel
-                        // Release single-player decoder & connection BEFORE opening Multiview!
-                        container.playbackManager.stop()
-                        multiviewPrimaryChannel = currentPlaying ?: second
-                        multiviewSecondaryChannel = if (currentPlaying != null) second else null
-                        multiviewSecondaryGameId = if (currentPlaying != null) game.id else null
-                        multiviewSecondaryBackups = matches.map { it.channel }
-                        isPlayerOpen = false
-                        isMultiviewOpen = true
-                    }
-                },
+                onPickLiveGame = watchBestForGame,
+                onOpenLiveGameMultiview = openMultiviewForGame,
                 onBack = { isPlayerOpen = false },
                 onOpenMultiview = {
                     multiviewPrimaryChannel = playbackState.currentChannel
                     multiviewSecondaryChannel = null
-                    // Release single-player decoder & connection BEFORE opening Multiview!
                     container.playbackManager.stop()
                     isPlayerOpen = false
                     isMultiviewOpen = true
@@ -310,17 +364,21 @@ fun BennysTvApp(container: AppContainer) {
         }
 
         else -> {
-            // Back button on any non-Home TV tab returns to Home cleanly instead of exiting the app
             BackHandler(enabled = activeDestination != TvDestination.Home && activeDestination != TvDestination.Settings) {
                 activeDestination = TvDestination.Home
             }
+            val showOnboarding = playlists.isEmpty() && !dismissedOnboarding && activeDestination == TvDestination.Home
+
             TvBackdrop {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        TvSidebar(
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        TvTopPillDock(
                             active = activeDestination,
-                            pinnedLeagues = pinnedLeagues,
-                            liveCountsByLeague = scoresState.liveCountsByLeague,
+                            syncedPlaylistCount = enabledCount,
+                            activeChannelName = playbackState.currentChannel?.name,
+                            spoilersHidden = globalSpoilersHidden,
+                            showSearchButton = activeDestination == TvDestination.Home && !showOnboarding,
+                            isSearchOpen = showHomeSearch,
                             onSelect = { dest ->
                                 if (dest == TvDestination.Multiview) {
                                     multiviewPrimaryChannel = playbackState.currentChannel
@@ -328,19 +386,51 @@ fun BennysTvApp(container: AppContainer) {
                                     container.playbackManager.stop()
                                     isMultiviewOpen = true
                                 } else {
+                                    showHomeSearch = false
                                     activeDestination = dest
+                                }
+                            },
+                            onOpenNowPlaying = openCurrentPlayer,
+                            onToggleSearch = {
+                                val next = !showHomeSearch
+                                showHomeSearch = next
+                                if (!next) {
+                                    scoresVm.setSearchActive(false)
+                                    scoresVm.updateSearchQuery("")
+                                }
+                            },
+                            onToggleSpoilers = {
+                                scope.launch {
+                                    val next = !globalSpoilersHidden
+                                    container.settingsRepository.setSpoilerSettings(
+                                        spoilers.copy(
+                                            hideAllLiveScores = next,
+                                            hideCompletedScores = next,
+                                            hideReplayScores = if (next) true else spoilers.hideReplayScores
+                                        )
+                                    )
                                 }
                             }
                         )
 
                         Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                            when (activeDestination) {
-                                TvDestination.LiveTv -> TvLiveTvScreen(
+                            when {
+                                showOnboarding -> TvQrOnboardingScreen(
+                                    setupUrl = tvWebServer.setupUrl,
+                                    onAddManually = {
+                                        dismissedOnboarding = true
+                                        activeDestination = TvDestination.Settings
+                                    },
+                                    onSkip = { dismissedOnboarding = true }
+                                )
+
+                                activeDestination == TvDestination.LiveTv -> TvLiveTvScreen(
                                     viewModel = channelsVm,
+                                    database = container.database,
                                     onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) }
                                 )
 
-                                TvDestination.Settings -> TvSettingsScreen(
+                                activeDestination == TvDestination.Settings -> TvSettingsScreen(
                                     container = container,
                                     tvWebServer = tvWebServer,
                                     lastWebEvent = lastWebEvent,
@@ -352,22 +442,26 @@ fun BennysTvApp(container: AppContainer) {
                                     destination = activeDestination,
                                     scoresViewModel = scoresVm,
                                     container = container,
-                                    onSelectDestination = { activeDestination = it },
+                                    showSearch = showHomeSearch,
+                                    onSelectDestination = {
+                                        showHomeSearch = false
+                                        activeDestination = it
+                                    },
                                     onOpenGame = { selectedGame = it },
-                                    onWatchChannel = openPlayer,
-                                    onOpenLiveTv = { activeDestination = TvDestination.LiveTv },
-                                    onOpenPlayer = openCurrentPlayer
+                                    onWatchBestGame = watchBestForGame,
+                                    onOpenMultiviewGame = openMultiviewForGame,
+                                    onWatchChannel = openPlayer
                                 )
                             }
                         }
                     }
 
-                    // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV!
+                    // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV
                     tvToastMessage?.let { toast ->
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = 18.dp, start = 24.dp, end = 24.dp)
+                                .padding(top = 68.dp, start = 24.dp, end = 24.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(ApexColors.SuccessGreenSoft)
                                 .border(1.5.dp, ApexColors.SuccessGreen, RoundedCornerShape(14.dp))
@@ -394,40 +488,8 @@ fun BennysTvApp(container: AppContainer) {
         }
     }
 
-    // Automatic Update / Later popup on TV (no need to dig into Settings!)
+    // Automatic Update / Later popup on TV
     UpdateAvailableDialog()
-
-    selectedGame?.let { game ->
-        val matches = scoresState.matchedByGameId[game.id].orEmpty()
-        MatchupBottomSheet(
-            game = game,
-            matchedChannels = matches,
-            allChannels = allChannels,
-            favoriteTeamKeys = scoresState.favoriteTeamKeys,
-            onToggleFavoriteTeam = scoresVm::toggleFavoriteTeam,
-            onTogglePinChannel = { broadcast, chId, pinned ->
-                if (pinned) scoresVm.unpinBroadcastChannel(broadcast)
-                else scoresVm.pinBroadcastChannel(broadcast, chId)
-            },
-            onDismiss = { selectedGame = null },
-            onWatchChannel = { ch, q, label ->
-                selectedGame = null
-                openPlayer(ch, q, label, false)
-            },
-            onWatchReplay = { ch, q, label ->
-                selectedGame = null
-                openPlayer(ch, q, label, true)
-            },
-            onOpenSettings = {
-                selectedGame = null
-                activeDestination = TvDestination.Settings
-            },
-            onOpenStats = {
-                selectedGame = null
-                statsGame = game
-            }
-        )
-    }
 }
 
 @Suppress("UNCHECKED_CAST")

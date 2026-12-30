@@ -221,12 +221,10 @@ fun TvSettingsScreen(
         if (section == TvSettingsSection.HUB) {
             val targetSection = if (returningFromSubpage) lastHubSection else TvSettingsSection.ACCOUNT
             val targetIdx = when (targetSection) {
-                TvSettingsSection.ACCOUNT, TvSettingsSection.RECEIVE -> 1
-                TvSettingsSection.ADD_PLAYLIST, TvSettingsSection.WEB_REMOTE -> 2
-                TvSettingsSection.LEAGUES, TvSettingsSection.FAVORITES -> 3
-                TvSettingsSection.SCORES, TvSettingsSection.PLAYER -> 4
-                TvSettingsSection.APIS, TvSettingsSection.STORAGE -> 5
-                TvSettingsSection.APPEARANCE -> 6
+                TvSettingsSection.ACCOUNT, TvSettingsSection.ADD_PLAYLIST, TvSettingsSection.RECEIVE -> 1
+                TvSettingsSection.LEAGUES, TvSettingsSection.PLAYER, TvSettingsSection.SCORES -> 2
+                TvSettingsSection.FAVORITES, TvSettingsSection.APIS, TvSettingsSection.STORAGE -> 3
+                TvSettingsSection.WEB_REMOTE, TvSettingsSection.APPEARANCE -> 4
                 else -> 1
             }
             listState.scrollToItem(targetIdx)
@@ -500,19 +498,26 @@ fun TvSettingsScreen(
                         }
                     }
 
-                    // 2-Column Settings Hub Grid (cuts vertical scrolling in half!)
+                    // Clean-sheet 3×2 Visual Settings Hub Tiles (retaining EVERY single sub-screen!)
                     item(key = "hub_row_1") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TvHubCard(
-                                title = "Profile & IPTV Account",
-                                subtitle = if (playlists.isEmpty()) "Add via QR or remote" else "${enabledPlaylists.size} active • $totalChannels ch",
+                                title = "Sources & QR Sync",
+                                subtitle = if (playlists.isEmpty()) "No playlists yet • Scan QR or add manually" else "${enabledPlaylists.size} active • $totalChannels ch • EPG $avgEpg%",
                                 icon = Icons.Rounded.AccountCircle,
                                 modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ACCOUNT)),
                                 onClick = { openHubSection(TvSettingsSection.ACCOUNT) }
                             )
                             TvHubCard(
-                                title = "Receive from phone",
-                                subtitle = "Local pairing code: ${tvWebServer.pairingCode}",
+                                title = "Set up with phone (QR)",
+                                subtitle = "Xtream/M3U + leagues & teams in 60s",
+                                icon = Icons.Rounded.QrCode2,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ADD_PLAYLIST)),
+                                onClick = { openHubSection(TvSettingsSection.ADD_PLAYLIST) }
+                            )
+                            TvHubCard(
+                                title = "Receive & Web Remote",
+                                subtitle = "Pair code ${tvWebServer.pairingCode} • Phone remote",
                                 icon = Icons.Rounded.CloudDownload,
                                 modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.RECEIVE)),
                                 onClick = { openHubSection(TvSettingsSection.RECEIVE) }
@@ -520,81 +525,78 @@ fun TvSettingsScreen(
                         }
                     }
                     item(key = "hub_row_2") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TvHubCard(
-                                title = "Set up with phone (QR)",
-                                subtitle = "Xtream/M3U + leagues & teams",
-                                icon = Icons.Rounded.QrCode2,
-                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.ADD_PLAYLIST)),
-                                onClick = { openHubSection(TvSettingsSection.ADD_PLAYLIST) }
-                            )
-                            TvHubCard(
-                                title = "Web Remote",
-                                subtitle = "Control TV from phone browser",
-                                icon = Icons.Rounded.QrCode2,
-                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.WEB_REMOTE)),
-                                onClick = { openHubSection(TvSettingsSection.WEB_REMOTE) }
-                            )
-                        }
-                    }
-                    item(key = "hub_row_3") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            TvHubCard(
-                                title = "Leagues",
-                                subtitle = "${leagueOrder.count { it !in hiddenLeagues && it != League.SOCCER_ALL }} visible • Toggle & order",
-                                icon = Icons.Rounded.GridView,
+                                title = "Sports & My Teams",
+                                subtitle = "${leagueOrder.count { it !in hiddenLeagues && it != League.SOCCER_ALL }} leagues • ${favorites.size} favorite teams",
+                                icon = Icons.Rounded.Star,
                                 modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.LEAGUES)),
                                 onClick = { openHubSection(TvSettingsSection.LEAGUES) }
                             )
                             TvHubCard(
-                                title = "Favorite Teams",
-                                subtitle = "${favorites.size} teams followed",
-                                icon = Icons.Rounded.Star,
-                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.FAVORITES)),
-                                onClick = { openHubSection(TvSettingsSection.FAVORITES) }
-                            )
-                        }
-                    }
-                    item(key = "hub_row_4") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            TvHubCard(
-                                title = "Scores & Spoilers",
-                                subtitle = "Refresh ${refreshInterval.label} • ${if (groupByStatus) "Grouped" else "Chronological"}",
-                                icon = Icons.Rounded.LiveTv,
-                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.SCORES)),
-                                onClick = { openHubSection(TvSettingsSection.SCORES) }
-                            )
-                            TvHubCard(
-                                title = "Player & Failover",
+                                title = "Playback & Failover",
                                 subtitle = "${streamFormat.label} • Failover ${if (autoFailover) "${stallTimeout}s" else "Off"} • ${region.label}",
                                 icon = Icons.Rounded.PlayArrow,
                                 modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.PLAYER)),
                                 onClick = { openHubSection(TvSettingsSection.PLAYER) }
                             )
+                            TvHubCard(
+                                title = "Scores & Spoilers",
+                                subtitle = "Refresh ${refreshInterval.label} • ${if (spoilers.hideReplayScores) "Replay spoilers hidden" else "All shown"}",
+                                icon = Icons.Rounded.LiveTv,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.SCORES)),
+                                onClick = { openHubSection(TvSettingsSection.SCORES) }
+                            )
                         }
                     }
-                    item(key = "hub_row_5") {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item(key = "hub_row_3") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TvHubCard(
-                                title = "APIs & Integrations",
+                                title = "Favorite Teams",
+                                subtitle = if (favorites.isEmpty()) "Follow teams across all sports" else "${favorites.size} followed • Priority on Tonight",
+                                icon = Icons.Rounded.Star,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.FAVORITES)),
+                                onClick = { openHubSection(TvSettingsSection.FAVORITES) }
+                            )
+                            TvHubCard(
+                                title = "Data & APIs",
                                 subtitle = buildString {
                                     append(if (container.secureStorage.getIckxToken().isNotBlank()) "ICKX ✓" else "ICKX")
                                     append(" • ")
                                     append(if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) "Boxerbook ✓" else "Boxerbook")
                                     append(" • ")
-                                    append(if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "TheSportsDB ✓" else "TheSportsDB")
+                                    append(if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "TSDB ✓" else "TSDB")
                                 },
                                 icon = Icons.Rounded.Sync,
                                 modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APIS)),
                                 onClick = { openHubSection(TvSettingsSection.APIS) }
                             )
                             TvHubCard(
-                                title = "Storage & Updates",
-                                subtitle = "Caches, logs & OTA updates",
+                                title = "System & Updates",
+                                subtitle = "Storage, diagnostics & OTA updates",
                                 icon = Icons.Rounded.Storage,
                                 modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.STORAGE)),
                                 onClick = { openHubSection(TvSettingsSection.STORAGE) }
                             )
+                        }
+                    }
+                    item(key = "hub_row_4") {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvHubCard(
+                                title = "Web Remote",
+                                subtitle = "Open remote control on your phone browser",
+                                icon = Icons.Rounded.QrCode2,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.WEB_REMOTE)),
+                                onClick = { openHubSection(TvSettingsSection.WEB_REMOTE) }
+                            )
+                            TvHubCard(
+                                title = "Appearance & Card Style",
+                                subtitle = "${theme.label} • Event card styles",
+                                icon = Icons.Rounded.Palette,
+                                modifier = Modifier.weight(1f).focusRequester(hubFocusRequesters.getValue(TvSettingsSection.APPEARANCE)),
+                                onClick = { openHubSection(TvSettingsSection.APPEARANCE) }
+                            )
+                            Spacer(Modifier.weight(1f))
                         }
                     }
                     // Bottom Full-Width Theme Preview Strip (all 7 color-filled pills right on Hub!)

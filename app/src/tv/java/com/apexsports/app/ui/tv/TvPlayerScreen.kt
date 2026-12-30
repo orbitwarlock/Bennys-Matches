@@ -157,6 +157,7 @@ fun TvPlayerScreen(
     var showOsd by remember { mutableStateOf(true) }
     var activeDrawer by remember { mutableStateOf(TvPlayerDrawer.NONE) }
     var showTicker by remember { mutableStateOf(false) }
+    var showFilmstrip by remember { mutableStateOf(false) }
     var pendingUpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var lastChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var currentChannelTrack by remember { mutableStateOf<IptvChannel?>(null) }
@@ -351,6 +352,9 @@ fun TvPlayerScreen(
             activeDrawer != TvPlayerDrawer.NONE -> {
                 activeDrawer = TvPlayerDrawer.NONE
             }
+            showFilmstrip -> {
+                showFilmstrip = false
+            }
             showOsd -> {
                 showOsd = false
             }
@@ -465,7 +469,11 @@ fun TvPlayerScreen(
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            activeDrawer = TvPlayerDrawer.CHANNELS
+                            if (liveGames.any { it.isLive }) {
+                                showFilmstrip = !showFilmstrip
+                            } else {
+                                activeDrawer = TvPlayerDrawer.CHANNELS
+                            }
                             true
                         } else false
                     }
@@ -602,6 +610,70 @@ fun TvPlayerScreen(
             parseTeamHex(matchedGameForStats?.homeTeam?.colorHex)
                 ?: parseTeamHex(matchedGameForStats?.awayTeam?.colorHex)
                 ?: Color.White
+        }
+
+        // Clean-sheet bottom Live Game Filmstrip (press ↓ while watching to surf without hiding the game!)
+        val liveOnlyFilmstrip = remember(liveGames) { liveGames.filter { it.isLive } }
+        AnimatedVisibility(
+            visible = showFilmstrip && activeDrawer == TvPlayerDrawer.NONE && liveOnlyFilmstrip.isNotEmpty(),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = if (showOsd) 196.dp else 20.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "SURF OTHER LIVE GAMES  •  PRESS BACK TO CLOSE",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.sp,
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(liveOnlyFilmstrip, key = { "fs_${it.compositeKey}" }) { lg ->
+                        var fsFocused by remember { mutableStateOf(false) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (fsFocused) Color.White else Color(0xDD0B1018))
+                                .border(
+                                    width = if (fsFocused) 2.5.dp else 1.dp,
+                                    color = if (fsFocused) Color.White else Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .tvFocusableClick(
+                                    onClick = {
+                                        showFilmstrip = false
+                                        onPickLiveGame(lg)
+                                    },
+                                    onFocusedChange = { fsFocused = it }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            TvSmallLogo(lg.awayTeam.logoUrl, size = 20.dp)
+                            Text(
+                                text = "${lg.awayTeam.abbreviation} ${lg.awayTeam.score}–${lg.homeTeam.score} ${lg.homeTeam.abbreviation}",
+                                style = TabularTextStyles.clock,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (fsFocused) Color.Black else Color.White
+                            )
+                            TvSmallLogo(lg.homeTeam.logoUrl, size = 20.dp)
+                            Text(
+                                text = lg.shortDetail.ifBlank { "LIVE" },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (fsFocused) Color(0xFFC62828) else Color(0xFFFF6B6B)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -822,12 +894,12 @@ fun TvPlayerScreen(
                     ) {
                         if (state.isReplay) {
                             TvKeycapHint("▲", "Seek Bar (hold ◄/► fast scrub)")
-                            TvKeycapHint("▼", "Channels")
+                            TvKeycapHint("▼", "Live Games")
                             TvKeycapHint("▲▲", "Score Ticker")
                             TvKeycapHint("OK", "Controls")
                             TvKeycapHint("Back", "Hide / Exit")
                         } else {
-                            TvKeycapHint("▼", "Channels")
+                            TvKeycapHint("▼", "Live Filmstrip")
                             TvKeycapHint("▲", "Live Scores")
                             TvKeycapHint("▲▲", "Score Ticker")
                             TvKeycapHint("◄", "Recent")

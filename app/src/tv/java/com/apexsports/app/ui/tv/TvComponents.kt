@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
@@ -34,6 +35,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -183,7 +186,372 @@ fun Modifier.tvFocusableClick(
 }
 
 /**
- * Persistent left navigation sidebar matching all 3 reference screenshots.
+ * Clean-sheet floating top navigation dock (replaces permanent left sidebar to reclaim ~180dp
+ * of horizontal widescreen canvas on 1080p & 4K TVs).
+ */
+@Composable
+fun TvTopPillDock(
+    active: TvDestination,
+    syncedPlaylistCount: Int,
+    activeChannelName: String?,
+    spoilersHidden: Boolean,
+    showSearchButton: Boolean = true,
+    isSearchOpen: Boolean = false,
+    onSelect: (TvDestination) -> Unit,
+    onOpenNowPlaying: (() -> Unit)? = null,
+    onToggleSearch: (() -> Unit)? = null,
+    onToggleSpoilers: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var nowLabel by remember {
+        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_DOCK_CLOCK_FMT))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_DOCK_CLOCK_FMT)
+        }
+    }
+
+    val isTonightTab = active == TvDestination.Home ||
+        active == TvDestination.LiveNow ||
+        active == TvDestination.Upcoming ||
+        active == TvDestination.MyTeams ||
+        active == TvDestination.AllLeagues ||
+        active is TvDestination.LeagueView
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Left: Brand mark OR clickable Now Playing chip
+        if (!activeChannelName.isNullOrBlank() && onOpenNowPlaying != null) {
+            var npFocused by remember { mutableStateOf(false) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(if (npFocused) Color.White else ApexColors.SuccessGreenSoft)
+                    .border(
+                        width = if (npFocused) 2.dp else 1.dp,
+                        color = if (npFocused) Color.White else ApexColors.SuccessGreen.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(22.dp)
+                    )
+                    .tvFocusableClick(onClick = onOpenNowPlaying, onFocusedChange = { npFocused = it })
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(ApexColors.SuccessGreen))
+                BennysBrandIcon(size = 20.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        text = "NOW PLAYING",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (npFocused) Color.Black.copy(alpha = 0.65f) else ApexColors.SuccessGreen,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = activeChannelName.take(18),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (npFocused) Color.Black else ApexColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                BennysBrandIcon(size = 30.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(
+                        text = "Benny's Matches",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ApexColors.TextPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (syncedPlaylistCount <= 0) "No playlist synced"
+                        else "$syncedPlaylistCount playlist${if (syncedPlaylistCount == 1) "" else "s"} synced",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ApexColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Center: Floating Glass Pill Dock
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(28.dp))
+                .background(ApexColors.TrueBlack.copy(alpha = 0.68f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                .padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            TvDockPill("Tonight", isTonightTab) { onSelect(TvDestination.Home) }
+            TvDockPill("Channels", active == TvDestination.LiveTv) { onSelect(TvDestination.LiveTv) }
+            TvDockPill("Replays", active == TvDestination.Replays) { onSelect(TvDestination.Replays) }
+            TvDockPill("Multiview", active == TvDestination.Multiview) { onSelect(TvDestination.Multiview) }
+            TvDockPill("Settings", active == TvDestination.Settings) { onSelect(TvDestination.Settings) }
+        }
+
+        // Right: Search + Spoiler Shield + Clock
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (showSearchButton && onToggleSearch != null) {
+                var searchFocused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                searchFocused -> Color.White
+                                isSearchOpen -> ApexColors.PrimaryCta
+                                else -> ApexColors.TrueBlack.copy(alpha = 0.66f)
+                            }
+                        )
+                        .border(
+                            width = if (searchFocused) 2.dp else 1.dp,
+                            color = if (searchFocused) Color.White else Color.White.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        )
+                        .tvFocusableClick(onClick = onToggleSearch, onFocusedChange = { searchFocused = it }),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = if (searchFocused || isSearchOpen) Color.Black else ApexColors.TextPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            var spFocused by remember { mutableStateOf(false) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        when {
+                            spFocused -> Color.White
+                            spoilersHidden -> ApexColors.WarningAmber.copy(alpha = 0.24f)
+                            else -> ApexColors.TrueBlack.copy(alpha = 0.66f)
+                        }
+                    )
+                    .border(
+                        width = if (spFocused) 2.dp else 1.dp,
+                        color = if (spFocused) Color.White else if (spoilersHidden) ApexColors.WarningAmber else Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .tvFocusableClick(onClick = onToggleSpoilers, onFocusedChange = { spFocused = it })
+                    .padding(horizontal = 11.dp)
+            ) {
+                Icon(
+                    imageVector = if (spoilersHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = "Toggle spoilers",
+                    tint = if (spFocused) Color.Black else if (spoilersHidden) ApexColors.WarningAmber else ApexColors.TextPrimary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (spoilersHidden) "Hidden" else "Scores",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (spFocused) Color.Black else if (spoilersHidden) ApexColors.WarningAmber else ApexColors.TextPrimary
+                )
+            }
+            Text(
+                text = nowLabel,
+                style = TabularTextStyles.clock,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ApexColors.TextPrimary.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ApexColors.TrueBlack.copy(alpha = 0.66f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvDockPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> ApexColors.PrimaryCta
+        selected -> Color.White
+        else -> Color.Transparent
+    }
+    val fg = when {
+        focused -> ApexColors.OnPrimaryCta
+        selected -> Color(0xFF090D14)
+        else -> ApexColors.TextPrimary.copy(alpha = 0.85f)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(bg)
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) Color.White else Color.Transparent,
+                shape = RoundedCornerShape(22.dp)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected || focused) FontWeight.ExtraBold else FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Clean-sheet split-screen Zero-Keyboard QR Onboarding shown on first launch when no playlists
+ * are connected yet. Users can scan from their phone OR add manually / browse scores.
+ */
+@Composable
+fun TvQrOnboardingScreen(
+    setupUrl: String,
+    onAddManually: () -> Unit,
+    onSkip: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 48.dp, vertical = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(42.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1.25f),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "ZERO-KEYBOARD SETUP",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.6.sp,
+                color = ApexColors.PrimaryCta
+            )
+            Text(
+                text = "Set up your entire TV in 60 seconds from your phone.",
+                fontSize = 32.sp,
+                lineHeight = 38.sp,
+                fontWeight = FontWeight.Black,
+                color = ApexColors.TextPrimary
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvOnboardStep("1", "Scan the QR code with your phone camera")
+                TvOnboardStep("2", "Paste your Xtream Codes or M3U playlist")
+                TvOnboardStep("3", "Pick your leagues & favorite teams — TV updates live")
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                var manualFocused by remember { mutableStateOf(false) }
+                Text(
+                    text = "Add Manually on TV",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (manualFocused) Color.Black else ApexColors.OnPrimaryCta,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(if (manualFocused) Color.White else ApexColors.PrimaryCta)
+                        .border(if (manualFocused) 2.dp else 0.dp, Color.White, RoundedCornerShape(24.dp))
+                        .tvFocusableClick(onClick = onAddManually, onFocusedChange = { manualFocused = it })
+                        .padding(horizontal = 20.dp, vertical = 11.dp)
+                )
+                var skipFocused by remember { mutableStateOf(false) }
+                Text(
+                    text = "Browse Scores First",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (skipFocused) Color.Black else ApexColors.TextPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(if (skipFocused) Color.White else ApexColors.CardSurface.copy(alpha = 0.8f))
+                        .border(1.dp, if (skipFocused) Color.White else ApexColors.HairlineBorder, RoundedCornerShape(24.dp))
+                        .tvFocusableClick(onClick = onSkip, onFocusedChange = { skipFocused = it })
+                        .padding(horizontal = 20.dp, vertical = 11.dp)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(0.75f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.White)
+                    .padding(14.dp)
+            ) {
+                TvQrCodeCard(data = setupUrl, size = 196.dp)
+            }
+            Text(
+                text = setupUrl,
+                style = TabularTextStyles.clock,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ApexColors.TextSecondary
+            )
+            Text(
+                text = "Waiting for scan…",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = ApexColors.PrimaryCta
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvOnboardStep(num: String, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(ApexColors.PrimaryCta.copy(alpha = 0.2f))
+                .border(1.dp, ApexColors.PrimaryCta.copy(alpha = 0.6f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(num, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.PrimaryCta)
+        }
+        Text(text, fontSize = 14.sp, color = ApexColors.TextPrimary.copy(alpha = 0.88f))
+    }
+}
+
+/**
+ * Persistent left navigation sidebar (retained for fallback compatibility).
  */
 @Composable
 fun TvSidebar(
@@ -492,6 +860,9 @@ fun TvGameCard(
     isFavorite: Boolean,
     hideScores: Boolean,
     hasMatchedChannel: Boolean,
+    feedCount: Int = 0,
+    awayIsFavorite: Boolean = false,
+    homeIsFavorite: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -500,16 +871,19 @@ fun TvGameCard(
     val cardSurface = ApexColors.CardSurface
     val awayTint = remember(game.awayTeam.colorHex) { parseHexColor(game.awayTeam.colorHex, Color(0xFF1E4E82)) }
     val homeTint = remember(game.homeTeam.colorHex, cardSurface) { parseHexColor(game.homeTeam.colorHex, cardSurface) }
-    val shape = remember { RoundedCornerShape(14.dp) }
+    val shape = remember { RoundedCornerShape(16.dp) }
     val borderBrush = eventCardBorderBrush(
         style = cardStyle,
         awayTint = awayTint,
         homeTint = homeTint,
         isLive = game.isLive,
         isFocused = focused,
-        defaultBorder = Color.White.copy(alpha = 0.18f)
+        defaultBorder = Color.White.copy(alpha = 0.16f)
     )
     val borderWidth = if (focused) 2.5.dp else if (cardStyle == EventCardStyle.GLOW_FRAME) 2.dp else 1.dp
+    // Fixes previous bug where the ★ was hardcoded onto the away team even when following the home team!
+    val showAwayStar = awayIsFavorite || (isFavorite && !homeIsFavorite)
+    val showHomeStar = homeIsFavorite
 
     Box(
         modifier = modifier
@@ -530,39 +904,28 @@ fun TvGameCard(
             .padding(horizontal = 14.dp, vertical = 11.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TvTeamLine(
-                logoUrl = game.awayTeam.logoUrl,
-                name = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
-                isFavorite = isFavorite,
-                score = if (game.isUpcoming) null else if (hideScores) "••" else game.awayTeam.score,
-                accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) awayTint else null
-            )
-            TvTeamLine(
-                logoUrl = game.homeTeam.logoUrl,
-                name = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
-                isFavorite = false,
-                score = if (game.isUpcoming) null else if (hideScores) "••" else game.homeTeam.score,
-                accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) homeTint else null
-            )
-            Spacer(modifier = Modifier.height(1.dp))
+            // Top micro-row: League pill + status/clock
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
+                Text(
+                    text = (game.leagueSubtitle ?: game.league.label).uppercase(),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (game.isLive) {
-                        // Static dot on TV avoids running 20-30 concurrent infinite GPU animations on Onn 4K boxes
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(ApexColors.LiveRed)
-                        )
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(ApexColors.LiveRed))
                     }
                     Text(
                         text = when {
@@ -570,13 +933,47 @@ fun TvGameCard(
                             game.isFinal -> game.shortDetail.ifBlank { "Final" }
                             else -> game.formattedLocalStartTime()
                         },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (game.isLive) ApexColors.LiveRed else ApexColors.TextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (game.isLive) Color(0xFFFF8A80) else ApexColors.TextPrimary.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            TvTeamLine(
+                logoUrl = game.awayTeam.logoUrl,
+                name = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
+                isFavorite = showAwayStar,
+                score = if (game.isUpcoming) null else if (hideScores) "••" else game.awayTeam.score,
+                accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) awayTint else null
+            )
+            TvTeamLine(
+                logoUrl = game.homeTeam.logoUrl,
+                name = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
+                isFavorite = showHomeStar,
+                score = if (game.isUpcoming) null else if (hideScores) "••" else game.homeTeam.score,
+                accentBarColor = if (cardStyle == EventCardStyle.SIDE_BARS) homeTint else null
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 1.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = when {
+                        feedCount > 0 -> "$feedCount stream${if (feedCount == 1) "" else "s"} ready"
+                        hasMatchedChannel -> "Stream ready"
+                        game.isFinal -> "Tap for replay"
+                        else -> game.broadcasts.firstOrNull().orEmpty().ifBlank { "Tap for hub" }
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ApexColors.TextPrimary.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 val showReplayPill = game.isFinal
                 val highlightPill = hasMatchedChannel || showReplayPill
                 Row(
@@ -586,37 +983,37 @@ fun TvGameCard(
                             when {
                                 focused && highlightPill -> Color.White
                                 highlightPill && !showReplayPill -> ApexColors.PrimaryCta
-                                showReplayPill -> ApexColors.SecondarySurface
-                                else -> Color.Transparent
+                                showReplayPill -> Color.Black.copy(alpha = 0.42f)
+                                else -> Color.Black.copy(alpha = 0.25f)
                             }
                         )
                         .border(
                             0.75.dp,
-                            if (highlightPill) Color.Transparent else ApexColors.HairlineBorder,
+                            if (highlightPill && !showReplayPill) Color.Transparent else Color.White.copy(alpha = 0.2f),
                             RoundedCornerShape(14.dp)
                         )
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 3.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     val pillFg = when {
                         focused && highlightPill -> Color.Black
                         highlightPill && !showReplayPill -> ApexColors.OnPrimaryCta
-                        else -> ApexColors.TextPrimary
+                        else -> Color.White
                     }
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = pillFg,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                     Text(
                         text = when {
                             showReplayPill -> "Replay"
                             hasMatchedChannel -> "Watch"
-                            else -> "Details"
+                            else -> "Hub"
                         },
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = pillFg
                     )
@@ -851,3 +1248,4 @@ fun TvInfoRow(
 }
 
 private val TV_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+private val TV_DOCK_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm")
