@@ -323,4 +323,57 @@ class SupplementaryProvidersTest {
         assertEquals("TBA", untimed.shortDetail)
         assertEquals("Time TBA", untimed.statusDetail)
     }
+
+    @Test
+    fun parsesTheSportsDbEventTeamAndVenueArtwork() {
+        assertEquals("123", SupplementarySportsClient.DEFAULT_TSDB_KEY)
+
+        val eventJson = """
+            {
+              "event": [
+                {
+                  "strEvent": "Manchester United vs Arsenal",
+                  "idVenue": "18332",
+                  "strThumb": "https://r2.thesportsdb.com/images/media/event/thumb/match.jpg",
+                  "strBanner": "https://r2.thesportsdb.com/images/media/event/banner/match.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedEvent = SupplementarySportsClient.parseEventArtworkJson(eventJson)
+        assertEquals("https://r2.thesportsdb.com/images/media/event/thumb/match.jpg", parsedEvent.imageUrl)
+        assertEquals("18332", parsedEvent.venueId)
+
+        val teamJson = """
+            {
+              "teams": [
+                {
+                  "strTeam": "Arsenal",
+                  "idVenue": "15528",
+                  "strFanart1": "https://r2.thesportsdb.com/images/media/team/fanart/ars.jpg",
+                  "strBanner": "https://r2.thesportsdb.com/images/media/team/banner/ars.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedTeam = SupplementarySportsClient.parseTeamArtworkJson(teamJson)
+        assertEquals("https://r2.thesportsdb.com/images/media/team/fanart/ars.jpg", parsedTeam.fanartUrl)
+        assertEquals("15528", parsedTeam.venueId)
+
+        val venueJson = """
+            {
+              "venues": [
+                {
+                  "strVenue": "Emirates Stadium",
+                  "strFanart1": "https://r2.thesportsdb.com/images/media/venue/fanart/emirates.jpg",
+                  "strThumb": "https://r2.thesportsdb.com/images/media/venue/thumb/emirates.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "https://r2.thesportsdb.com/images/media/venue/fanart/emirates.jpg",
+            SupplementarySportsClient.parseVenuePhotoJson(venueJson)
+        )
+    }
 }

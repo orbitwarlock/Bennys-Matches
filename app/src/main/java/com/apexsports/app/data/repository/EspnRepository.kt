@@ -368,6 +368,9 @@ class EspnRepository(
         }
     }
 
+    suspend fun fetchEventBackdropUrl(game: Game): String? =
+        supplementary.fetchEventBackdropUrl(game)
+
     /**
      * Fetches rich Event Details: period scores, team stats, play-by-play, standings,
      * and F1 driver standings from Jolpica when applicable.

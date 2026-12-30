@@ -1082,6 +1082,43 @@ private fun TvTeamLine(
 }
 
 /**
+ * Downsampled RGB_565 stadium / matchup backdrop loader tuned for Onn 4K TV boxes.
+ * Falls back silently (renders nothing) when missing or offline so gradients shine through.
+ */
+@Composable
+fun TvBackdropPhoto(
+    imageUrl: String?,
+    alpha: Float = 0.42f,
+    modifier: Modifier = Modifier
+) {
+    if (imageUrl.isNullOrBlank()) return
+    val context = LocalContext.current
+    var failed by remember(imageUrl) { mutableStateOf(false) }
+    if (failed) return
+    val request = remember(imageUrl, context) {
+        ImageRequest.Builder(context)
+            .data(imageUrl)
+            .memoryCacheKey("bg_$imageUrl")
+            .diskCacheKey("bg_$imageUrl")
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .size(640, 360)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .crossfade(true)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alpha = alpha,
+        onError = { failed = true },
+        modifier = modifier
+    )
+}
+
+/**
  * Downsampled 48x48 RGB_565 logo loader with crisp sport icon fallback
  * so NO league tile or sidebar pill ever appears blank (even offline or on 404).
  */

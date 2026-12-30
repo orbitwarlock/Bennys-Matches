@@ -149,6 +149,16 @@ class MatchdayDatabase(private val context: Context) :
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS artwork_cache (
+                cache_key TEXT PRIMARY KEY,
+                image_url TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -848,8 +858,32 @@ class MatchdayDatabase(private val context: Context) :
         if (value == null) stmt.bindNull(index) else stmt.bindString(index, value)
     }
 
+    // --- Artwork Cache (stadium / matchup backdrops) ---
+
+    fun getCachedArtworkUrl(key: String, maxAgeMillis: Long): String? {
+        readableDatabase.rawQuery(
+            "SELECT image_url, fetched_at FROM artwork_cache WHERE cache_key = ? LIMIT 1",
+            arrayOf(key)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            val url = c.getString(0) ?: ""
+            val fetchedAt = c.getLong(1)
+            val effectiveTtl = if (url.isEmpty()) minOf(maxAgeMillis, 6 * 3600_000L) else maxAgeMillis
+            return if (System.currentTimeMillis() - fetchedAt < effectiveTtl) url else null
+        }
+    }
+
+    fun upsertArtworkUrl(key: String, imageUrl: String) {
+        val values = ContentValues().apply {
+            put("cache_key", key)
+            put("image_url", imageUrl)
+            put("fetched_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("artwork_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
     companion object {
         private const val DB_NAME = "matchday.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

@@ -107,11 +107,15 @@ fun TvGameHubScreen(
     var replaysLoading by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
     var healthChecking by remember { mutableStateOf(false) }
     val healthResults = remember(game.compositeKey) { mutableStateMapOf<String, StreamProbeStatus>() }
+    var backdropUrl by remember(game.compositeKey) { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onBack)
 
     LaunchedEffect(game.compositeKey) {
         runCatching { watchFocus.requestFocus() }
+        launch {
+            backdropUrl = runCatching { container.espnRepository.fetchEventBackdropUrl(game) }.getOrNull()
+        }
         if (game.isFinal) {
             replaysLoading = true
             replays = runCatching { container.replayRepository.findReplaysForGame(game) }.getOrDefault(emptyList())
@@ -166,6 +170,24 @@ fun TvGameHubScreen(
             .background(Color(0xFF06090F))
             .background(hubBg)
     ) {
+        TvBackdropPhoto(
+            imageUrl = backdropUrl,
+            alpha = 0.30f,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0x8806090F),
+                            Color(0xCC06090F),
+                            Color(0xF206090F)
+                        )
+                    )
+                )
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()

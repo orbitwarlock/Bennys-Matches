@@ -277,6 +277,7 @@ fun TvHomeScreen(
                                     activeIndex = safeIdx,
                                     hideScores = heroHide,
                                     feedCount = heroMatches.size,
+                                    espnRepository = container.espnRepository,
                                     onSelectHero = { heroIndex = it; heroPaused = true },
                                     onFocusChanged = { heroPaused = it },
                                     onWatchBest = { onWatchBestGame(heroGame) },
@@ -456,6 +457,7 @@ private fun TvSpotlightHero(
     activeIndex: Int,
     hideScores: Boolean,
     feedCount: Int,
+    espnRepository: com.apexsports.app.data.repository.EspnRepository,
     onSelectHero: (Int) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     onWatchBest: () -> Unit,
@@ -463,6 +465,10 @@ private fun TvSpotlightHero(
     onAddMultiview: () -> Unit
 ) {
     val game = candidates[activeIndex]
+    var backdropUrl by remember(game.compositeKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(game.compositeKey) {
+        backdropUrl = runCatching { espnRepository.fetchEventBackdropUrl(game) }.getOrNull()
+    }
     val awayColor = remember(game.awayTeam.colorHex) { parseHexColor(game.awayTeam.colorHex, Color(0xFF552583)) }
     val homeColor = remember(game.homeTeam.colorHex) { parseHexColor(game.homeTeam.colorHex, Color(0xFF1D428A)) }
     val shape = remember { RoundedCornerShape(24.dp) }
@@ -483,14 +489,31 @@ private fun TvSpotlightHero(
             .clip(shape)
             .background(Color(0xFF080C14))
             .background(bgBrush)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.44f))
-                )
-            )
             .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
-            .padding(horizontal = 26.dp, vertical = 22.dp)
     ) {
+        TvBackdropPhoto(
+            imageUrl = backdropUrl,
+            alpha = 0.44f,
+            modifier = Modifier.matchParentSize()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.66f),
+                            Color.Black.copy(alpha = 0.36f),
+                            Color.Black.copy(alpha = 0.52f)
+                        )
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 26.dp, vertical = 22.dp)
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
@@ -718,6 +741,7 @@ private fun TvSpotlightHero(
                     }
                 }
             }
+        }
         }
     }
 }

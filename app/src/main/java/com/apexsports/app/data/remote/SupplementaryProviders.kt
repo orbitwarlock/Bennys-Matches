@@ -49,6 +49,7 @@ class SupplementarySportsClient(
     private var cachedBoxerbookResults: Pair<Long, List<Game>>? = null
     private var cachedF1Standings: Pair<Long, List<F1DriverStanding>>? = null
     private val tsdbBroadcastCache = ConcurrentHashMap<String, Pair<Long, List<String>>>()
+    private val tsdbArtworkMemCache = ConcurrentHashMap<String, String>()
 
     data class IckxEpgChannel(
         val bossId: String,
@@ -348,21 +349,27 @@ class SupplementarySportsClient(
 
     suspend fun validateTheSportsDbApiKey(rawKey: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val key = rawKey.trim().ifBlank { "3" }
+            val key = rawKey.trim().ifBlank { DEFAULT_TSDB_KEY }
             val body = fetchString("https://www.thesportsdb.com/api/v1/json/$key/all_leagues.php")
             val root = NetworkModule.json.parseToJsonElement(body).asObj()
             val count = root?.get("leagues").asArr()?.size ?: 0
             require(count > 0) { "TheSportsDB returned no leagues for this key." }
             secureStorage.saveTheSportsDbApiKey(key)
             database.logDiagnostic("TheSportsDB", "Validated API key ($count leagues).")
-            if (key == "3") "Free public tier (key 3)" else "Connected ($count leagues)"
+            if (key == DEFAULT_TSDB_KEY) "Free public tier (key $DEFAULT_TSDB_KEY)" else "Connected ($count leagues)"
         }.onFailure { err ->
             database.logDiagnostic("TheSportsDB", "Key validation failed: ${err.localizedMessage}", isError = true)
         }
     }
 
+    private fun resolveTheSportsDbKey(): String {
+        val saved = secureStorage.getTheSportsDbApiKey().trim()
+        // Key "3" was permanently disabled by TheSportsDB; transparently migrate to "123"
+        return if (saved.isBlank() || saved == "3") DEFAULT_TSDB_KEY else saved
+    }
+
     suspend fun lookupBroadcastsFromTheSportsDb(eventName: String): List<String> = withContext(Dispatchers.IO) {
-        val key = secureStorage.getTheSportsDbApiKey().ifBlank { "3" }
+        val key = resolveTheSportsDbKey()
         if (eventName.isBlank()) return@withContext emptyList()
         val cacheKey = eventName.lowercase().trim()
         val now = System.currentTimeMillis()
@@ -382,6 +389,80 @@ class SupplementarySportsClient(
                 tsdbBroadcastCache[cacheKey] = now to it
             }
         }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Fetches a widescreen matchup/stadium backdrop URL from TheSportsDB (cached in memory + SQLite).
+     * Priority: Event strThumb / strBanner → Venue strFanart1 / strThumb → Home Team strFanart1 / strBanner.
+     * Caches venues/teams for 30 days and events for 24 hours so free-tier calls stay tiny.
+     */
+    suspend fun fetchEventBackdropUrl(game: Game): String? = withContext(Dispatchers.IO) {
+        val homeName = game.homeTeam.displayName.trim()
+        val awayName = game.awayTeam.displayName.trim()
+        if (homeName.isBlank() || homeName.equals("TBD", ignoreCase = true) || game.league == League.F1) {
+            return@withContext null
+        }
+
+        val eventCacheKey = "event:${game.compositeKey}"
+        tsdbArtworkMemCache[eventCacheKey]?.let { return@withContext it.ifBlank { null } }
+        database.getCachedArtworkUrl(eventCacheKey, ARTWORK_EVENT_TTL_MS)?.let { cached ->
+            tsdbArtworkMemCache[eventCacheKey] = cached
+            return@withContext cached.ifBlank { null }
+        }
+
+        val key = resolveTheSportsDbKey()
+        val venueCacheKey = "team_venue:${homeName.lowercase()}"
+
+        // 1. Try exact matchup artwork first (e.g. "Manchester United vs Arsenal")
+        var resolvedUrl: String? = null
+        var venueIdFromEvent: String? = null
+        if (!awayName.equals("TBD", ignoreCase = true) && awayName.isNotBlank()) {
+            runCatching {
+                val query = "${homeName}_vs_${awayName}".replace(' ', '_')
+                val body = fetchString("https://www.thesportsdb.com/api/v1/json/$key/searchevents.php?e=${encode(query)}")
+                val parsed = parseEventArtworkJson(body)
+                resolvedUrl = parsed.imageUrl
+                venueIdFromEvent = parsed.venueId
+            }
+        }
+
+        // 2. Fallback to cached Home Team Venue / Stadium photo (30-day TTL!)
+        if (resolvedUrl.isNullOrBlank()) {
+            val cachedVenueUrl = database.getCachedArtworkUrl(venueCacheKey, ARTWORK_VENUE_TTL_MS)
+            if (cachedVenueUrl != null) {
+                resolvedUrl = cachedVenueUrl.ifBlank { null }
+            } else {
+                var venueId = venueIdFromEvent
+                var teamFanart: String? = null
+                runCatching {
+                    val body = fetchString("https://www.thesportsdb.com/api/v1/json/$key/searchteams.php?t=${encode(homeName)}")
+                    val parsed = parseTeamArtworkJson(body)
+                    if (venueId.isNullOrBlank()) venueId = parsed.venueId
+                    teamFanart = parsed.fanartUrl
+                }
+                val stadiumPhoto = if (!venueId.isNullOrBlank()) {
+                    runCatching {
+                        val vKey = "venue:$venueId"
+                        database.getCachedArtworkUrl(vKey, ARTWORK_VENUE_TTL_MS)?.ifBlank { null }
+                            ?: run {
+                                val vBody = fetchString("https://www.thesportsdb.com/api/v1/json/$key/lookupvenue.php?id=${encode(venueId!!)}")
+                                val vUrl = parseVenuePhotoJson(vBody).orEmpty()
+                                database.upsertArtworkUrl(vKey, vUrl)
+                                vUrl.ifBlank { null }
+                            }
+                    }.getOrNull()
+                } else null
+
+                val bestFallback = stadiumPhoto ?: teamFanart.orEmpty()
+                database.upsertArtworkUrl(venueCacheKey, bestFallback)
+                resolvedUrl = bestFallback.ifBlank { null }
+            }
+        }
+
+        val finalValue = resolvedUrl.orEmpty()
+        tsdbArtworkMemCache[eventCacheKey] = finalValue
+        database.upsertArtworkUrl(eventCacheKey, finalValue)
+        finalValue.ifBlank { null }
     }
 
     // --- Networking ---
@@ -412,11 +493,49 @@ class SupplementarySportsClient(
     companion object {
         const val ICKX_BASE = "https://data-api.ickx.st"
         const val BOXERBOOK_BASE = "https://boxerbook.com/v1"
+        const val DEFAULT_TSDB_KEY = "123"
 
         private const val EVENTS_CACHE_TTL_MS = 10 * 60_000L
         private const val CHANNELS_CACHE_TTL_MS = 6 * 3600_000L
         private const val PROGRAMS_CACHE_TTL_MS = 15 * 60_000L
         private const val BOXERBOOK_CACHE_TTL_MS = 15 * 60_000L
+        private const val ARTWORK_EVENT_TTL_MS = 24 * 3600_000L
+        private const val ARTWORK_VENUE_TTL_MS = 30L * 24 * 3600_000L
+
+        internal data class ParsedEventArtwork(val imageUrl: String?, val venueId: String?)
+        internal data class ParsedTeamArtwork(val fanartUrl: String?, val venueId: String?)
+
+        internal fun parseEventArtworkJson(json: String): ParsedEventArtwork {
+            val obj = runCatching { NetworkModule.json.parseToJsonElement(json).asObj() }.getOrNull()
+                ?: return ParsedEventArtwork(null, null)
+            val first = obj["event"].asArr()?.firstOrNull()?.asObj()
+                ?: return ParsedEventArtwork(null, null)
+            val img = first.str("strThumb")
+                ?.takeIf { it.isNotBlank() }
+                ?: first.str("strBanner")?.takeIf { it.isNotBlank() }
+            val venueId = first.str("idVenue")?.takeIf { it.isNotBlank() && it != "0" }
+            return ParsedEventArtwork(imageUrl = img, venueId = venueId)
+        }
+
+        internal fun parseTeamArtworkJson(json: String): ParsedTeamArtwork {
+            val obj = runCatching { NetworkModule.json.parseToJsonElement(json).asObj() }.getOrNull()
+                ?: return ParsedTeamArtwork(null, null)
+            val first = obj["teams"].asArr()?.firstOrNull()?.asObj()
+                ?: return ParsedTeamArtwork(null, null)
+            val img = first.str("strFanart1")?.takeIf { it.isNotBlank() }
+                ?: first.str("strBanner")?.takeIf { it.isNotBlank() }
+                ?: first.str("strFanart2")?.takeIf { it.isNotBlank() }
+            val venueId = first.str("idVenue")?.takeIf { it.isNotBlank() && it != "0" }
+            return ParsedTeamArtwork(fanartUrl = img, venueId = venueId)
+        }
+
+        internal fun parseVenuePhotoJson(json: String): String? {
+            val obj = runCatching { NetworkModule.json.parseToJsonElement(json).asObj() }.getOrNull() ?: return null
+            val first = obj["venues"].asArr()?.firstOrNull()?.asObj() ?: return null
+            return first.str("strFanart1")?.takeIf { it.isNotBlank() }
+                ?: first.str("strThumb")?.takeIf { it.isNotBlank() }
+                ?: first.str("strFanart2")?.takeIf { it.isNotBlank() }
+        }
 
         private val XMLTV_WITH_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmmss Z", Locale.US)
         private val XMLTV_NO_SPACE_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmmssZ", Locale.US)

@@ -91,9 +91,11 @@ fun EventDetailScreen(
     var selectedTab by remember(game.compositeKey) { mutableStateOf(EventDetailTab.PREVIEW) }
     var detail by remember(game.compositeKey) { mutableStateOf<EventDetail?>(null) }
     var isLoading by remember(game.compositeKey) { mutableStateOf(true) }
+    var backdropUrl by remember(game.compositeKey) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(game.compositeKey) {
         isLoading = true
+        backdropUrl = runCatching { espnRepository.fetchEventBackdropUrl(game) }.getOrNull()
         detail = runCatching { espnRepository.fetchEventDetail(game) }.getOrNull()
         isLoading = false
     }
@@ -168,15 +170,37 @@ fun EventDetailScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
-            // Hero Matchup Banner
+            // Hero Matchup Banner with cached TheSportsDB stadium / matchup backdrop
             item(key = "hero_banner") {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(heroBrush)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (!backdropUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = backdropUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.36f,
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(alpha = 0.32f), Color.Black.copy(alpha = 0.62f))
+                                    )
+                                )
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -328,6 +352,7 @@ fun EventDetailScreen(
                                 Text(it, style = TabularTextStyles.record, color = Color.White.copy(alpha = 0.72f))
                             }
                         }
+                    }
                     }
                 }
             }
