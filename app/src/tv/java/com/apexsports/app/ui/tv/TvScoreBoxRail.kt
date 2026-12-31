@@ -103,10 +103,22 @@ fun TvScoreBoxSlimRail(
             .background(TvTokens.RailBackground)
             .onFocusChanged { if (it.hasFocus) onAutoExpandOnLeft() }
             .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    onExitRight()
-                    true
-                } else false
+                if (ev.type != KeyEventType.KeyDown) {
+                    false
+                } else when (ev.key.nativeKeyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        // If the slim rail already owns focus, Left should always
+                        // expand navigation rather than leave the remote stranded.
+                        onOpenDrawer()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        // Right is explicitly routed back to the owning screen.
+                        onExitRight()
+                        true
+                    }
+                    else -> false
+                }
             }
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
