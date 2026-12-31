@@ -345,7 +345,10 @@ fun TvScoreBoxExpandedDrawer(
         else -> 1
     } + if (resumeChannelName.isNullOrBlank()) 0 else 1
     LaunchedEffect(selectedNavIndex) {
-        drawerListState.scrollToItem(selectedNavIndex)
+        // Scroll only when the destination is not already visible, avoiding the
+        // jump-to-top animation caused by unconditional scrollToItem on drawer open.
+        val visible = drawerListState.layoutInfo.visibleItemsInfo.any { it.index == selectedNavIndex }
+        if (!visible) drawerListState.scrollToItem(selectedNavIndex)
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialFocus.requestFocus() }

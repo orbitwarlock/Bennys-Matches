@@ -54,7 +54,9 @@ data class PlaybackUiState(
     val isInBackgroundService: Boolean = false,
     val triedChannelIds: Set<String> = emptySet(),
     val streamStartupMs: Long? = null,
-    val failoverAttempts: Int = 0
+    val failoverAttempts: Int = 0,
+    val bufferingEvents: Int = 0,
+    val playbackErrors: Int = 0
 ) {
     val currentIndexInQueue: Int
         get() = currentChannel?.let { cur -> queue.indexOfFirst { it.id == cur.id } } ?: -1
@@ -232,6 +234,9 @@ class PlaybackManager(
             _state.update {
                 it.copy(
                     isBuffering = buffering,
+                    bufferingEvents = if (buffering && !it.isBuffering && it.streamStartupMs != null) {
+                        it.bufferingEvents + 1
+                    } else it.bufferingEvents,
                     errorMessage = if (playbackState == Player.STATE_READY) null else it.errorMessage,
                     streamStartupMs = if (playbackState == Player.STATE_READY && it.streamStartupMs == null && streamPreparedAtMs > 0L) {
                         (SystemClock.elapsedRealtime() - streamPreparedAtMs).coerceAtLeast(0L)
@@ -250,6 +255,7 @@ class PlaybackManager(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            _state.update { it.copy(playbackErrors = it.playbackErrors + 1) }
             _state.value.currentChannel?.id?.let { recordChannelHealth(it, delta = -18) }
             handleStreamFailure(formatPlaybackError(error))
         }
@@ -321,6 +327,8 @@ class PlaybackManager(
                 errorMessage = null,
                 streamStartupMs = null,
                 failoverAttempts = if (resetTriedSet) 0 else currentState.failoverAttempts + 1,
+                bufferingEvents = if (resetTriedSet) 0 else currentState.bufferingEvents,
+                playbackErrors = if (resetTriedSet) 0 else currentState.playbackErrors,
                 triedChannelIds = triedIds
             )
         }
@@ -627,6 +635,8 @@ class PlaybackManager(
                     channel = nextChannel,
                     queue = cur.queue,
                     queueLabel = cur.queueLabel,
+                    isReplay = cur.isReplay,
+                    isEventMatchedQueue = cur.isEventMatchedQueue,
                     resetTriedSet = false,
                     bannerMessage = "Frozen/offline — failing over to ${nextChannel.name}"
                 )
@@ -681,7 +691,8 @@ class PlaybackManager(
                 }
                 lastObservedPosition = pos
 
-                if (cur.autoFailoverEnabled && stagnantSeconds >= cur.stallTimeoutSeconds) {
+                if (cur.autoFailoverEnabled && cur.stallTimeoutSeconds > 0 &&
+                    stagnantSeconds >= cur.stallTimeoutSeconds) {
                     stagnantSeconds = 0
                     recordChannelHealth(channel.id, delta = -15)
                     handleStreamFailure("Stream stopped responding (timed out after ${cur.stallTimeoutSeconds}s).")

@@ -1163,6 +1163,8 @@ fun TvPlayerScreen(
                             item { TvInfoRow("Bitrate", videoFormat?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "—") }
                             item { TvInfoRow("Stream startup", state.streamStartupMs?.let { "${it} ms" } ?: "Measuring…") }
                             item { TvInfoRow("Recovery attempts", state.failoverAttempts.toString()) }
+                            item { TvInfoRow("Rebuffer events", state.bufferingEvents.toString()) }
+                            item { TvInfoRow("Playback errors", state.playbackErrors.toString()) }
                             item { TvInfoRow("Buffered", "${(bufferedMs - positionMs).coerceAtLeast(0L) / 1000L}s") }
                             item { TvInfoRow("Seekable", if (player.isCurrentMediaItemSeekable) "Yes" else "Timeshift URL") }
                         }
@@ -1649,14 +1651,18 @@ private fun shortAudioCodec(mime: String?): String = when (mime?.lowercase()) {
     else -> ""
 }
 
-/** Shifts Xtream `/timeshift/{u}/{p}/{dur}/{yyyy-MM-dd:HH-mm}/{id}.ext` URL by deltaSeconds. */
-private fun shiftXtreamTimeshiftUrl(url: String, deltaSeconds: Long): String? {
-    val regex = Regex("""(/timeshift/[^/]+/[^/]+/\d+/)(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/[^/]+)$""")
+/**
+ * Shift the timestamp inside an Xtream catch-up URL, preserving the server scheme,
+ * host, port and any query parameters. Returning only the matched /timeshift path
+ * (the previous behavior) resulted in an invalid relative URL and broken replay seeking.
+ */
+internal fun shiftXtreamTimeshiftUrl(url: String, deltaSeconds: Long): String? {
+    val regex = Regex("""(/timeshift/[^/?#]+/[^/?#]+/\d+/)(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/[^/?#]+)""")
     val match = regex.find(url) ?: return null
     val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm")
     val dt = runCatching { LocalDateTime.parse(match.groupValues[2], fmt) }.getOrNull() ?: return null
     val shifted = dt.plusSeconds(deltaSeconds)
-    return match.groupValues[1] + shifted.format(fmt) + match.groupValues[3]
+    return url.replaceRange(match.range, match.groupValues[1] + shifted.format(fmt) + match.groupValues[3])
 }
 
 /**
