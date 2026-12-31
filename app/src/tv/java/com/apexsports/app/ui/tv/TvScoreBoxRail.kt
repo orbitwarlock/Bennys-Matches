@@ -1,7 +1,20 @@
 package com.apexsports.app.ui.tv
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,21 +92,33 @@ fun TvScoreBoxSlimRail(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        TvSlimIconBtn(Icons.Rounded.Menu, "Open menu", false, onClick = onOpenDrawer)
+        // Clean brand icon at top (focusing ANY rail icon auto-expands the drawer!)
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .tvFocusableClick(
+                    onClick = onOpenDrawer,
+                    onFocusedChange = { if (it) onOpenDrawer() }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            BennysBrandIcon(size = 26.dp)
+        }
         if (hasResume) {
-            TvSlimIconBtn(Icons.Rounded.PlayArrow, "Resume", false, tintOverride = TvTokens.Primary, onClick = onResume)
+            TvSlimIconBtn(Icons.Rounded.PlayArrow, "Resume", false, tintOverride = TvTokens.Primary, onFocused = onOpenDrawer, onClick = onResume)
         }
         Spacer(Modifier.height(2.dp))
-        TvSlimIconBtn(Icons.Rounded.Search, "Search", active == TvDestination.Search) { onSelect(TvDestination.Search) }
-        TvSlimIconBtn(Icons.Rounded.Home, "Home", active == TvDestination.Home) { onSelect(TvDestination.Home) }
-        TvSlimIconBtn(Icons.Rounded.CalendarMonth, "Games", active == TvDestination.AllLeagues || active is TvDestination.LeagueView || active == TvDestination.LiveNow || active == TvDestination.Upcoming) {
+        TvSlimIconBtn(Icons.Rounded.Search, "Search", active == TvDestination.Search, onFocused = onOpenDrawer) { onSelect(TvDestination.Search) }
+        TvSlimIconBtn(Icons.Rounded.Home, "Home", active == TvDestination.Home, onFocused = onOpenDrawer) { onSelect(TvDestination.Home) }
+        TvSlimIconBtn(Icons.Rounded.CalendarMonth, "Games", active == TvDestination.AllLeagues || active is TvDestination.LeagueView || active == TvDestination.LiveNow || active == TvDestination.Upcoming, onFocused = onOpenDrawer) {
             onSelect(TvDestination.AllLeagues)
         }
-        TvSlimIconBtn(Icons.Rounded.Tv, "Networks", active == TvDestination.Networks) { onSelect(TvDestination.Networks) }
-        TvSlimIconBtn(Icons.Rounded.LiveTv, "Channels", active == TvDestination.LiveTv) { onSelect(TvDestination.LiveTv) }
-        TvSlimIconBtn(Icons.Rounded.History, "Replays", active == TvDestination.Replays) { onSelect(TvDestination.Replays) }
-        TvSlimIconBtn(Icons.Rounded.GridView, "Multiview", active == TvDestination.Multiview) { onSelect(TvDestination.Multiview) }
-        TvSlimIconBtn(Icons.Rounded.Settings, "Settings", active == TvDestination.Settings) { onSelect(TvDestination.Settings) }
+        TvSlimIconBtn(Icons.Rounded.Tv, "Networks", active == TvDestination.Networks, onFocused = onOpenDrawer) { onSelect(TvDestination.Networks) }
+        TvSlimIconBtn(Icons.Rounded.LiveTv, "Channels", active == TvDestination.LiveTv, onFocused = onOpenDrawer) { onSelect(TvDestination.LiveTv) }
+        TvSlimIconBtn(Icons.Rounded.History, "Replays", active == TvDestination.Replays, onFocused = onOpenDrawer) { onSelect(TvDestination.Replays) }
+        TvSlimIconBtn(Icons.Rounded.GridView, "Multiview", active == TvDestination.Multiview, onFocused = onOpenDrawer) { onSelect(TvDestination.Multiview) }
+        TvSlimIconBtn(Icons.Rounded.Settings, "Settings", active == TvDestination.Settings, onFocused = onOpenDrawer) { onSelect(TvDestination.Settings) }
 
         if (favoriteTeams.isNotEmpty() || followedLeagues.isNotEmpty()) {
             HorizontalDivider(
@@ -147,6 +172,7 @@ private fun TvSlimIconBtn(
     desc: String,
     selected: Boolean,
     tintOverride: Color? = null,
+    onFocused: () -> Unit = {},
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -166,7 +192,13 @@ private fun TvSlimIconBtn(
             .size(34.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it }),
+            .tvFocusableClick(
+                onClick = onClick,
+                onFocusedChange = {
+                    focused = it
+                    if (it) onFocused()
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, desc, tint = fg, modifier = Modifier.size(19.dp))
@@ -175,6 +207,7 @@ private fun TvSlimIconBtn(
 
 /**
  * Exact ScoreBoxTV expanded slide-over sidebar drawer (Video 1: 00:01 – 00:02).
+ * Auto-focuses the active nav item immediately on open so Up/Down ALWAYS work, and Right/Back closes cleanly!
  */
 @Composable
 fun TvScoreBoxExpandedDrawer(
@@ -189,6 +222,13 @@ fun TvScoreBoxExpandedDrawer(
     onOpenTeam: (FavoriteTeam) -> Unit,
     onOpenLeague: (League) -> Unit
 ) {
+    val initialFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { initialFocus.requestFocus() }
+    }
+
     Row(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -196,9 +236,16 @@ fun TvScoreBoxExpandedDrawer(
                 .fillMaxHeight()
                 .background(Color(0xFA0E1018))
                 .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.45f))
+                .focusGroup()
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        onClose()
+                        true
+                    } else false
+                }
                 .padding(horizontal = 14.dp, vertical = 16.dp)
         ) {
-            // Brand header ("Score Box" style -> "Benny's Matches")
+            // Brand header: "Benny's" + yellow "Matches" pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -215,17 +262,17 @@ fun TvScoreBoxExpandedDrawer(
                 ) {
                     BennysBrandIcon(size = 24.dp)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Benny's", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.OnSurface)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("Benny's", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.OnSurface)
                     Text(
-                        text = "TV",
-                        fontSize = 13.sp,
+                        text = "Matches",
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Black,
                         color = Color(0xFF11131B),
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFFFACC15))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -248,44 +295,68 @@ fun TvScoreBoxExpandedDrawer(
                     }
                 }
                 item(key = "dr_search") {
-                    TvDrawerNavItem("Search", icon = Icons.Rounded.Search, selected = active == TvDestination.Search) {
-                        onClose(); onSelect(TvDestination.Search)
-                    }
+                    TvDrawerNavItem(
+                        "Search",
+                        icon = Icons.Rounded.Search,
+                        selected = active == TvDestination.Search,
+                        modifier = if (active == TvDestination.Search) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.Search) }
                 }
                 item(key = "dr_home") {
-                    TvDrawerNavItem("Home", icon = Icons.Rounded.Home, selected = active == TvDestination.Home) {
-                        onClose(); onSelect(TvDestination.Home)
-                    }
+                    TvDrawerNavItem(
+                        "Home",
+                        icon = Icons.Rounded.Home,
+                        selected = active == TvDestination.Home,
+                        modifier = if (active == TvDestination.Home || active == TvDestination.LiveNow || active == TvDestination.Upcoming || active == TvDestination.MyTeams) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.Home) }
                 }
                 item(key = "dr_games") {
-                    TvDrawerNavItem("Games", icon = Icons.Rounded.CalendarMonth, selected = active == TvDestination.AllLeagues) {
-                        onClose(); onSelect(TvDestination.AllLeagues)
-                    }
+                    TvDrawerNavItem(
+                        "Games",
+                        icon = Icons.Rounded.CalendarMonth,
+                        selected = active == TvDestination.AllLeagues || active is TvDestination.LeagueView,
+                        modifier = if (active == TvDestination.AllLeagues || active is TvDestination.LeagueView) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.AllLeagues) }
                 }
                 item(key = "dr_networks") {
-                    TvDrawerNavItem("Networks", icon = Icons.Rounded.Tv, selected = active == TvDestination.Networks) {
-                        onClose(); onSelect(TvDestination.Networks)
-                    }
+                    TvDrawerNavItem(
+                        "Networks",
+                        icon = Icons.Rounded.Tv,
+                        selected = active == TvDestination.Networks,
+                        modifier = if (active == TvDestination.Networks) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.Networks) }
                 }
                 item(key = "dr_channels") {
-                    TvDrawerNavItem("Channels", icon = Icons.Rounded.LiveTv, selected = active == TvDestination.LiveTv) {
-                        onClose(); onSelect(TvDestination.LiveTv)
-                    }
+                    TvDrawerNavItem(
+                        "Channels",
+                        icon = Icons.Rounded.LiveTv,
+                        selected = active == TvDestination.LiveTv,
+                        modifier = if (active == TvDestination.LiveTv) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.LiveTv) }
                 }
                 item(key = "dr_replays") {
-                    TvDrawerNavItem("Replays", icon = Icons.Rounded.History, selected = active == TvDestination.Replays) {
-                        onClose(); onSelect(TvDestination.Replays)
-                    }
+                    TvDrawerNavItem(
+                        "Replays",
+                        icon = Icons.Rounded.History,
+                        selected = active == TvDestination.Replays,
+                        modifier = if (active == TvDestination.Replays) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.Replays) }
                 }
                 item(key = "dr_multi") {
-                    TvDrawerNavItem("Multiview", icon = Icons.Rounded.GridView, selected = active == TvDestination.Multiview) {
-                        onClose(); onSelect(TvDestination.Multiview)
-                    }
+                    TvDrawerNavItem(
+                        "Multiview",
+                        icon = Icons.Rounded.GridView,
+                        selected = active == TvDestination.Multiview,
+                        modifier = if (active == TvDestination.Multiview) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.Multiview) }
                 }
                 item(key = "dr_settings") {
-                    TvDrawerNavItem("Settings", icon = Icons.Rounded.Settings, selected = active == TvDestination.Settings) {
-                        onClose(); onSelect(TvDestination.Settings)
-                    }
+                    TvDrawerNavItem(
+                        "Settings",
+                        icon = Icons.Rounded.Settings,
+                        selected = active == TvDestination.Settings,
+                        modifier = if (active == TvDestination.Settings) Modifier.focusRequester(initialFocus) else Modifier
+                    ) { onClose(); onSelect(TvDestination.Settings) }
                 }
 
                 if (favoriteTeams.isNotEmpty()) {
@@ -383,13 +454,14 @@ fun TvScoreBoxExpandedDrawer(
             )
         }
 
-        // Scrim area to dismiss drawer on click
+        // Scrim area: click-only (NOT D-pad focusable so focus stays cleanly inside drawer list!)
+        val scrimInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
                 .background(Color.Black.copy(alpha = 0.45f))
-                .tvFocusableClick(onClick = onClose)
+                .clickable(interactionSource = scrimInteraction, indication = null, onClick = onClose)
         )
     }
 }
@@ -400,6 +472,7 @@ private fun TvDrawerNavItem(
     subtitle: String? = null,
     icon: ImageVector,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -410,7 +483,7 @@ private fun TvDrawerNavItem(
     }
     val fg = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(bg)

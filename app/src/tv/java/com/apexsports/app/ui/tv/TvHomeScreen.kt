@@ -200,34 +200,17 @@ fun TvHomeScreen(
                 state.games.filter { it.isUpcoming }
             } else state.games
 
-            val (todayGames, finishedGames) = remember(gamesToShow, state.favoriteTeamKeys) {
-                val favs = gamesToShow.filter { it.hasFavoriteTeam(state.favoriteTeamKeys) }
-                val live = gamesToShow.filter { it.isLive }
-                val up = gamesToShow.filter { it.isUpcoming }
-                val activeList = (favs + live + up).distinctBy { it.compositeKey }
-                val fin = gamesToShow.filter { it.isFinal }.distinctBy { it.compositeKey }
-                val primary = if (activeList.isNotEmpty()) activeList else fin.take(6)
-                primary to fin
+            // Strictly Game-Focused Home shelves, ALWAYS sorting followed/favorite teams FIRST!
+            val (liveShelfGames, upcomingShelfGames, finishedGames) = remember(gamesToShow, state.favoriteTeamKeys) {
+                val favFirst = compareByDescending<Game> { it.hasFavoriteTeam(state.favoriteTeamKeys) }
+                val live = gamesToShow.filter { it.isLive }.sortedWith(favFirst).distinctBy { it.compositeKey }
+                val up = gamesToShow.filter { it.isUpcoming }.sortedWith(favFirst).distinctBy { it.compositeKey }
+                val fin = gamesToShow.filter { it.isFinal }.sortedWith(favFirst).distinctBy { it.compositeKey }
+                Triple(live, up, fin)
             }
 
-            // Build Recently Watched channels list (persisted continueWatching + live session recents + top sports channels)
-            val recentDisplayChannels = remember(recentChannels, continueWatching, allChannels) {
-                val byId = allChannels.associateBy { it.id }
-                val persisted = continueWatching.mapNotNull { byId[it.channelId] }
-                val combined = (recentChannels + persisted).distinctBy { it.id }
-                if (combined.size >= 4) combined.take(10)
-                else (combined + allChannels.take(8)).distinctBy { it.id }.take(10)
-            }
-
-            // Build Followed Networks row
-            val followedNetworks = remember(allChannels, state.games, followedNetIds) {
-                TvNetworkCatalog.buildGroups(allChannels, state.games, followedNetIds)
-                    .filter { it.def.id in followedNetIds }
-                    .ifEmpty { TvNetworkCatalog.buildGroups(allChannels, state.games, followedNetIds).take(12) }
-            }
-
-            // Default Hero target = first favorite / live / today game
-            val defaultGame = todayGames.firstOrNull() ?: finishedGames.firstOrNull()
+            // Default Hero target = first followed/live game, else first followed/upcoming, else first finished
+            val defaultGame = liveShelfGames.firstOrNull() ?: upcomingShelfGames.firstOrNull() ?: finishedGames.firstOrNull()
             var heroTarget by remember { mutableStateOf<ScoreBoxHeroTarget?>(null) }
             val activeHero = heroTarget ?: defaultGame?.let { ScoreBoxHeroTarget.GameHero(it) }
 
@@ -299,7 +282,7 @@ fun TvHomeScreen(
                                 nowProg = heroEpgNow,
                                 nextProg = heroEpgNext,
                                 onRefresh = { scoresViewModel.refresh(showPullIndicator = true) },
-                                onWatch = { onWatchChannel(activeHero.channel, recentDisplayChannels, activeHero.channel.groupTitle, false) }
+                                onWatch = { onWatchChannel(activeHero.channel, recentChannels.ifEmpty { listOf(activeHero.channel) }, activeHero.channel.groupTitle, false) }
                             )
                         }
 
@@ -353,27 +336,27 @@ fun TvHomeScreen(
                         }
                     }
 
-                    // 1. TODAY (Live / Upcoming / Favorites)
-                    if (todayGames.isNotEmpty()) {
-                        item(key = "sb_today_hdr") {
-                            Text(
-                                text = if (isSubView) destination.label else "Today",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TvTokens.OnSurface,
-                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin)
-                            )
+                    // 1. LIVE GAMES (followed teams first!)
+                    if (liveShelfGames.isNotEmpty()) {
+                        item(key = "sb_live_hdr") {
+                            Row(
+                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TvLiveDot(size = 8.dp)
+                                Text("Live games", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("${liveShelfGames.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.Live)
+                            }
                         }
-                        item(key = "sb_today_row") {
+                        item(key = "sb_live_row") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(todayGames.take(18), key = { "sbt_${it.compositeKey}" }) { g ->
+                                items(liveShelfGames, key = { "sbl_${it.compositeKey}" }) { g ->
                                     val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
-                                    val hide = (g.isFinal && spoilers.hideCompletedScores) ||
-                                        (g.isLive && spoilers.hideAllLiveScores) ||
-                                        (g.isLive && isFav && spoilers.hideFavoriteLiveScores)
+                                    val hide = spoilers.hideAllLiveScores || (isFav && spoilers.hideFavoriteLiveScores)
                                     ScoreBoxGameCard(
                                         game = g,
                                         isFav = isFav,
@@ -386,87 +369,55 @@ fun TvHomeScreen(
                         }
                     }
 
-                    // 2. RECENTLY WATCHED (Channel cards with big logos + resolution badge)
-                    if (!isSubView && recentDisplayChannels.isNotEmpty()) {
-                        item(key = "sb_rec_hdr") {
-                            Text(
-                                text = "Recently watched",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TvTokens.OnSurface,
-                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin)
-                            )
-                        }
-                        item(key = "sb_rec_row") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                itemsIndexed(recentDisplayChannels, key = { i, ch -> "sbr_${ch.id}_$i" }) { _, ch ->
-                                    ScoreBoxChannelTile(
-                                        channel = ch,
-                                        onFocused = { heroTarget = ScoreBoxHeroTarget.ChannelHero(ch, ch.groupTitle) },
-                                        onClick = { onWatchChannel(ch, recentDisplayChannels, ch.groupTitle, false) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. FOLLOWED NETWORKS (N followed)
-                    if (!isSubView && followedNetworks.isNotEmpty()) {
-                        item(key = "sb_net_hdr") {
+                    // 2. UPCOMING GAMES (followed teams first!)
+                    if (upcomingShelfGames.isNotEmpty()) {
+                        item(key = "sb_up_hdr") {
                             Row(
                                 modifier = Modifier.padding(horizontal = TvTokens.PageMargin),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Followed networks", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
-                                Text(
-                                    text = "${followedNetIds.size} followed",
-                                    style = TabularTextStyles.clock,
-                                    fontSize = 12.sp,
-                                    color = TvTokens.OnSurfaceVariant
-                                )
+                                Text("Upcoming games", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("${upcomingShelfGames.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
                             }
                         }
-                        item(key = "sb_net_row") {
+                        item(key = "sb_up_row") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(followedNetworks, key = { "sbn_${it.def.id}" }) { grp ->
-                                    ScoreBoxNetworkTile(
-                                        group = grp,
-                                        onFocused = { heroTarget = ScoreBoxHeroTarget.NetworkHero(grp) },
-                                        onClick = {
-                                            val ch = grp.channels.firstOrNull()
-                                            if (ch != null) onWatchChannel(ch, grp.channels, grp.def.name, false)
-                                            else onOpenNetwork(grp.def.id)
-                                        }
+                                items(upcomingShelfGames.take(30), key = { "sbu_${it.compositeKey}" }) { g ->
+                                    val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
+                                    ScoreBoxGameCard(
+                                        game = g,
+                                        isFav = isFav,
+                                        hideScores = false,
+                                        onFocused = { heroTarget = ScoreBoxHeroTarget.GameHero(g) },
+                                        onClick = { onOpenGame(g) }
                                     )
                                 }
                             }
                         }
                     }
 
-                    // 4. FINISHED (Completed matches)
+                    // 3. FINISHED GAMES (followed teams first!)
                     if (finishedGames.isNotEmpty()) {
                         item(key = "sb_fin_hdr") {
-                            Text(
-                                text = "Finished",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = TvTokens.OnSurface,
-                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Finished games", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("${finishedGames.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
+                            }
                         }
                         item(key = "sb_fin_row") {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(finishedGames.take(18), key = { "sbf_${it.compositeKey}" }) { g ->
+                                items(finishedGames.take(30), key = { "sbf_${it.compositeKey}" }) { g ->
                                     ScoreBoxGameCard(
                                         game = g,
                                         isFav = g.hasFavoriteTeam(state.favoriteTeamKeys),
@@ -577,6 +528,9 @@ private fun ScoreBoxGameHero(
                 }
             }
 
+            val awayFg = contrastTextOn(awayColor)
+            val homeFg = contrastTextOn(homeColor)
+
             // Center giant ScoreBox matchup row
             Row(
                 modifier = Modifier
@@ -587,7 +541,7 @@ private fun ScoreBoxGameHero(
                 // Left Team
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     game.awayTeam.record?.takeIf { it.isNotBlank() }?.let { rec ->
-                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = awayFg.copy(alpha = 0.85f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -595,7 +549,7 @@ private fun ScoreBoxGameHero(
                             fontSize = 38.sp,
                             lineHeight = 42.sp,
                             fontWeight = FontWeight.Black,
-                            color = Color.White,
+                            color = awayFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false).tvFocusableClick(onClick = { onOpenStats(true) })
@@ -603,7 +557,7 @@ private fun ScoreBoxGameHero(
                         Icon(
                             imageVector = if (awayFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Favorite away team",
-                            tint = if (awayFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.72f),
+                            tint = if (awayFav) Color(0xFFFF4D6D) else awayFg.copy(alpha = 0.72f),
                             modifier = Modifier.size(20.dp).tvFocusableClick(onClick = onToggleAwayFav)
                         )
                     }
@@ -630,14 +584,14 @@ private fun ScoreBoxGameHero(
                             style = TabularTextStyles.scoreSheet,
                             fontSize = 72.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = awayFg
                         )
                         Text(
                             text = if (hideScores) "••" else game.homeTeam.score,
                             style = TabularTextStyles.scoreSheet,
                             fontSize = 72.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = homeFg
                         )
                     }
                 }
@@ -649,13 +603,13 @@ private fun ScoreBoxGameHero(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     game.homeTeam.record?.takeIf { it.isNotBlank() }?.let { rec ->
-                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = homeFg.copy(alpha = 0.85f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(
                             imageVector = if (homeFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Favorite home team",
-                            tint = if (homeFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.72f),
+                            tint = if (homeFav) Color(0xFFFF4D6D) else homeFg.copy(alpha = 0.72f),
                             modifier = Modifier.size(20.dp).tvFocusableClick(onClick = onToggleHomeFav)
                         )
                         Text(
@@ -663,7 +617,7 @@ private fun ScoreBoxGameHero(
                             fontSize = 38.sp,
                             lineHeight = 42.sp,
                             fontWeight = FontWeight.Black,
-                            color = Color.White,
+                            color = homeFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.tvFocusableClick(onClick = { onOpenStats(false) })
@@ -683,7 +637,7 @@ private fun ScoreBoxGameHero(
                     text = game.broadcasts.take(3).joinToString("  •  ").ifBlank { "Press OK for channels & replay options" },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = awayFg.copy(alpha = 0.92f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -693,7 +647,7 @@ private fun ScoreBoxGameHero(
                         text = v,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.88f),
+                        color = homeFg.copy(alpha = 0.88f),
                         maxLines = 1
                     )
                 }

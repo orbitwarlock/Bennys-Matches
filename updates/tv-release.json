@@ -1,8 +1,8 @@
 {
-  "versionCode": 30,
-  "versionName": "1.9.1",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.1.apk",
-  "sha256": "ee88bf949c5eb327d988b54e07d76223cb4416fd03fd6e970d8ffcd0ce466630",
-  "releaseNotes": "v1.9.1 ScoreBox TV Redesign (TV Only): Full ScoreBoxTV-inspired layout across Home (pinned 3-mode morphing hero + vivid diagonal team clashes + Today/Recently watched/Followed networks/Finished shelves), persistent slim left icon+logo rail with slide-over drawer, Matchup 'Watch it again' split with purple tile + YouTube highlights + Catch-up cards, 3-pane Settings (Following/Providers/System w/ red Danger zone), 3-column Team Page & League Page (dual solid team-color vs rows), Games Schedule (date strip + sport rail), and redesigned Video Player with light score pill, white circular Pause, expanding right-side pills, red seek bar w/ blue tooltip, cyan 1080P/60 FPS, and slide-up Live games carousel.",
+  "versionCode": 31,
+  "versionName": "1.9.2",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.2.apk",
+  "sha256": "a7c56d48753002ed25dfde5522114a55b5c07256f3e45913000772d231148bce",
+  "releaseNotes": "v1.9.2 (TV Only): Streamlined Home to focus strictly on Live games, Upcoming games, and Finished games (with followed/favorite teams sorted first in every row; removed Followed networks and Recently watched). Auto-expanding left navigation drawer when moving D-pad Left onto any rail icon, with fixed Up/Down focus navigation and 380ms Right/Back bounce guard. Updated drawer branding to 'Benny's Matches' with gold pill badge. Improved white-team hero contrast (dark text on bright backgrounds like Fulham) for better readability.",
   "minAndroidSdk": 26
 }

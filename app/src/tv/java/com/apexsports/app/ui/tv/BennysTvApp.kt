@@ -72,6 +72,7 @@ fun BennysTvApp(container: AppContainer) {
     var statsFocusAway by remember { mutableStateOf(true) }
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var isNavDrawerOpen by remember { mutableStateOf(false) }
+    var lastDrawerCloseMs by remember { mutableStateOf(0L) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
@@ -474,7 +475,11 @@ fun BennysTvApp(container: AppContainer) {
                             hasResume = playbackState.currentChannel != null,
                             favoriteTeams = favoriteTeamsList,
                             followedLeagues = followedLeagues,
-                            onOpenDrawer = { isNavDrawerOpen = true },
+                            onOpenDrawer = {
+                                if (!isNavDrawerOpen && System.currentTimeMillis() - lastDrawerCloseMs > 380L) {
+                                    isNavDrawerOpen = true
+                                }
+                            },
                             onResume = { openCurrentPlayer?.invoke() },
                             onSelect = goToDest,
                             onOpenTeam = openFavTeamFromRail,
@@ -581,18 +586,22 @@ fun BennysTvApp(container: AppContainer) {
                     }
                 }
 
-                // Slide-over expanded ScoreBox drawer (Video 1: 00:01 – 00:02)
+                // Slide-over expanded ScoreBox drawer (auto-opens on Left focus, closes cleanly on Right/Back)
                 if (isNavDrawerOpen) {
-                    BackHandler { isNavDrawerOpen = false }
+                    val closeDrawer = {
+                        lastDrawerCloseMs = System.currentTimeMillis()
+                        isNavDrawerOpen = false
+                    }
+                    BackHandler { closeDrawer() }
                     TvScoreBoxExpandedDrawer(
                         active = activeDestination,
                         resumeChannelName = playbackState.currentChannel?.name,
                         favoriteTeams = favoriteTeamsList,
                         followedLeagues = followedLeagues,
                         totalChannelsCount = allChannels.size,
-                        onClose = { isNavDrawerOpen = false },
-                        onResume = { openCurrentPlayer?.invoke() },
-                        onSelect = goToDest,
+                        onClose = closeDrawer,
+                        onResume = { closeDrawer(); openCurrentPlayer?.invoke() },
+                        onSelect = { dest -> closeDrawer(); goToDest(dest) },
                         onOpenTeam = { team ->
                             val hit = scoresState.games.firstOrNull { g ->
                                 g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key

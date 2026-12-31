@@ -165,9 +165,15 @@ fun vividTeamColor(raw: Color, fallback: Color): Color {
     val lum = 0.299f * raw.red + 0.587f * raw.green + 0.114f * raw.blue
     return when {
         lum < 0.08f -> fallback
-        lum > 0.85f -> Color(raw.red * 0.52f, raw.green * 0.52f, raw.blue * 0.52f, 1f)
+        lum > 0.85f -> Color(0xFFE5E7EB) // Clean light gray/white for white-kit teams (e.g., Fulham)
         else -> Color(raw.red * 0.90f, raw.green * 0.90f, raw.blue * 0.90f, 1f)
     }
+}
+
+/** Returns dark charcoal on light/white team panels and crisp white on dark panels. */
+fun contrastTextOn(bg: Color): Color {
+    val lum = 0.299f * bg.red + 0.587f * bg.green + 0.114f * bg.blue
+    return if (lum > 0.58f) Color(0xFF11131B) else Color.White
 }
 
 @Composable
