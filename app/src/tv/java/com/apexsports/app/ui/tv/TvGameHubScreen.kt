@@ -68,10 +68,16 @@ import com.apexsports.app.domain.model.ReplayCandidate
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
@@ -111,7 +117,11 @@ fun TvGameHubScreen(
     var findingReplays by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
     var catchupOnly by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
     var healthChecking by remember { mutableStateOf(false) }
+    var probeJob by remember(game.compositeKey) { mutableStateOf<Job?>(null) }
     val healthResults = remember(game.compositeKey) { mutableStateMapOf<String, StreamProbeStatus>() }
+    androidx.compose.runtime.DisposableEffect(game.compositeKey) {
+        onDispose { probeJob?.cancel() }
+    }
     val epgNowMap = remember(game.compositeKey) { mutableStateMapOf<String, EpgProgram>() }
     // null = primary "Watch again" / "Watch now" tile; non-null = specific network bucket ID
     var activeTileId by remember(game.compositeKey) { mutableStateOf<String?>(null) }
@@ -159,17 +169,21 @@ fun TvGameHubScreen(
 
     val runHealthCheck: () -> Unit = {
         if (!healthChecking && displayedMatches.isNotEmpty()) {
+            probeJob?.cancel()
             healthChecking = true
-            scope.launch {
-                val sem = Semaphore(2)
-                displayedMatches.take(12).forEach { m ->
-                    healthResults[m.channel.id] = StreamProbeStatus.Checking
-                    val res = runCatching {
-                        StreamHealthProber.probe(m.channel.streamUrl, semaphore = sem)
-                    }.getOrElse { StreamProbeStatus.NoSignal("Offline") }
-                    healthResults[m.channel.id] = res
+            val targets = displayedMatches.take(12).map { it.channel }
+            probeJob = scope.launch {
+                try {
+                    probeStreamsBounded(
+                        channels = targets,
+                        maxConcurrency = 2,
+                        perStreamTimeoutMs = 8_000L,
+                        onStatus = { id, status -> healthResults[id] = status },
+                        prober = { url, sem -> StreamHealthProber.probe(url, semaphore = sem) }
+                    )
+                } finally {
+                    healthChecking = false
                 }
-                healthChecking = false
             }
         }
     }
@@ -727,3 +741,32 @@ fun TvGameHubScreen(
 }
 
 private val SB_M_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+
+/**
+ * Provider-friendly bounded-concurrency stream health prober (max 2 in-flight probes by default).
+ * Launches concurrent child coroutines capped by [Semaphore], enforces [perStreamTimeoutMs] per stream,
+ * and propagates cancellation cleanly when the user leaves the Game Hub.
+ */
+internal suspend fun probeStreamsBounded(
+    channels: List<IptvChannel>,
+    maxConcurrency: Int = 2,
+    perStreamTimeoutMs: Long = 8_000L,
+    onStatus: (String, StreamProbeStatus) -> Unit,
+    prober: suspend (url: String, semaphore: Semaphore) -> StreamProbeStatus
+) = coroutineScope {
+    val sem = Semaphore(maxConcurrency.coerceAtLeast(1))
+    channels.forEach { ch -> onStatus(ch.id, StreamProbeStatus.Checking) }
+    channels.map { ch ->
+        async {
+            val res = runCatching {
+                withTimeoutOrNull(perStreamTimeoutMs) {
+                    prober(ch.streamUrl, sem)
+                } ?: StreamProbeStatus.NoSignal("Timeout")
+            }.getOrElse { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                StreamProbeStatus.NoSignal("Offline")
+            }
+            onStatus(ch.id, res)
+        }
+    }.awaitAll()
+}

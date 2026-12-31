@@ -3,6 +3,7 @@ package com.apexsports.app.ui.tv
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -100,53 +102,42 @@ fun TvSearchScreen(
     BackHandler(onBack = onBack)
 
     val qLow = query.trim().lowercase()
+    var searchIndex by remember { mutableStateOf(TvSearchEngine.buildChannelIndex(emptyList())) }
     var gameHits by remember { mutableStateOf<List<Game>>(emptyList()) }
     var channelHits by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var networkHits by remember { mutableStateOf<List<TvNetworkDef>>(emptyList()) }
     var replayHits by remember { mutableStateOf<List<ReplayEventGroup>>(emptyList()) }
 
-    // Off-UI-thread debounced search so typing stays silky-smooth even with 30,000+ IPTV channels!
-    LaunchedEffect(qLow, games, allChannels, cachedReplays) {
+    // Pre-normalize channel name/group ONCE per playlist emission off-main (eliminates 30k-50k .lowercase() calls per keystroke!)
+    LaunchedEffect(allChannels) {
+        searchIndex = withContext(Dispatchers.Default) {
+            TvSearchEngine.buildChannelIndex(allChannels)
+        }
+    }
+
+    // Off-UI-thread debounced search so typing stays silky-smooth even with 30,000-50,000 IPTV channels!
+    LaunchedEffect(qLow, games, searchIndex, cachedReplays) {
         if (qLow.isNotBlank()) delay(80L)
         val res = withContext(Dispatchers.Default) {
-            val g = if (qLow.isBlank()) games.filter { it.isLive || it.isUpcoming }.take(8)
-            else games.filter { item ->
-                item.displayMatchup.lowercase().contains(qLow) ||
-                    item.awayTeam.displayName.lowercase().contains(qLow) ||
-                    item.homeTeam.displayName.lowercase().contains(qLow) ||
-                    item.awayTeam.abbreviation.lowercase().contains(qLow) ||
-                    item.homeTeam.abbreviation.lowercase().contains(qLow) ||
-                    item.league.label.lowercase().contains(qLow) ||
-                    item.broadcasts.any { it.lowercase().contains(qLow) }
-            }.take(12)
-            val ch = if (qLow.isBlank()) allChannels.take(8)
-            else allChannels.asSequence().filter { c ->
-                c.name.lowercase().contains(qLow) || c.groupTitle.lowercase().contains(qLow)
-            }.take(24).toList()
-            val net = if (qLow.isBlank()) TvNetworkCatalog.ALL.take(6)
-            else TvNetworkCatalog.ALL.filter { def ->
-                def.name.lowercase().contains(qLow) || def.callsign.lowercase().contains(qLow) || def.country.lowercase().contains(qLow)
-            }
-            val rp = if (qLow.isBlank()) cachedReplays.take(6)
-            else cachedReplays.filter { grp ->
-                grp.game.displayMatchup.lowercase().contains(qLow) || grp.game.league.label.lowercase().contains(qLow)
-            }.take(8)
-            listOf(g, ch, net, rp)
+            TvSearchEngine.search(
+                queryLower = qLow,
+                games = games,
+                channelIndex = searchIndex,
+                networks = TvNetworkCatalog.ALL,
+                replays = cachedReplays
+            )
         }
-        @Suppress("UNCHECKED_CAST")
-        gameHits = res[0] as List<Game>
-        @Suppress("UNCHECKED_CAST")
-        channelHits = res[1] as List<IptvChannel>
-        @Suppress("UNCHECKED_CAST")
-        networkHits = res[2] as List<TvNetworkDef>
-        @Suppress("UNCHECKED_CAST")
-        replayHits = res[3] as List<ReplayEventGroup>
+        gameHits = res.games
+        channelHits = res.channels
+        networkHits = res.networks
+        replayHits = res.replays
     }
     val totalCount = gameHits.size + channelHits.size + networkHits.size + replayHits.size
 
-    val keyboardKeys = remember {
-        ('A'..'Z').map { it.toString() } + listOf("0", "1")
-    }
+    // Complete A-Z + 0-9 (36 keys) laid out in a clean 6x6 even grid so remote D-pad moves predictably
+    val keyboardKeys = remember { TvSearchEngine.KEYBOARD_KEYS }
+    val filterAllFocus = remember { FocusRequester() }
+    val resultsFirstFocus = remember { FocusRequester() }
 
     val recordSearch = {
         if (query.trim().length >= 2) {
@@ -203,7 +194,11 @@ fun TvSearchScreen(
 
         // Scope filter chips
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TvStitchFilterPill("All · $totalCount", scope == TvSearchScope.ALL) { scope = TvSearchScope.ALL }
+            TvStitchFilterPill(
+                label = "All · $totalCount",
+                selected = scope == TvSearchScope.ALL,
+                modifier = Modifier.focusRequester(filterAllFocus)
+            ) { scope = TvSearchScope.ALL }
             TvStitchFilterPill("Games · ${gameHits.size}", scope == TvSearchScope.GAMES) { scope = TvSearchScope.GAMES }
             TvStitchFilterPill("Channels · ${channelHits.size}", scope == TvSearchScope.CHANNELS) { scope = TvSearchScope.CHANNELS }
             TvStitchFilterPill("Networks · ${networkHits.size}", scope == TvSearchScope.NETWORKS) { scope = TvSearchScope.NETWORKS }
@@ -218,7 +213,7 @@ fun TvSearchScreen(
             // Left 5 cols: On-screen keyboard + Recent searches
             Column(
                 modifier = Modifier.weight(5f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -226,17 +221,28 @@ fun TvSearchScreen(
                         .clip(RoundedCornerShape(TvTokens.RadiusXl))
                         .background(TvTokens.SurfaceContainer)
                         .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusXl))
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .focusGroup()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    keyboardKeys.chunked(7).forEachIndexed { rIdx, rowKeys ->
+                    val hasResults = totalCount > 0
+                    keyboardKeys.chunked(TvSearchEngine.KEYBOARD_COLUMNS).forEachIndexed { rIdx, rowKeys ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             rowKeys.forEachIndexed { cIdx, k ->
+                                val isRightEdge = cIdx == rowKeys.lastIndex
                                 TvKeyButton(
                                     label = k,
                                     modifier = Modifier
                                         .weight(1f)
                                         .then(if (rIdx == 0 && cIdx == 0) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                        .then(
+                                            if (rIdx == 0 || (isRightEdge && hasResults)) {
+                                                Modifier.focusProperties {
+                                                    if (rIdx == 0) up = filterAllFocus
+                                                    if (isRightEdge && hasResults) right = resultsFirstFocus
+                                                }
+                                            } else Modifier
+                                        )
                                 ) {
                                     query += k
                                 }
@@ -250,7 +256,13 @@ fun TvSearchScreen(
                         TvKeyButton(label = "Delete", icon = Icons.AutoMirrored.Rounded.Backspace, modifier = Modifier.weight(1f)) {
                             if (query.isNotEmpty()) query = query.dropLast(1)
                         }
-                        TvKeyButton(label = "Clear", muted = true, modifier = Modifier.weight(1f)) {
+                        TvKeyButton(
+                            label = "Clear",
+                            muted = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(if (hasResults) Modifier.focusProperties { right = resultsFirstFocus } else Modifier)
+                        ) {
                             query = ""
                         }
                     }
@@ -268,11 +280,14 @@ fun TvSearchScreen(
 
             // Right 7 cols: Grouped instant results
             LazyColumn(
-                modifier = Modifier.weight(7f).fillMaxHeight(),
+                modifier = Modifier.weight(7f).fillMaxHeight().focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                if ((scope == TvSearchScope.ALL || scope == TvSearchScope.GAMES || scope == TvSearchScope.REPLAYS) && (gameHits.isNotEmpty() || replayHits.isNotEmpty())) {
+                val gamesOrReplaysVisible = (scope == TvSearchScope.ALL || scope == TvSearchScope.GAMES || scope == TvSearchScope.REPLAYS) && (gameHits.isNotEmpty() || replayHits.isNotEmpty())
+                val networksOnlyFirst = !gamesOrReplaysVisible && (scope == TvSearchScope.ALL || scope == TvSearchScope.NETWORKS) && networkHits.isNotEmpty()
+                val channelsOnlyFirst = !gamesOrReplaysVisible && !networksOnlyFirst && (scope == TvSearchScope.ALL || scope == TvSearchScope.CHANNELS) && channelHits.isNotEmpty()
+                if (gamesOrReplaysVisible) {
                     item {
                         Text("Games & matchups", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                     }
@@ -280,19 +295,22 @@ fun TvSearchScreen(
                         if (scope != TvSearchScope.REPLAYS) addAll(gameHits.take(4))
                         if (scope != TvSearchScope.GAMES) addAll(replayHits.take(4))
                     }
-                    itemsIndexed(combined.chunked(2), key = { i, _ -> "sg_$i" }) { _, row ->
+                    itemsIndexed(combined.chunked(2), key = { i, _ -> "sg_$i" }) { rowIdx, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (k in 0 until 2) {
+                                val attachFirst = rowIdx == 0 && k == 0
                                 when (val item = row.getOrNull(k)) {
                                     is Game -> {
                                         var f by remember { mutableStateOf(false) }
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .then(if (attachFirst) Modifier.focusRequester(resultsFirstFocus) else Modifier)
+                                                .tvFocusScale(f, 1.025f)
                                                 .clip(RoundedCornerShape(TvTokens.RadiusLg))
-                                                .background(TvTokens.SurfaceContainer)
+                                                .background(if (f) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
                                                 .border(
-                                                    if (f) 2.dp else 1.dp,
+                                                    if (f) 2.5.dp else 1.dp,
                                                     if (f) TvTokens.FocusRing else TvTokens.OutlineVariant,
                                                     RoundedCornerShape(TvTokens.RadiusLg)
                                                 )
@@ -357,8 +375,12 @@ fun TvSearchScreen(
                     }
                     item {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            networkHits.forEach { net ->
-                                TvStitchFilterPill(net.name, false) {
+                            networkHits.forEachIndexed { idx, net ->
+                                TvStitchFilterPill(
+                                    label = net.name,
+                                    selected = false,
+                                    modifier = if (networksOnlyFirst && idx == 0) Modifier.focusRequester(resultsFirstFocus) else Modifier
+                                ) {
                                     recordSearch()
                                     onOpenNetwork(net.id)
                                 }
@@ -371,17 +393,19 @@ fun TvSearchScreen(
                     item {
                         Text("Channels in your playlist", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                     }
-                    items(channelHits, key = { "sch_${it.id}" }) { ch ->
+                    itemsIndexed(channelHits, key = { _, ch -> "sch_${ch.id}" }) { idx, ch ->
                         var f by remember { mutableStateOf(false) }
                         val callsign = ch.name.replace(Regex("[^A-Za-z0-9 ]"), " ").trim()
                             .split(Regex("\\s+")).firstOrNull()?.take(4)?.uppercase() ?: "TV"
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(if (channelsOnlyFirst && idx == 0) Modifier.focusRequester(resultsFirstFocus) else Modifier)
+                                .tvFocusScale(f, 1.015f)
                                 .clip(RoundedCornerShape(TvTokens.RadiusLg))
-                                .background(TvTokens.SurfaceContainer)
+                                .background(if (f) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
                                 .border(
-                                    if (f) 2.dp else 1.dp,
+                                    if (f) 2.5.dp else 1.dp,
                                     if (f) TvTokens.FocusRing else TvTokens.OutlineVariant,
                                     RoundedCornerShape(TvTokens.RadiusLg)
                                 )
@@ -455,3 +479,89 @@ private fun TvKeyButton(
 }
 
 private val TV_SRCH_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+
+/**
+ * Pure Kotlin search engine & pre-normalized channel index used by TvSearchScreen.
+ * Pre-computes lowercase strings once per playlist update so typing never allocates
+ * 30,000-50,000 lowercase Strings per keystroke, and exposes the complete A-Z + 0-9 grid.
+ */
+internal object TvSearchEngine {
+    const val KEYBOARD_COLUMNS = 6
+    val KEYBOARD_KEYS: List<String> = ('A'..'Z').map { it.toString() } + ('0'..'9').map { it.toString() }
+
+    data class IndexedSearchChannel(
+        val channel: IptvChannel,
+        val lowerName: String,
+        val lowerGroup: String
+    )
+
+    data class SearchResults(
+        val games: List<Game>,
+        val channels: List<IptvChannel>,
+        val networks: List<TvNetworkDef>,
+        val replays: List<ReplayEventGroup>
+    )
+
+    fun buildChannelIndex(channels: List<IptvChannel>): List<IndexedSearchChannel> =
+        ArrayList<IndexedSearchChannel>(channels.size).apply {
+            for (ch in channels) {
+                add(IndexedSearchChannel(ch, ch.name.lowercase(), ch.groupTitle.lowercase()))
+            }
+        }
+
+    fun search(
+        queryLower: String,
+        games: List<Game>,
+        channelIndex: List<IndexedSearchChannel>,
+        networks: List<TvNetworkDef>,
+        replays: List<ReplayEventGroup>
+    ): SearchResults {
+        val g = if (queryLower.isBlank()) {
+            games.filter { it.isLive || it.isUpcoming }.take(8)
+        } else {
+            games.asSequence().filter { item ->
+                item.displayMatchup.lowercase().contains(queryLower) ||
+                    item.awayTeam.displayName.lowercase().contains(queryLower) ||
+                    item.homeTeam.displayName.lowercase().contains(queryLower) ||
+                    item.awayTeam.abbreviation.lowercase().contains(queryLower) ||
+                    item.homeTeam.abbreviation.lowercase().contains(queryLower) ||
+                    item.league.label.lowercase().contains(queryLower) ||
+                    item.broadcasts.any { it.lowercase().contains(queryLower) }
+            }.take(12).toList()
+        }
+
+        val ch = if (queryLower.isBlank()) {
+            channelIndex.take(8).map { it.channel }
+        } else {
+            val out = ArrayList<IptvChannel>(24)
+            for (entry in channelIndex) {
+                if (entry.lowerName.contains(queryLower) || entry.lowerGroup.contains(queryLower)) {
+                    out.add(entry.channel)
+                    if (out.size >= 24) break
+                }
+            }
+            out
+        }
+
+        val net = if (queryLower.isBlank()) {
+            networks.take(6)
+        } else {
+            networks.filter { def ->
+                def.name.lowercase().contains(queryLower) ||
+                    def.callsign.lowercase().contains(queryLower) ||
+                    def.country.lowercase().contains(queryLower)
+            }
+        }
+
+        val rp = if (queryLower.isBlank()) {
+            replays.take(6)
+        } else {
+            replays.asSequence().filter { grp ->
+                grp.game.displayMatchup.lowercase().contains(queryLower) ||
+                    grp.game.league.label.lowercase().contains(queryLower)
+            }.take(8).toList()
+        }
+
+        return SearchResults(games = g, channels = ch, networks = net, replays = rp)
+    }
+}

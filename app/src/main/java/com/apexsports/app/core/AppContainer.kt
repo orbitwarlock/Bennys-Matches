@@ -7,9 +7,19 @@ import com.apexsports.app.data.repository.EspnRepository
 import com.apexsports.app.data.repository.IptvRepository
 import com.apexsports.app.data.repository.ReplayRepository
 import com.apexsports.app.data.repository.SettingsRepository
+import com.apexsports.app.domain.matcher.BroadcastMatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val indexScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val database: MatchdayDatabase by lazy { MatchdayDatabase(appContext) }
     val secureStorage: SecureStorage by lazy { SecureStorage(appContext) }
@@ -40,11 +50,18 @@ class AppContainer(context: Context) {
     val playbackManager: PlaybackManager by lazy {
         PlaybackManager(appContext, settingsRepository)
     }
-    val channelIndexFlow: kotlinx.coroutines.flow.Flow<com.apexsports.app.domain.matcher.BroadcastMatcher.ChannelIndex> by lazy {
-        kotlinx.coroutines.flow.flow {
-            iptvRepository.channels.collect { list ->
-                emit(com.apexsports.app.domain.matcher.BroadcastMatcher.buildIndex(list))
-            }
-        }
+    /**
+     * Shared off-main BroadcastMatcher index built once per channel-list emission on Dispatchers.Default.
+     * Prevents Home, Multiview, Player, and WebRemote from rebuilding identical 10k-50k channel indexes.
+     */
+    val channelIndexFlow: StateFlow<BroadcastMatcher.ChannelIndex> by lazy {
+        iptvRepository.channels
+            .map { list -> BroadcastMatcher.buildIndex(list) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = indexScope,
+                started = SharingStarted.Lazily,
+                initialValue = BroadcastMatcher.buildIndex(emptyList())
+            )
     }
 }

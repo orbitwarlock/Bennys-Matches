@@ -217,15 +217,16 @@ fun TvHomeScreen(
             var heroTarget by remember { mutableStateOf<ScoreBoxHeroTarget?>(null) }
             val activeHero = heroTarget ?: defaultGame?.let { ScoreBoxHeroTarget.GameHero(it) }
 
-            // Land D-pad focus straight onto the VERY FIRST event card when Home loads or drawer closes!
-            val firstCardKey = defaultGame?.compositeKey
-            var initialFocusDoneKey by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(firstCardKey, destination, drawerReturnTick) {
-                if (firstCardKey != null && (initialFocusDoneKey != firstCardKey || drawerReturnTick > 0)) {
+            // Request initial focus ONCE per destination entry (never steals focus back to card #0 on background score refreshes!)
+            val hasAnyGame = defaultGame != null
+            var hasRequestedInitialFocus by remember(destination) { mutableStateOf(false) }
+            LaunchedEffect(destination, hasAnyGame) {
+                if (hasAnyGame && !hasRequestedInitialFocus) {
                     withFrameNanos { }
                     withFrameNanos { }
-                    val ok = runCatching { initialFocusRequester.requestFocus() }.isSuccess
-                    if (ok) initialFocusDoneKey = firstCardKey
+                    if (runCatching { initialFocusRequester.requestFocus() }.isSuccess) {
+                        hasRequestedInitialFocus = true
+                    }
                 }
             }
 

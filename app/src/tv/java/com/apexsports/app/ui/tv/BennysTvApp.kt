@@ -103,8 +103,10 @@ fun BennysTvApp(container: AppContainer) {
     )
     val playlists by container.iptvRepository.playlists.collectAsStateWithLifecycle()
     val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
-    val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
+    // Remember which game was last opened so returning from Hub/Stats/Player keeps focus ownership clean
+    val sharedChannelIndex by container.channelIndexFlow.collectAsStateWithLifecycle()
 
+    val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
     LaunchedEffect(tvToastMessage) {
         if (tvToastMessage != null) {
             delay(7_000L)
@@ -161,10 +163,7 @@ fun BennysTvApp(container: AppContainer) {
             val matches = withContext(Dispatchers.Default) {
                 val cached = scoresState.matchedByGameId[game.id]
                 if (!cached.isNullOrEmpty()) cached
-                else BroadcastMatcher.matchGameIndexed(
-                    game,
-                    BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                )
+                else BroadcastMatcher.matchGameIndexed(game, sharedChannelIndex)
             }
             val best = matches.firstOrNull()
             if (best != null) {
@@ -182,10 +181,7 @@ fun BennysTvApp(container: AppContainer) {
             val matches = withContext(Dispatchers.Default) {
                 val cached = scoresState.matchedByGameId[game.id]
                 if (!cached.isNullOrEmpty()) cached
-                else BroadcastMatcher.matchGameIndexed(
-                    game,
-                    BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                )
+                else BroadcastMatcher.matchGameIndexed(game, sharedChannelIndex)
             }
             val second = matches.firstOrNull()?.channel
             container.playbackManager.stop()
@@ -210,8 +206,7 @@ fun BennysTvApp(container: AppContainer) {
                             container.espnRepository.loadInstantCachedGames()
                         }).firstOrNull { it.compositeKey == compositeKey } ?: return@launch
                         val bestAndQueue = withContext(Dispatchers.Default) {
-                            val idx = BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                            BroadcastMatcher.matchGameIndexed(game, idx)
+                            BroadcastMatcher.matchGameIndexed(game, sharedChannelIndex)
                         }
                         val best = bestAndQueue.firstOrNull()
                         if (best != null) {
@@ -237,8 +232,7 @@ fun BennysTvApp(container: AppContainer) {
                         }).firstOrNull { it.compositeKey == compositeKey }
                         val queue = if (game != null) {
                             withContext(Dispatchers.Default) {
-                                val idx = BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
-                                BroadcastMatcher.matchGameIndexed(game, idx).map { it.channel }
+                                BroadcastMatcher.matchGameIndexed(game, sharedChannelIndex).map { it.channel }
                             }.ifEmpty { listOf(chosen) }
                         } else {
                             listOf(chosen)
@@ -413,6 +407,7 @@ fun BennysTvApp(container: AppContainer) {
                 secondaryInitialGameId = multiviewSecondaryGameId,
                 secondaryBackupQueue = multiviewSecondaryBackups,
                 allChannels = allChannels,
+                sharedChannelIndex = sharedChannelIndex,
                 liveGames = scoresState.games,
                 initialLayout = savedMultiviewLayout,
                 maxProviderConnections = container.iptvRepository.getMaxActiveConnectionsAllowed(),
@@ -502,8 +497,10 @@ fun BennysTvApp(container: AppContainer) {
                     screenEnteredAtMs = System.currentTimeMillis()
                     lastDirKeyCode = -1
                 }
-                LaunchedEffect(drawerReturnTick, activeDestination) {
-                    if (!isNavDrawerOpen && !showOnboarding) {
+                // Single focus ownership on drawer close (destination entry focus is owned by each screen,
+                // preventing double-focus races between BennysTvApp and TvHomeScreen/TvSettingsScreen).
+                LaunchedEffect(drawerReturnTick) {
+                    if (drawerReturnTick > 0 && !isNavDrawerOpen && !showOnboarding) {
                         withFrameNanos { }
                         withFrameNanos { }
                         runCatching { screenEntryFocus.requestFocus() }

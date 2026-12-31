@@ -217,29 +217,16 @@ fun TvSettingsScreen(
         section = next
     }
 
-    // Deterministic TV D-pad focus management:
-    // - Opening Settings always lands at the very top ("Profile & IPTV Account"), NEVER "Leagues"!
-    // - Entering a sub-page moves focus straight onto its Back/first control so focus never drops.
-    // - Backing out of a sub-page stays INSIDE Settings and restores focus to the exact HUB row you left!
+    // Focus ownership: TvScoreBoxSettingsHub owns HUB focus directly (including restoring lastHubPane);
+    // this effect only manages sub-page entry focus so we never scroll/focus unattached legacy HUB nodes.
     LaunchedEffect(section) {
         pendingDeletePlaylistId = null
-        if (section == TvSettingsSection.HUB) {
-            val targetSection = if (returningFromSubpage) lastHubSection else TvSettingsSection.ACCOUNT
-            val targetIdx = when (targetSection) {
-                TvSettingsSection.ACCOUNT, TvSettingsSection.ADD_PLAYLIST, TvSettingsSection.RECEIVE -> 1
-                TvSettingsSection.LEAGUES, TvSettingsSection.PLAYER, TvSettingsSection.SCORES -> 2
-                TvSettingsSection.FAVORITES, TvSettingsSection.APIS, TvSettingsSection.STORAGE -> 3
-                TvSettingsSection.WEB_REMOTE, TvSettingsSection.APPEARANCE -> 4
-                else -> 1
-            }
-            listState.scrollToItem(targetIdx)
-            withFrameNanos { }
-            runCatching { hubFocusRequesters[targetSection]?.requestFocus() }
-            returningFromSubpage = false
-        } else {
+        if (section != TvSettingsSection.HUB) {
             listState.scrollToItem(0)
             withFrameNanos { }
             runCatching { subPageBackFocus.requestFocus() }
+        } else {
+            returningFromSubpage = false
         }
     }
 

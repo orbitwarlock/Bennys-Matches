@@ -108,6 +108,7 @@ fun TvMultiviewScreen(
     secondaryInitialGameId: String? = null,
     secondaryBackupQueue: List<IptvChannel> = emptyList(),
     allChannels: List<IptvChannel>,
+    sharedChannelIndex: BroadcastMatcher.ChannelIndex? = null,
     liveGames: List<Game>,
     initialLayout: MultiviewLayout,
     maxProviderConnections: Int?,
@@ -140,12 +141,21 @@ fun TvMultiviewScreen(
         }
     }
 
-    val channelIndex = remember(allChannels) { BroadcastMatcher.buildIndex(allChannels) }
-    val playlists = remember(allChannels) {
-        allChannels.groupBy { it.playlistId }
-            .map { (id, list) -> id to (list.firstOrNull()?.playlistName?.ifBlank { "Playlist" } ?: "Playlist") }
-            .sortedBy { it.second.lowercase() }
+    // Never build a 10k-50k channel index or group playlists synchronously on the Compose UI thread!
+    // Reuses AppContainer's shared StateFlow snapshot when provided; otherwise builds off-main on Dispatchers.Default.
+    var fallbackIndex by remember { mutableStateOf(BroadcastMatcher.buildIndex(emptyList())) }
+    var playlists by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(allChannels, sharedChannelIndex) {
+        if (sharedChannelIndex == null) {
+            fallbackIndex = withContext(Dispatchers.Default) { BroadcastMatcher.buildIndex(allChannels) }
+        }
+        playlists = withContext(Dispatchers.Default) {
+            allChannels.groupBy { it.playlistId }
+                .map { (id, list) -> id to (list.firstOrNull()?.playlistName?.ifBlank { "Playlist" } ?: "Playlist") }
+                .sortedBy { it.second.lowercase() }
+        }
     }
+    val channelIndex = sharedChannelIndex ?: fallbackIndex
 
     val maxAllowed = maxProviderConnections ?: 4
     val slotCap = if (mode == TvMultiLayoutMode.DUAL) 2 else 4
