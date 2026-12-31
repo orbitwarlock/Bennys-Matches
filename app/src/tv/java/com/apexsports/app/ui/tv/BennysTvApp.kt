@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -85,6 +86,8 @@ fun BennysTvApp(container: AppContainer) {
     var screenEnteredAtMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var drawerReturnTick by remember { mutableStateOf(0) }
     val screenEntryFocus = remember { FocusRequester() }
+    val contentFocusMemory = remember { FocusRequester() }
+    var drawerOriginDestination by remember { mutableStateOf<TvDestination?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
@@ -484,7 +487,12 @@ fun BennysTvApp(container: AppContainer) {
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
                             when (val c = ev.key.nativeKeyCode) {
-                                android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    // Capture the focused content descendant before the D-pad
+                                    // moves into the sidebar; restore it after drawer dismissal.
+                                    runCatching { contentFocusMemory.saveFocusedChild() }
+                                    lastDirKeyCode = c
+                                }
                                 android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
                                 android.view.KeyEvent.KEYCODE_DPAD_UP,
                                 android.view.KeyEvent.KEYCODE_DPAD_DOWN -> lastDirKeyCode = c
@@ -503,7 +511,10 @@ fun BennysTvApp(container: AppContainer) {
                     if (drawerReturnTick > 0 && !isNavDrawerOpen && !showOnboarding) {
                         withFrameNanos { }
                         withFrameNanos { }
-                        runCatching { screenEntryFocus.requestFocus() }
+                        val restored = if (drawerOriginDestination == activeDestination) {
+                            runCatching { contentFocusMemory.restoreFocusedChild() }.getOrDefault(false)
+                        } else false
+                        if (!restored) runCatching { screenEntryFocus.requestFocus() }
                     }
                 }
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -516,6 +527,8 @@ fun BennysTvApp(container: AppContainer) {
                             followedLeagues = followedLeagues,
                             onOpenDrawer = {
                                 if (!isNavDrawerOpen) {
+                                    drawerOriginDestination = activeDestination
+                                    runCatching { contentFocusMemory.saveFocusedChild() }
                                     isNavDrawerOpen = true
                                 }
                             },
@@ -525,12 +538,14 @@ fun BennysTvApp(container: AppContainer) {
                                 val pastCooldown = now - lastDrawerCloseMs > 380L
                                 val intentionalLeft = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
                                 if (!isNavDrawerOpen && screenReady && pastCooldown && intentionalLeft) {
+                                    drawerOriginDestination = activeDestination
                                     isNavDrawerOpen = true
                                 }
                             },
                             onExitRight = {
                                 lastDirKeyCode = -1
-                                runCatching { screenEntryFocus.requestFocus() }
+                                val restored = runCatching { contentFocusMemory.restoreFocusedChild() }.getOrDefault(false)
+                                if (!restored) runCatching { screenEntryFocus.requestFocus() }
                             },
                             onResume = { openCurrentPlayer?.invoke() },
                             onSelect = goToDest,
@@ -539,7 +554,7 @@ fun BennysTvApp(container: AppContainer) {
                         )
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxSize().focusRequester(contentFocusMemory).focusGroup()) {
                         when {
                             showOnboarding -> TvQrOnboardingScreen(
                                 setupUrl = tvWebServer.setupUrl,
