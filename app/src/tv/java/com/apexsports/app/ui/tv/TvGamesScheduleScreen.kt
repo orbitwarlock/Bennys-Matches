@@ -3,6 +3,7 @@ package com.apexsports.app.ui.tv
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,9 +74,11 @@ private enum class SportFilterBucket(val label: String) {
  * - League-grouped 3-column game cards with blue heart favorite icons, winner arrows & broadcaster footer
  * - Bottom summary line listing leagues with no games today
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun TvGamesScheduleScreen(
     scoresViewModel: ScoresViewModel,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onOpenGame: (Game) -> Unit,
     onOpenLeague: (League) -> Unit,
     onBack: () -> Unit
@@ -112,31 +119,54 @@ fun TvGamesScheduleScreen(
 
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
         // Left Sport Filter Rail
+        val railRequesters = remember { SportFilterBucket.entries.associateWith { FocusRequester() } }
+        val firstGridFocus = remember { FocusRequester() }
         Column(
             modifier = Modifier
                 .width(142.dp)
                 .fillMaxHeight()
                 .background(TvTokens.SurfaceContainerLowest)
+                .focusGroup()
                 .padding(horizontal = 10.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            SportFilterBucket.entries.forEach { bucket ->
+            SportFilterBucket.entries.forEachIndexed { idx, bucket ->
                 var focused by remember { mutableStateOf(false) }
                 val active = sportFilter == bucket
                 val bg = when {
-                    focused || active -> TvTokens.FocusRing
+                    focused -> TvTokens.FocusRing
+                    active -> TvTokens.PrimaryContainer
                     else -> Color.Transparent
                 }
-                val fg = if (focused || active) Color(0xFF0B0D14) else TvTokens.OnSurfaceVariant
+                val fg = when {
+                    focused -> Color(0xFF0B0D14)
+                    active -> Color.White
+                    else -> TvTokens.OnSurfaceVariant
+                }
+                val prevReq = SportFilterBucket.entries.getOrNull(idx - 1)?.let { railRequesters[it] }
+                val nextReq = SportFilterBucket.entries.getOrNull(idx + 1)?.let { railRequesters[it] }
                 Text(
                     text = bucket.label,
                     fontSize = 13.sp,
-                    fontWeight = if (active || focused) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (active || focused) FontWeight.ExtraBold else FontWeight.SemiBold,
                     color = fg,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvFocusScale(focused, 1.03f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(bg)
+                        .border(
+                            width = if (focused) 2.5.dp else 0.dp,
+                            color = if (focused) TvTokens.FocusRing else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        .focusRequester(railRequesters.getValue(bucket))
+                        .then(if (bucket == SportFilterBucket.ALL) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                        .focusProperties {
+                            up = prevReq ?: FocusRequester.Cancel
+                            down = nextReq ?: FocusRequester.Cancel
+                            right = firstGridFocus
+                        }
                         .tvFocusableClick(onClick = { sportFilter = bucket }, onFocusedChange = { focused = it })
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
@@ -176,10 +206,12 @@ fun TvGamesScheduleScreen(
                     val selected = state.selectedDateIndex == idx
                     Column(
                         modifier = Modifier
+                            .then(if (idx == 0) Modifier.focusRequester(firstGridFocus) else Modifier)
+                            .tvFocusScale(focused, 1.05f)
                             .clip(RoundedCornerShape(TvTokens.RadiusMd))
-                            .background(if (selected) TvTokens.PrimaryContainer else TvTokens.SurfaceContainer)
+                            .background(if (focused) TvTokens.FocusRing else if (selected) TvTokens.PrimaryContainer else TvTokens.SurfaceContainer)
                             .border(
-                                width = if (focused) 2.dp else 1.dp,
+                                width = if (focused) 2.5.dp else 1.dp,
                                 color = if (focused) TvTokens.FocusRing else if (selected) TvTokens.Primary else TvTokens.OutlineVariant.copy(alpha = 0.5f),
                                 shape = RoundedCornerShape(TvTokens.RadiusMd)
                             )
@@ -187,12 +219,12 @@ fun TvGamesScheduleScreen(
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(opt.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text(opt.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (focused) Color(0xFF0B0D14) else Color.White, maxLines = 1)
                         Text(
                             text = opt.date.format(SB_GS_DAY_FMT),
                             style = TabularTextStyles.clock,
                             fontSize = 10.sp,
-                            color = Color.White.copy(alpha = 0.78f)
+                            color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
                         )
                     }
                 }
@@ -265,10 +297,11 @@ private fun ScoreBoxScheduleCard(
     val homeWon = game.isFinal && (game.homeTeam.score.toIntOrNull() ?: 0) > (game.awayTeam.score.toIntOrNull() ?: 0)
     Column(
         modifier = modifier
+            .tvFocusScale(focused, 1.035f)
             .clip(RoundedCornerShape(TvTokens.RadiusMd))
-            .background(TvTokens.SurfaceContainer)
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
+                width = if (focused) 3.dp else 1.dp,
                 color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.5f),
                 shape = RoundedCornerShape(TvTokens.RadiusMd)
             )

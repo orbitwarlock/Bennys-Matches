@@ -327,12 +327,16 @@ private fun ScoreBoxTeamScheduleRow(g: Game, focusAbbr: String, onClick: () -> U
     val won = g.isFinal && ((if (isAwayFocus) g.awayTeam.score.toIntOrNull() else g.homeTeam.score.toIntOrNull()) ?: 0) >
         ((if (isAwayFocus) g.homeTeam.score.toIntOrNull() else g.awayTeam.score.toIntOrNull()) ?: 0)
 
+    val oppBg = darkenColor(oppColor, 0.72f)
+    val oppFg = contrastTextOn(oppBg)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.02f)
             .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
-            .border(if (focused) 2.5.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.5f), RoundedCornerShape(TvTokens.RadiusLg))
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+            .border(if (focused) 3.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.5f), RoundedCornerShape(TvTokens.RadiusLg))
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -352,14 +356,14 @@ private fun ScoreBoxTeamScheduleRow(g: Game, focusAbbr: String, onClick: () -> U
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(darkenColor(oppColor, 0.72f))
+                .background(oppBg)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             TvSmallLogo(opp.logoUrl, size = 28.dp, fallbackLabel = opp.abbreviation)
             Column {
-                Text(opp.displayName, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(opp.displayName, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = oppFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 opp.record?.takeIf { it.isNotBlank() }?.let { rec ->
-                    Text(rec, style = TabularTextStyles.record, fontSize = 11.sp, color = Color.White.copy(alpha = 0.8f))
+                    Text(rec, style = TabularTextStyles.record, fontSize = 11.sp, color = oppFg.copy(alpha = 0.8f))
                 }
             }
         }

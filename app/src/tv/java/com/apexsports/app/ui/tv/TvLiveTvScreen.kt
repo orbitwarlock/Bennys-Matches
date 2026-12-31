@@ -41,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -78,6 +80,7 @@ import java.time.format.DateTimeFormatter
 fun TvLiveTvScreen(
     viewModel: ChannelsViewModel,
     database: MatchdayDatabase? = null,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onOpenSearch: () -> Unit = {},
     onOpenNetworks: (String?) -> Unit = {},
     onManageChannels: () -> Unit = {},
@@ -222,7 +225,8 @@ fun TvLiveTvScreen(
                                 label = "Your networks",
                                 count = networkBadgeCount,
                                 selected = useYourNetworks,
-                                isPinned = true
+                                isPinned = true,
+                                modifier = Modifier.focusRequester(initialFocusRequester)
                             ) {
                                 useYourNetworks = true
                                 viewModel.selectCategory(ChannelsUiState.CATEGORY_ALL)
@@ -487,22 +491,29 @@ private fun TvStitchCatItem(
     count: Int,
     selected: Boolean,
     isPinned: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        selected -> TvTokens.SurfaceContainerHighest
-        focused -> TvTokens.SurfaceContainer
+        focused -> TvTokens.FocusRing
+        selected -> TvTokens.PrimaryContainer
         else -> Color.Transparent
     }
+    val fg = when {
+        focused -> Color(0xFF0B0D14)
+        selected || isPinned -> Color.White
+        else -> TvTokens.OnSurfaceVariant
+    }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.02f)
             .clip(RoundedCornerShape(TvTokens.RadiusMd))
             .background(bg)
             .border(
-                width = if (focused) 2.dp else if (selected) 1.dp else 0.dp,
-                color = if (focused) TvTokens.FocusRing else if (selected) TvTokens.OutlineVariant else Color.Transparent,
+                width = if (focused) 2.5.dp else 0.dp,
+                color = if (focused) TvTokens.FocusRing else Color.Transparent,
                 shape = RoundedCornerShape(TvTokens.RadiusMd)
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
@@ -513,8 +524,8 @@ private fun TvStitchCatItem(
         Text(
             text = label,
             fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected || isPinned) TvTokens.OnSurface else TvTokens.OnSurfaceVariant,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
+            color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -524,7 +535,7 @@ private fun TvStitchCatItem(
             style = TabularTextStyles.clock,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) TvTokens.OnSurfaceVariant else TvTokens.Outline
+            color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.72f) else if (selected) Color.White.copy(alpha = 0.85f) else TvTokens.Outline
         )
     }
 }
@@ -545,10 +556,11 @@ private fun TvStitchChannelRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.015f)
             .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
             .border(
-                width = if (focused) 2.dp else 1.dp,
+                width = if (focused) 3.dp else 1.dp,
                 color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.7f),
                 shape = RoundedCornerShape(TvTokens.RadiusLg)
             )

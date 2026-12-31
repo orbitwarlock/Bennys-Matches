@@ -189,6 +189,8 @@ fun TvGameHubScreen(
     val homeColor = remember(game.homeTeam.colorHex) {
         vividTeamColor(parseHexColor(game.homeTeam.colorHex, Color(0xFFD91E26)), Color(0xFFD91E26))
     }
+    val awayFg = contrastTextOn(awayColor)
+    val homeFg = contrastTextOn(homeColor)
     val awayFav = game.awayTeam.favoriteKey(game.league) in favoriteTeamKeys
     val homeFav = game.homeTeam.favoriteKey(game.league) in favoriteTeamKeys
     val confirmedReplays = replays.count { it.isConfirmed }
@@ -214,29 +216,51 @@ fun TvGameHubScreen(
                 // Top away team
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(game.awayTeam.record.orEmpty(), style = TabularTextStyles.record, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                        Text(game.awayTeam.record.orEmpty(), style = TabularTextStyles.record, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = awayFg.copy(alpha = 0.85f))
                         TvCornerPill("Home", Icons.Rounded.ChevronLeft, onClick = onBack)
                     }
+                    var awayNameFocused by remember { mutableStateOf(false) }
+                    var awayFavFocused by remember { mutableStateOf(false) }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.tvFocusableClick(onClick = { onOpenTeamStats(game, true) })
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
                             fontSize = 30.sp,
                             fontWeight = FontWeight.Black,
-                            color = Color.White,
+                            color = if (awayNameFocused) Color(0xFF0B0D14) else awayFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (awayNameFocused) TvTokens.FocusRing else Color.Transparent)
+                                .tvFocusableClick(onClick = { onOpenTeamStats(game, true) }, onFocusedChange = { awayNameFocused = it })
+                                .padding(horizontal = if (awayNameFocused) 8.dp else 0.dp)
                         )
-                        Icon(
-                            imageVector = if (awayFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (awayFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(18.dp).tvFocusableClick(onClick = { onToggleFavoriteTeam(game.awayTeam.toFavoriteTeam(game.league)) })
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(if (awayFavFocused) TvTokens.FocusRing else Color.Transparent)
+                                .tvFocusableClick(
+                                    onClick = { onToggleFavoriteTeam(game.awayTeam.toFavoriteTeam(game.league)) },
+                                    onFocusedChange = { awayFavFocused = it }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (awayFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = "Favorite",
+                                tint = when {
+                                    awayFavFocused -> Color(0xFFE11D48)
+                                    awayFav -> Color(0xFFFF6B81)
+                                    else -> awayFg.copy(alpha = 0.72f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         TvSmallLogo(game.awayTeam.logoUrl, size = 66.dp, fallbackLabel = game.awayTeam.abbreviation)
@@ -246,7 +270,7 @@ fun TvGameHubScreen(
                                 style = TabularTextStyles.scoreSheet,
                                 fontSize = 68.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = awayFg
                             )
                         }
                     }
@@ -289,13 +313,15 @@ fun TvGameHubScreen(
                                 style = TabularTextStyles.scoreSheet,
                                 fontSize = 68.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = homeFg
                             )
                         } else Spacer(Modifier.width(1.dp))
-                        Text(game.homeTeam.record.orEmpty(), style = TabularTextStyles.record, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                        Text(game.homeTeam.record.orEmpty(), style = TabularTextStyles.record, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = homeFg.copy(alpha = 0.85f))
                     }
+                    var homeNameFocused by remember { mutableStateOf(false) }
+                    var homeFavFocused by remember { mutableStateOf(false) }
                     Row(
-                        modifier = Modifier.fillMaxWidth().tvFocusableClick(onClick = { onOpenTeamStats(game, false) }),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -305,19 +331,41 @@ fun TvGameHubScreen(
                                     text = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
                                     fontSize = 30.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Color.White,
+                                    color = if (homeNameFocused) Color(0xFF0B0D14) else homeFg,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (homeNameFocused) TvTokens.FocusRing else Color.Transparent)
+                                        .tvFocusableClick(onClick = { onOpenTeamStats(game, false) }, onFocusedChange = { homeNameFocused = it })
+                                        .padding(horizontal = if (homeNameFocused) 8.dp else 0.dp)
                                 )
-                                Icon(
-                                    imageVector = if (homeFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = "Favorite",
-                                    tint = if (homeFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(18.dp).tvFocusableClick(onClick = { onToggleFavoriteTeam(game.homeTeam.toFavoriteTeam(game.league)) })
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(if (homeFavFocused) TvTokens.FocusRing else Color.Transparent)
+                                        .tvFocusableClick(
+                                            onClick = { onToggleFavoriteTeam(game.homeTeam.toFavoriteTeam(game.league)) },
+                                            onFocusedChange = { homeFavFocused = it }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (homeFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = "Favorite",
+                                        tint = when {
+                                            homeFavFocused -> Color(0xFFE11D48)
+                                            homeFav -> Color(0xFFFF6B81)
+                                            else -> homeFg.copy(alpha = 0.72f)
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             game.venue?.takeIf { it.isNotBlank() }?.let { v ->
-                                Text(v, fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(v, fontSize = 12.sp, color = homeFg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         TvSmallLogo(game.homeTeam.logoUrl, size = 66.dp, fallbackLabel = game.homeTeam.abbreviation)

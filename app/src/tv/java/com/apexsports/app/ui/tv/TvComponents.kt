@@ -1181,7 +1181,8 @@ fun TvSmallLogo(
 }
 
 /**
- * Clean stacked Settings row matching screenshot #2 (solid white fill when D-pad focused!).
+ * Clean stacked Settings row matching the unified ScoreBoxTV design system
+ * (solid white fill + dark text + crisp scale zoom when D-pad focused!).
  */
 @Composable
 fun TvSettingsRow(
@@ -1193,26 +1194,27 @@ fun TvSettingsRow(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = if (focused) ApexColors.TextPrimary else ApexColors.CardSurface.copy(alpha = 0.72f)
-    val primary = if (focused) ApexColors.TrueBlack else ApexColors.TextPrimary
-    val secondary = if (focused) ApexColors.TrueBlack.copy(alpha = 0.7f) else ApexColors.TextSecondary
+    val bg = if (focused) TvTokens.FocusRing else TvTokens.SurfaceContainer
+    val primary = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface
+    val secondary = if (focused) Color(0xFF0B0D14).copy(alpha = 0.70f) else TvTokens.OnSurfaceVariant
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .tvFocusScale(focused, 1.015f)
+            .clip(RoundedCornerShape(TvTokens.RadiusLg))
             .background(bg)
             .border(
-                1.dp,
-                if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.5f),
-                RoundedCornerShape(12.dp)
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(TvTokens.RadiusLg)
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = primary, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = if (focused) Color(0xFF0B0D14) else TvTokens.Primary, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(12.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -1227,7 +1229,7 @@ fun TvSettingsRow(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     color = secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1239,7 +1241,7 @@ fun TvSettingsRow(
                 text = trailing,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = secondary,
+                color = if (focused) Color(0xFF0B0D14) else TvTokens.Primary,
                 modifier = Modifier.padding(end = 8.dp)
             )
         }
@@ -1248,7 +1250,7 @@ fun TvSettingsRow(
 }
 
 /**
- * Non-focusable read-only key/value row so D-pad navigation skips cleanly over informational stats.
+ * Non-focusable read-only key/value row styled to match ScoreBoxTV Settings.
  */
 @Composable
 fun TvInfoRow(
@@ -1258,9 +1260,9 @@ fun TvInfoRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(ApexColors.CardSurface.copy(alpha = 0.52f))
-            .border(1.dp, ApexColors.HairlineBorder.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+            .background(TvTokens.SurfaceContainerLow)
+            .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.45f), RoundedCornerShape(TvTokens.RadiusLg))
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -1269,7 +1271,7 @@ fun TvInfoRow(
             text = title,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = ApexColors.TextSecondary,
+            color = TvTokens.OnSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -1279,7 +1281,7 @@ fun TvInfoRow(
             text = value,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = ApexColors.TextPrimary,
+            color = TvTokens.OnSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

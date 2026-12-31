@@ -1,8 +1,8 @@
 {
-  "versionCode": 31,
-  "versionName": "1.9.2",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.2.apk",
-  "sha256": "a7c56d48753002ed25dfde5522114a55b5c07256f3e45913000772d231148bce",
-  "releaseNotes": "v1.9.2 (TV Only): Streamlined Home to focus strictly on Live games, Upcoming games, and Finished games (with followed/favorite teams sorted first in every row; removed Followed networks and Recently watched). Auto-expanding left navigation drawer when moving D-pad Left onto any rail icon, with fixed Up/Down focus navigation and 380ms Right/Back bounce guard. Updated drawer branding to 'Benny's Matches' with gold pill badge. Improved white-team hero contrast (dark text on bright backgrounds like Fulham) for better readability.",
+  "versionCode": 32,
+  "versionName": "1.9.3",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.3.apk",
+  "sha256": "4c69ac3871c458426d827608ab3da59a83d7a1e5e3ab7a49b834f4edce7bf35d",
+  "releaseNotes": "v1.9.3 (TV Only): Fixed left drawer auto-expanding unexpectedly — now only expands on an intentional Left D-pad press from content (never on screen load, Down, or Back). Added deterministic initial focus across every screen (Home lands directly on the first event card, Settings on Following, Channels on Your networks, Search on A). Locked D-pad Up/Down inside the Settings sub-menu and separated Focused (solid white pill) vs Selected (ScoreBox purple pill) states. Added crisp 3dp white focus rings and GPU scale zoom across cards, pills, and hero controls. Restyled all Settings sub-pages and rebuilt Favorite Teams, Add Team, and Select Teams into unified ScoreBoxTV grids with team-color accents.",
   "minAndroidSdk": 26
 }

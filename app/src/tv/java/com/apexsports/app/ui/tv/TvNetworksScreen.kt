@@ -39,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +73,7 @@ fun TvNetworksScreen(
     games: List<Game>,
     database: MatchdayDatabase,
     initialNetworkId: String? = null,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
     onRefreshGames: () -> Unit,
     onBack: () -> Unit
@@ -317,8 +320,12 @@ fun TvNetworksScreen(
             } else {
                 // Country Filter pills
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(TvNetworkCatalog.countries(), key = { "nc_$it" }) { c ->
-                        TvStitchFilterPill(c, countryFilter == c) { countryFilter = c }
+                    itemsIndexed(TvNetworkCatalog.countries(), key = { _, c -> "nc_$c" }) { idx, c ->
+                        TvStitchFilterPill(
+                            label = c,
+                            selected = countryFilter == c,
+                            modifier = if (idx == 0) Modifier.focusRequester(initialFocusRequester) else Modifier
+                        ) { countryFilter = c }
                     }
                 }
 

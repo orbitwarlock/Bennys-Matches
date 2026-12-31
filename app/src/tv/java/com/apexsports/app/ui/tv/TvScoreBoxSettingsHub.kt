@@ -2,6 +2,7 @@ package com.apexsports.app.ui.tv
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,13 +39,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -69,7 +76,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class ScoreBoxSettingsPane(val label: String, val icon: ImageVector) {
+internal enum class ScoreBoxSettingsPane(val label: String, val icon: ImageVector) {
     FOLLOWING("Following", Icons.Rounded.FavoriteBorder),
     PROVIDERS("Providers", Icons.Rounded.Apps),
     DISPLAY("Display", Icons.Rounded.Palette),
@@ -82,12 +89,13 @@ private enum class ScoreBoxSettingsPane(val label: String, val icon: ImageVector
 
 /**
  * Exact ScoreBoxTV 3-pane Settings Hub matching Video 1 (00:02 – 00:07):
- * - Left Settings sub-menu (white active pill with dark text!)
- * - Right pane switches live across Following (overlapping logo rows!), Providers (purple icon + Active green dot),
- *   Display, Playback, System (purple toggle + red Danger zone card!), Phone setup (QR), APIs & About
+ * - Left Settings sub-menu (white pill = focused, purple pill = selected while browsing right pane!)
+ * - Strict D-pad focus locking so Down/Up move cleanly through every category and NEVER leak to the slim rail!
+ * - Right pane switches live across Following, Providers, Display, Playback, System, Phone setup, APIs & About
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun TvScoreBoxSettingsHub(
+internal fun TvScoreBoxSettingsHub(
     playlists: List<PlaylistProfile>,
     importProgress: ImportProgress,
     favorites: List<FavoriteTeam>,
@@ -99,6 +107,10 @@ fun TvScoreBoxSettingsHub(
     region: PreferredRegion,
     spoilers: SpoilerSettings,
     tvWebServer: TvWebServer,
+    initialPane: ScoreBoxSettingsPane = ScoreBoxSettingsPane.FOLLOWING,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
+    statusBanner: String? = null,
+    onPaneChanged: (ScoreBoxSettingsPane) -> Unit = {},
     onRefreshPlaylists: () -> Unit,
     onToggleSpoilers: () -> Unit,
     onSelectTheme: (AppThemeOption) -> Unit,
@@ -117,19 +129,30 @@ fun TvScoreBoxSettingsHub(
     onOpenWebRemote: () -> Unit
 ) {
     val context = LocalContext.current
-    var activePane by remember { mutableStateOf(ScoreBoxSettingsPane.FOLLOWING) }
+    var activePane by remember { mutableStateOf(initialPane) }
     val followedNetIds = remember { TvPrefs.getFollowedNetworks(context) }
     val enabledPlaylists = remember(playlists) { playlists.filter { it.isEnabled } }
     val totalChannels = remember(enabledPlaylists) { enabledPlaylists.sumOf { it.channelCount } }
     val clockLabel = remember { Instant.now().atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a")) }
 
+    val panes = ScoreBoxSettingsPane.entries
+    val paneRequesters = remember { panes.associateWith { FocusRequester() } }
+    val rightPaneFirstFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { paneRequesters[activePane]?.requestFocus() }
+    }
+
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
-        // LEFT: Settings Sub-Menu (~23% width)
+        // LEFT: Settings Sub-Menu (~23% width) with strict focus lock so Down/Up never escape to the slim rail!
         Column(
             modifier = Modifier
                 .width(214.dp)
                 .fillMaxHeight()
                 .background(TvTokens.SurfaceContainerLowest)
+                .focusGroup()
                 .padding(horizontal = 14.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -140,24 +163,51 @@ fun TvScoreBoxSettingsHub(
                 color = TvTokens.OnSurface,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
             )
-            ScoreBoxSettingsPane.entries.forEach { pane ->
+            panes.forEachIndexed { idx, pane ->
                 var focused by remember { mutableStateOf(false) }
                 val isSelected = activePane == pane
                 val bg = when {
-                    focused || isSelected -> TvTokens.FocusRing
+                    focused -> TvTokens.FocusRing
+                    isSelected -> TvTokens.PrimaryContainer
                     else -> Color.Transparent
                 }
-                val fg = if (focused || isSelected) Color(0xFF0B0D14) else TvTokens.OnSurfaceVariant
+                val fg = when {
+                    focused -> Color(0xFF0B0D14)
+                    isSelected -> Color.White
+                    else -> TvTokens.OnSurfaceVariant
+                }
+                val prevReq = panes.getOrNull(idx - 1)?.let { paneRequesters[it] }
+                val nextReq = panes.getOrNull(idx + 1)?.let { paneRequesters[it] }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tvFocusScale(focused, 1.03f)
                         .clip(RoundedCornerShape(TvTokens.RadiusMd))
                         .background(bg)
+                        .border(
+                            width = if (focused) 2.5.dp else 0.dp,
+                            color = if (focused) TvTokens.FocusRing else Color.Transparent,
+                            shape = RoundedCornerShape(TvTokens.RadiusMd)
+                        )
+                        .focusRequester(paneRequesters.getValue(pane))
+                        .then(if (pane == activePane) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                        .focusProperties {
+                            up = prevReq ?: FocusRequester.Cancel
+                            down = nextReq ?: FocusRequester.Cancel
+                            right = rightPaneFirstFocus
+                        }
                         .tvFocusableClick(
-                            onClick = { activePane = pane },
+                            onClick = {
+                                activePane = pane
+                                onPaneChanged(pane)
+                                runCatching { rightPaneFirstFocus.requestFocus() }
+                            },
                             onFocusedChange = {
                                 focused = it
-                                if (it) activePane = pane
+                                if (it) {
+                                    activePane = pane
+                                    onPaneChanged(pane)
+                                }
                             }
                         )
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -168,7 +218,7 @@ fun TvScoreBoxSettingsHub(
                     Text(
                         text = pane.label,
                         fontSize = 14.sp,
-                        fontWeight = if (isSelected || focused) FontWeight.Bold else FontWeight.SemiBold,
+                        fontWeight = if (isSelected || focused) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = fg
                     )
                 }
@@ -178,12 +228,15 @@ fun TvScoreBoxSettingsHub(
         // Hairline divider
         Box(Modifier.width(1.dp).fillMaxHeight().background(TvTokens.OutlineVariant.copy(alpha = 0.5f)))
 
-        // RIGHT: Dynamic Settings Pane Content
+        // RIGHT: Dynamic Settings Pane Content (Left returns cleanly to the active Settings category!)
+        val activeLeftReq = paneRequesters.getValue(activePane)
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .background(TvTokens.Background),
+                .background(TvTokens.Background)
+                .focusGroup()
+                .focusProperties { left = activeLeftReq },
             contentPadding = PaddingValues(horizontal = 30.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -236,6 +289,22 @@ fun TvScoreBoxSettingsHub(
                 }
             }
 
+            if (!statusBanner.isNullOrBlank()) {
+                item(key = "pane_status_banner") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                            .background(TvTokens.SurfaceContainer)
+                            .border(1.dp, TvTokens.Verified.copy(alpha = 0.7f), RoundedCornerShape(TvTokens.RadiusMd))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(statusBanner, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
+                    }
+                }
+            }
+
             when (activePane) {
                 ScoreBoxSettingsPane.FOLLOWING -> {
                     item(key = "f_teams") {
@@ -244,6 +313,7 @@ fun TvScoreBoxSettingsHub(
                             subtitle = "${favorites.size} followed",
                             logoUrls = favorites.take(6).map { it.logoUrl },
                             overflowCount = (favorites.size - 6).coerceAtLeast(0),
+                            modifier = Modifier.focusRequester(rightPaneFirstFocus),
                             onClick = onOpenFavorites
                         )
                     }
@@ -291,18 +361,22 @@ fun TvScoreBoxSettingsHub(
                                 title = "No provider added yet",
                                 subtitle = "Add an Xtream Codes or M3U playlist to unlock live matching.",
                                 trailing = "Add",
+                                modifier = Modifier.focusRequester(rightPaneFirstFocus),
                                 onClick = onOpenAddPlaylist
                             )
                         }
                     } else {
                         items(playlists, key = { "prov_${it.id}" }) { pl ->
                             var focused by remember { mutableStateOf(false) }
+                            val isFirst = pl.id == playlists.first().id
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .then(if (isFirst) Modifier.focusRequester(rightPaneFirstFocus) else Modifier)
+                                    .tvFocusScale(focused, 1.015f)
                                     .clip(RoundedCornerShape(TvTokens.RadiusLg))
-                                    .background(TvTokens.SurfaceContainer)
-                                    .border(if (focused) 2.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.6f), RoundedCornerShape(TvTokens.RadiusLg))
+                                    .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+                                    .border(if (focused) 3.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.6f), RoundedCornerShape(TvTokens.RadiusLg))
                                     .tvFocusableClick(onClick = onOpenAccount, onFocusedChange = { focused = it })
                                     .padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -355,19 +429,21 @@ fun TvScoreBoxSettingsHub(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Theme preview", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
-                            AppThemeOption.entries.chunked(3).forEach { rowOpts ->
+                            AppThemeOption.entries.chunked(3).forEachIndexed { rIdx, rowOpts ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    rowOpts.forEach { opt ->
+                                    rowOpts.forEachIndexed { cIdx, opt ->
                                         val pal = ApexPalettes.forOption(opt)
                                         var focused by remember { mutableStateOf(false) }
                                         val isActive = opt == theme
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .then(if (rIdx == 0 && cIdx == 0) Modifier.focusRequester(rightPaneFirstFocus) else Modifier)
+                                                .tvFocusScale(focused, 1.035f)
                                                 .clip(RoundedCornerShape(TvTokens.RadiusMd))
                                                 .background(pal.background)
                                                 .border(
-                                                    width = if (focused) 2.5.dp else if (isActive) 1.5.dp else 1.dp,
+                                                    width = if (focused) 3.dp else if (isActive) 2.dp else 1.dp,
                                                     color = if (focused) TvTokens.FocusRing else if (isActive) TvTokens.Primary else pal.hairlineBorder,
                                                     shape = RoundedCornerShape(TvTokens.RadiusMd)
                                                 )
@@ -399,7 +475,7 @@ fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.PLAYBACK -> {
-                    item { SbSettingsActionRow("Stream format", "Preferred live playback format", streamFormat.label, onOpenPlayerSettings) }
+                    item { SbSettingsActionRow("Stream format", "Preferred live playback format", streamFormat.label, onOpenPlayerSettings, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
                     item { SbSettingsActionRow("Auto failover", "Automatically switch backup feeds on stall", if (autoFailover) "On · ${stallTimeout}s" else "Off", onOpenPlayerSettings) }
                     item { SbSettingsActionRow("Scores & refresh", "Auto refresh interval & grouping", "Open", onOpenScoresSettings) }
                 }
@@ -411,6 +487,7 @@ fun TvScoreBoxSettingsHub(
                             subtitle = "Masks live and final scores across Home & Replays.",
                             trailing = if (spoilers.hideAllLiveScores && spoilers.hideCompletedScores) "ON" else "OFF",
                             accentTrailing = spoilers.hideAllLiveScores && spoilers.hideCompletedScores,
+                            modifier = Modifier.focusRequester(rightPaneFirstFocus),
                             onClick = onToggleSpoilers
                         )
                     }
@@ -475,7 +552,7 @@ fun TvScoreBoxSettingsHub(
                                 Text(tvWebServer.setupUrl, fontFamily = TvTokens.MonoFamily, fontSize = 13.sp, color = TvTokens.Primary)
                                 Text("Pairing code: ${tvWebServer.pairingCode}", fontSize = 13.sp, color = TvTokens.OnSurfaceVariant)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TvCornerPill("Add Playlist QR", primary = true, onClick = onOpenAddPlaylist)
+                                    TvCornerPill("Add Playlist QR", primary = true, modifier = Modifier.focusRequester(rightPaneFirstFocus), onClick = onOpenAddPlaylist)
                                     TvCornerPill("Web Remote", onClick = onOpenWebRemote)
                                 }
                             }
@@ -484,11 +561,11 @@ fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.APIS -> {
-                    item { SbSettingsActionRow("API Keys & Integrations", "Configure ICKX, Boxerbook & TheSportsDB keys", "Open", onOpenApis) }
+                    item { SbSettingsActionRow("API Keys & Integrations", "Configure ICKX, Boxerbook & TheSportsDB keys", "Open", onOpenApis, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
                 }
 
                 ScoreBoxSettingsPane.ABOUT -> {
-                    item { SbSettingsActionRow("Version", "Benny's Matches TV (Android TV)", "v${BuildConfig.VERSION_NAME}", onCheckUpdates) }
+                    item { SbSettingsActionRow("Version", "Benny's Matches TV (Android TV)", "v${BuildConfig.VERSION_NAME}", onCheckUpdates, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
                     item { TvCornerPill("Check for updates", Icons.Rounded.Refresh, primary = true, onClick = onCheckUpdates) }
                 }
             }
@@ -502,15 +579,17 @@ private fun SbFollowingRow(
     subtitle: String,
     logoUrls: List<String?>,
     overflowCount: Int,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.015f)
             .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
-            .border(if (focused) 2.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+            .border(if (focused) 3.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -555,15 +634,17 @@ private fun SbFollowingBadgeRow(
     subtitle: String,
     badges: List<String>,
     overflowCount: Int,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.015f)
             .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
-            .border(if (focused) 2.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+            .border(if (focused) 3.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -609,15 +690,17 @@ private fun SbSettingsActionRow(
     subtitle: String,
     trailing: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     accentTrailing: Boolean = false
 ) {
     var focused by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.015f)
             .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
-            .border(if (focused) 2.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+            .border(if (focused) 3.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -37,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +74,7 @@ fun TvSearchScreen(
     games: List<Game>,
     allChannels: List<IptvChannel>,
     cachedReplays: List<ReplayEventGroup>,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onOpenGame: (Game) -> Unit,
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
     onOpenNetwork: (String) -> Unit,
@@ -212,10 +215,15 @@ fun TvSearchScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    keyboardKeys.chunked(7).forEach { rowKeys ->
+                    keyboardKeys.chunked(7).forEachIndexed { rIdx, rowKeys ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            rowKeys.forEach { k ->
-                                TvKeyButton(label = k, modifier = Modifier.weight(1f)) {
+                            rowKeys.forEachIndexed { cIdx, k ->
+                                TvKeyButton(
+                                    label = k,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(if (rIdx == 0 && cIdx == 0) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                ) {
                                     query += k
                                 }
                             }

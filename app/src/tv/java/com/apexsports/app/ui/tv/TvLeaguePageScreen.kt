@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +65,7 @@ fun TvLeaguePageScreen(
     league: League,
     games: List<Game>,
     favoriteTeamKeys: Set<String>,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onRefresh: () -> Unit,
     onOpenGame: (Game) -> Unit,
     onBack: () -> Unit
@@ -137,7 +140,11 @@ fun TvLeaguePageScreen(
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvStitchFilterPill("Schedule", activeTab == ScoreBoxLeagueTab.SCHEDULE) { activeTab = ScoreBoxLeagueTab.SCHEDULE }
+                    TvStitchFilterPill(
+                        "Schedule",
+                        activeTab == ScoreBoxLeagueTab.SCHEDULE,
+                        modifier = Modifier.focusRequester(initialFocusRequester)
+                    ) { activeTab = ScoreBoxLeagueTab.SCHEDULE }
                     TvStitchFilterPill("Results", activeTab == ScoreBoxLeagueTab.RESULTS) { activeTab = ScoreBoxLeagueTab.RESULTS }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -175,14 +182,20 @@ private fun ScoreBoxDualColorVsRow(g: Game, onClick: () -> Unit) {
     val awayC = vividTeamColor(parseHexColor(g.awayTeam.colorHex, Color(0xFF1E3A8A)), Color(0xFF1E3A8A))
     val homeC = vividTeamColor(parseHexColor(g.homeTeam.colorHex, Color(0xFF7F1D1D)), Color(0xFF7F1D1D))
 
+    val awayBg = darkenColor(awayC, 0.85f)
+    val homeBg = darkenColor(homeC, 0.85f)
+    val awayFg = contrastTextOn(awayBg)
+    val homeFg = contrastTextOn(homeBg)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
+            .tvFocusScale(focused, 1.015f)
             .clip(RoundedCornerShape(TvTokens.RadiusMd))
-            .background(TvTokens.SurfaceContainer)
+            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
+                width = if (focused) 3.dp else 1.dp,
                 color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(TvTokens.RadiusMd)
             )
@@ -191,21 +204,21 @@ private fun ScoreBoxDualColorVsRow(g: Game, onClick: () -> Unit) {
     ) {
         // Away color block
         Row(
-            modifier = Modifier.weight(1f).fillMaxHeight().background(darkenColor(awayC, 0.85f)).padding(horizontal = 12.dp),
+            modifier = Modifier.weight(1f).fillMaxHeight().background(awayBg).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                 TvSmallLogo(g.awayTeam.logoUrl, size = 24.dp, fallbackLabel = g.awayTeam.abbreviation)
                 Column {
-                    Text(g.awayTeam.shortDisplayName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(g.awayTeam.shortDisplayName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = awayFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     g.awayTeam.record?.takeIf { it.isNotBlank() }?.let { r ->
-                        Text(r, style = TabularTextStyles.record, fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.78f))
+                        Text(r, style = TabularTextStyles.record, fontSize = 9.5.sp, color = awayFg.copy(alpha = 0.78f))
                     }
                 }
             }
             if (!g.isUpcoming) {
-                Text(g.awayTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 18.sp, fontWeight = FontWeight.Black, color = Color.White)
+                Text(g.awayTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 18.sp, fontWeight = FontWeight.Black, color = awayFg)
             }
         }
 
@@ -219,18 +232,18 @@ private fun ScoreBoxDualColorVsRow(g: Game, onClick: () -> Unit) {
 
         // Home color block
         Row(
-            modifier = Modifier.weight(1f).fillMaxHeight().background(darkenColor(homeC, 0.85f)).padding(horizontal = 12.dp),
+            modifier = Modifier.weight(1f).fillMaxHeight().background(homeBg).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             if (!g.isUpcoming) {
-                Text(g.homeTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 18.sp, fontWeight = FontWeight.Black, color = Color.White)
+                Text(g.homeTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 18.sp, fontWeight = FontWeight.Black, color = homeFg)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-                    Text(g.homeTeam.shortDisplayName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+                    Text(g.homeTeam.shortDisplayName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = homeFg, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
                     g.homeTeam.record?.takeIf { it.isNotBlank() }?.let { r ->
-                        Text(r, style = TabularTextStyles.record, fontSize = 9.5.sp, color = Color.White.copy(alpha = 0.78f))
+                        Text(r, style = TabularTextStyles.record, fontSize = 9.5.sp, color = homeFg.copy(alpha = 0.78f))
                     }
                 }
                 TvSmallLogo(g.homeTeam.logoUrl, size = 24.dp, fallbackLabel = g.homeTeam.abbreviation)

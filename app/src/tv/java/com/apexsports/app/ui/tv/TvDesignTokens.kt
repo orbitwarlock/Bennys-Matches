@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -176,6 +177,14 @@ fun contrastTextOn(bg: Color): Color {
     return if (lum > 0.58f) Color(0xFF11131B) else Color.White
 }
 
+/** GPU-only focus zoom (no relayout, locked 60fps on Onn 4K TV boxes). */
+fun Modifier.tvFocusScale(focused: Boolean, scale: Float = 1.035f): Modifier =
+    this.graphicsLayer {
+        val s = if (focused) scale else 1f
+        scaleX = s
+        scaleY = s
+    }
+
 @Composable
 fun TvCornerPill(
     label: String,
@@ -188,26 +197,26 @@ fun TvCornerPill(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        primary && focused -> TvTokens.Primary
+        focused -> TvTokens.FocusRing
         primary -> TvTokens.PrimaryContainer
-        focused -> TvTokens.SurfaceContainerHighest
-        else -> TvTokens.SurfaceContainerHigh.copy(alpha = 0.88f)
+        else -> TvTokens.SurfaceContainerHigh.copy(alpha = 0.90f)
     }
     val fg = when {
-        primary && focused -> TvTokens.OnPrimary
+        focused -> Color(0xFF0B0D14)
         primary -> TvTokens.OnPrimaryContainer
         else -> TvTokens.OnSurface
     }
     val borderColor = when {
         focused -> TvTokens.FocusRing
-        primary -> TvTokens.FocusRing.copy(alpha = 0.65f)
-        else -> TvTokens.OutlineVariant.copy(alpha = 0.65f)
+        primary -> TvTokens.Primary.copy(alpha = 0.85f)
+        else -> TvTokens.OutlineVariant.copy(alpha = 0.70f)
     }
     Row(
         modifier = modifier
+            .tvFocusScale(focused, 1.05f)
             .clip(RoundedCornerShape(TvTokens.RadiusFull))
             .background(bg)
-            .border(if (focused) 2.dp else 1.dp, borderColor, RoundedCornerShape(TvTokens.RadiusFull))
+            .border(if (focused) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(TvTokens.RadiusFull))
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = if (primary) 16.dp else 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -220,14 +229,14 @@ fun TvCornerPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = iconTint ?: fg,
+                tint = if (focused) Color(0xFF0B0D14) else (iconTint ?: fg),
                 modifier = Modifier.size(15.dp)
             )
         }
         Text(
             text = label,
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = if (focused) FontWeight.ExtraBold else FontWeight.SemiBold,
             color = fg,
             maxLines = 1
         )

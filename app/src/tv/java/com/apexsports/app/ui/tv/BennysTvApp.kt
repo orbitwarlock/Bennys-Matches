@@ -26,6 +26,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,6 +81,9 @@ fun BennysTvApp(container: AppContainer) {
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var isNavDrawerOpen by remember { mutableStateOf(false) }
     var lastDrawerCloseMs by remember { mutableStateOf(0L) }
+    var lastLeftPressMs by remember { mutableStateOf(0L) }
+    var drawerReturnTick by remember { mutableStateOf(0) }
+    val screenEntryFocus = remember { FocusRequester() }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
@@ -275,6 +286,7 @@ fun BennysTvApp(container: AppContainer) {
                         selectedGame = null
                         isNavDrawerOpen = true
                     },
+                    onAutoExpandOnLeft = {},
                     onResume = {
                         selectedGame = null
                         openCurrentPlayer?.invoke()
@@ -466,7 +478,24 @@ fun BennysTvApp(container: AppContainer) {
                 }
             }
 
-            Box(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(TvTokens.Background)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                            lastLeftPressMs = System.currentTimeMillis()
+                        }
+                        false
+                    }
+            ) {
+                LaunchedEffect(drawerReturnTick, activeDestination) {
+                    if (!isNavDrawerOpen && !showOnboarding) {
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        runCatching { screenEntryFocus.requestFocus() }
+                    }
+                }
                 Row(modifier = Modifier.fillMaxSize()) {
                     // Persistent ScoreBox slim left icon+logo rail across ALL non-player screens!
                     if (!showOnboarding) {
@@ -476,9 +505,20 @@ fun BennysTvApp(container: AppContainer) {
                             favoriteTeams = favoriteTeamsList,
                             followedLeagues = followedLeagues,
                             onOpenDrawer = {
-                                if (!isNavDrawerOpen && System.currentTimeMillis() - lastDrawerCloseMs > 380L) {
+                                if (!isNavDrawerOpen) {
                                     isNavDrawerOpen = true
                                 }
+                            },
+                            onAutoExpandOnLeft = {
+                                val now = System.currentTimeMillis()
+                                val intentionalLeft = now - lastLeftPressMs < 350L
+                                val pastCooldown = now - lastDrawerCloseMs > 450L
+                                if (!isNavDrawerOpen && intentionalLeft && pastCooldown) {
+                                    isNavDrawerOpen = true
+                                }
+                            },
+                            onExitRight = {
+                                runCatching { screenEntryFocus.requestFocus() }
                             },
                             onResume = { openCurrentPlayer?.invoke() },
                             onSelect = goToDest,
@@ -500,6 +540,7 @@ fun BennysTvApp(container: AppContainer) {
 
                             activeDestination == TvDestination.AllLeagues -> TvGamesScheduleScreen(
                                 scoresViewModel = scoresVm,
+                                initialFocusRequester = screenEntryFocus,
                                 onOpenGame = { selectedGame = it },
                                 onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) },
                                 onBack = { activeDestination = TvDestination.Home }
@@ -509,6 +550,7 @@ fun BennysTvApp(container: AppContainer) {
                                 league = (activeDestination as TvDestination.LeagueView).league,
                                 games = scoresState.games,
                                 favoriteTeamKeys = scoresState.favoriteTeamKeys,
+                                initialFocusRequester = screenEntryFocus,
                                 onRefresh = { scoresVm.refresh(showPullIndicator = true) },
                                 onOpenGame = { selectedGame = it },
                                 onBack = { activeDestination = TvDestination.Home }
@@ -517,6 +559,7 @@ fun BennysTvApp(container: AppContainer) {
                             activeDestination == TvDestination.LiveTv -> TvLiveTvScreen(
                                 viewModel = channelsVm,
                                 database = container.database,
+                                initialFocusRequester = screenEntryFocus,
                                 onOpenSearch = { activeDestination = TvDestination.Search },
                                 onOpenNetworks = { netId ->
                                     selectedNetworkId = netId
@@ -532,6 +575,7 @@ fun BennysTvApp(container: AppContainer) {
                                 games = scoresState.games,
                                 database = container.database,
                                 initialNetworkId = selectedNetworkId,
+                                initialFocusRequester = screenEntryFocus,
                                 onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
                                 onRefreshGames = { scoresVm.refresh(showPullIndicator = true) },
                                 onBack = { activeDestination = TvDestination.Home }
@@ -541,6 +585,7 @@ fun BennysTvApp(container: AppContainer) {
                                 games = scoresState.games,
                                 allChannels = allChannels,
                                 cachedReplays = container.replayRepository.getCachedReplays(),
+                                initialFocusRequester = screenEntryFocus,
                                 onOpenGame = { selectedGame = it },
                                 onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
                                 onOpenNetwork = { netId ->
@@ -554,6 +599,7 @@ fun BennysTvApp(container: AppContainer) {
                                 container = container,
                                 tvWebServer = tvWebServer,
                                 lastWebEvent = lastWebEvent,
+                                initialFocusRequester = screenEntryFocus,
                                 onOpenLiveTv = { activeDestination = TvDestination.LiveTv },
                                 onOpenPlayer = openCurrentPlayer,
                                 onBack = { activeDestination = TvDestination.Home }
@@ -566,6 +612,8 @@ fun BennysTvApp(container: AppContainer) {
                                 activeChannelName = playbackState.currentChannel?.name,
                                 spoilersHidden = globalSpoilersHidden,
                                 recentChannels = recentTvChannels,
+                                initialFocusRequester = screenEntryFocus,
+                                drawerReturnTick = drawerReturnTick,
                                 onSelectDestination = goToDest,
                                 onOpenNowPlaying = openCurrentPlayer,
                                 onToggleSpoilers = toggleSpoilersGlobal,
@@ -586,11 +634,12 @@ fun BennysTvApp(container: AppContainer) {
                     }
                 }
 
-                // Slide-over expanded ScoreBox drawer (auto-opens on Left focus, closes cleanly on Right/Back)
+                // Slide-over expanded ScoreBox drawer (auto-opens on intentional Left focus, closes cleanly on Right/Back)
                 if (isNavDrawerOpen) {
-                    val closeDrawer = {
+                    val closeDrawer: () -> Unit = {
                         lastDrawerCloseMs = System.currentTimeMillis()
                         isNavDrawerOpen = false
+                        drawerReturnTick++
                     }
                     BackHandler { closeDrawer() }
                     TvScoreBoxExpandedDrawer(

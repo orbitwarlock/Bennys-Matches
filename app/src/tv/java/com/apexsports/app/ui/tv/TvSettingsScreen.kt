@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
@@ -136,6 +137,7 @@ fun TvSettingsScreen(
     container: AppContainer,
     tvWebServer: TvWebServer,
     lastWebEvent: String?,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onOpenLiveTv: () -> Unit,
     onOpenPlayer: (() -> Unit)?,
     onBack: () -> Unit = {}
@@ -143,6 +145,7 @@ fun TvSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var section by remember { mutableStateOf(TvSettingsSection.HUB) }
+    var lastHubPane by remember { mutableStateOf(ScoreBoxSettingsPane.FOLLOWING) }
     var teamPickLeague by remember { mutableStateOf(League.NFL) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -329,6 +332,10 @@ fun TvSettingsScreen(
             region = region,
             spoilers = spoilers,
             tvWebServer = tvWebServer,
+            initialPane = lastHubPane,
+            initialFocusRequester = initialFocusRequester,
+            statusBanner = statusBanner,
+            onPaneChanged = { lastHubPane = it },
             onRefreshPlaylists = { scope.launch { container.iptvRepository.syncAllEnabledPlaylists(streamFormat) } },
             onToggleSpoilers = {
                 scope.launch {
@@ -363,40 +370,79 @@ fun TvSettingsScreen(
                     }
                 }
             },
-            onOpenAccount = { openHubSection(TvSettingsSection.ACCOUNT) },
-            onOpenAddPlaylist = { openHubSection(TvSettingsSection.ADD_PLAYLIST) },
-            onOpenLeagues = { openHubSection(TvSettingsSection.LEAGUES) },
-            onOpenFavorites = { openHubSection(TvSettingsSection.FAVORITES) },
-            onOpenPlayerSettings = { openHubSection(TvSettingsSection.PLAYER) },
-            onOpenScoresSettings = { openHubSection(TvSettingsSection.SCORES) },
-            onOpenAppearance = { openHubSection(TvSettingsSection.APPEARANCE) },
-            onOpenApis = { openHubSection(TvSettingsSection.APIS) },
-            onOpenStorage = { openHubSection(TvSettingsSection.STORAGE) },
-            onOpenDiagnostics = { openHubSection(TvSettingsSection.DIAGNOSTICS) },
-            onOpenWebRemote = { openHubSection(TvSettingsSection.WEB_REMOTE) }
+            onOpenAccount = { lastHubPane = ScoreBoxSettingsPane.PROVIDERS; openHubSection(TvSettingsSection.ACCOUNT) },
+            onOpenAddPlaylist = { lastHubPane = ScoreBoxSettingsPane.PROVIDERS; openHubSection(TvSettingsSection.ADD_PLAYLIST) },
+            onOpenLeagues = { lastHubPane = ScoreBoxSettingsPane.FOLLOWING; openHubSection(TvSettingsSection.LEAGUES) },
+            onOpenFavorites = { lastHubPane = ScoreBoxSettingsPane.FOLLOWING; openHubSection(TvSettingsSection.FAVORITES) },
+            onOpenPlayerSettings = { lastHubPane = ScoreBoxSettingsPane.PLAYBACK; openHubSection(TvSettingsSection.PLAYER) },
+            onOpenScoresSettings = { lastHubPane = ScoreBoxSettingsPane.PLAYBACK; openHubSection(TvSettingsSection.SCORES) },
+            onOpenAppearance = { lastHubPane = ScoreBoxSettingsPane.DISPLAY; openHubSection(TvSettingsSection.APPEARANCE) },
+            onOpenApis = { lastHubPane = ScoreBoxSettingsPane.APIS; openHubSection(TvSettingsSection.APIS) },
+            onOpenStorage = { lastHubPane = ScoreBoxSettingsPane.SYSTEM; openHubSection(TvSettingsSection.STORAGE) },
+            onOpenDiagnostics = { lastHubPane = ScoreBoxSettingsPane.SYSTEM; openHubSection(TvSettingsSection.DIAGNOSTICS) },
+            onOpenWebRemote = { lastHubPane = ScoreBoxSettingsPane.PHONE_SETUP; openHubSection(TvSettingsSection.WEB_REMOTE) }
         )
         return
     }
 
+    val subClockLabel = remember {
+        Instant.now().atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a"))
+    }
     Column(modifier = Modifier.fillMaxSize().background(TvTokens.Background).focusGroup()) {
-        TvTopBar(
-            title = if (section == TvSettingsSection.ADD_TEAM_PICK) "${teamPickLeague.label} Teams" else section.title,
-            icon = Icons.Rounded.Settings,
-            lastUpdatedMillis = null,
-            onRefresh = null,
-            onOpenLiveTv = onOpenLiveTv,
-            onOpenPlayer = onOpenPlayer
-        )
+        // Unified ScoreBoxTV Sub-page Header (replaces old TvTopBar + duplicate Back row!)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(TvTokens.SurfaceContainerLowest)
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                TvCornerPill(
+                    label = "Back",
+                    icon = Icons.Rounded.ChevronLeft,
+                    modifier = Modifier.focusRequester(subPageBackFocus),
+                    onClick = goBackInSettings
+                )
+                Column {
+                    Text(
+                        text = if (section == TvSettingsSection.ADD_TEAM_PICK) "${teamPickLeague.label} Teams" else section.title,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TvTokens.OnSurface,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = when (section) {
+                            TvSettingsSection.FAVORITES -> "${favorites.size} followed · sorted first on Home"
+                            TvSettingsSection.ADD_TEAM_LEAGUES -> "Pick a league to browse and follow teams"
+                            TvSettingsSection.ADD_TEAM_PICK -> "Press OK to follow or unfollow any team"
+                            TvSettingsSection.LEAGUES -> "Toggle leagues & reorder priority"
+                            TvSettingsSection.APPEARANCE -> "Card layout and color themes"
+                            TvSettingsSection.ACCOUNT -> "Manage IPTV playlists & guide sync"
+                            TvSettingsSection.ADD_PLAYLIST -> "Scan QR from your phone or enter manually"
+                            TvSettingsSection.APIS -> "External sports data integrations"
+                            else -> "Benny's Matches Settings"
+                        },
+                        fontSize = 12.sp,
+                        color = TvTokens.OnSurfaceVariant
+                    )
+                }
+            }
+            TvStatusScrimPill(subClockLabel, alpha = 1f)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TvTokens.OutlineVariant.copy(alpha = 0.5f)))
 
         if (importProgress.isActive) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(ApexColors.CardSurface.copy(alpha = 0.9f))
-                    .border(1.dp, ApexColors.AccentBlue.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                    .background(TvTokens.SurfaceContainer)
+                    .border(1.dp, TvTokens.Primary, RoundedCornerShape(TvTokens.RadiusLg))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -408,7 +454,7 @@ fun TvSettingsScreen(
                         text = importProgress.label.ifBlank { "Updating…" },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = ApexColors.TextPrimary,
+                        color = TvTokens.OnSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -417,9 +463,10 @@ fun TvSettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "$pct%",
-                            fontSize = 14.sp,
+                            fontFamily = TvTokens.MonoFamily,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = ApexColors.AccentBlue
+                            color = TvTokens.Primary
                         )
                     }
                 }
@@ -427,22 +474,22 @@ fun TvSettingsScreen(
                 if (pct != null) {
                     LinearProgressIndicator(
                         progress = { pct / 100f },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        color = ApexColors.SuccessGreen,
-                        trackColor = ApexColors.SecondarySurface
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(TvTokens.RadiusFull)),
+                        color = TvTokens.PrimaryContainer,
+                        trackColor = TvTokens.SurfaceContainerHighest
                     )
                 } else {
                     LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        color = ApexColors.AccentBlue,
-                        trackColor = ApexColors.SecondarySurface
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(TvTokens.RadiusFull)),
+                        color = TvTokens.PrimaryContainer,
+                        trackColor = TvTokens.SurfaceContainerHighest
                     )
                 }
                 if (importProgress.detail.isNotBlank()) {
                     Text(
                         text = importProgress.detail,
                         fontSize = 11.sp,
-                        color = ApexColors.TextSecondary,
+                        color = TvTokens.OnSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -454,30 +501,20 @@ fun TvSettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 2.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ApexColors.SuccessGreenSoft)
-                    .border(1.dp, ApexColors.SuccessGreen.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 24.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                    .background(TvTokens.SurfaceContainer)
+                    .border(1.dp, TvTokens.Verified.copy(alpha = 0.7f), RoundedCornerShape(TvTokens.RadiusMd))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Rounded.CheckCircle, null, tint = ApexColors.SuccessGreen, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.CheckCircle, null, tint = TvTokens.Verified, modifier = Modifier.size(16.dp))
                 Text(
                     text = msg,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ApexColors.TextPrimary
-                )
-            }
-        }
-
-        if (section != TvSettingsSection.HUB) {
-            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                TvSettingsRow(
-                    title = "← Back",
-                    modifier = Modifier.focusRequester(subPageBackFocus),
-                    onClick = goBackInSettings
+                    color = TvTokens.OnSurface
                 )
             }
         }
@@ -485,8 +522,8 @@ fun TvSettingsScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (section) {
                 TvSettingsSection.HUB -> {
@@ -925,26 +962,27 @@ fun TvSettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(ApexColors.CardSurface.copy(alpha = 0.78f))
-                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.6f), RoundedCornerShape(TvTokens.RadiusLg))
                                 .padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
                             TvQrCodeCard(data = tvWebServer.setupUrl, size = 148.dp)
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Set up with your phone", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                                Text("Set up with your phone", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
                                 Text(
                                     "Scan this QR code with your phone's camera (no app required!) to add Xtream or M3U credentials, then choose your favorite leagues and teams right from your phone.",
                                     fontSize = 13.sp,
-                                    color = ApexColors.TextSecondary
+                                    color = TvTokens.OnSurfaceVariant
                                 )
                                 Text(
                                     text = tvWebServer.setupUrl,
+                                    fontFamily = TvTokens.MonoFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ApexColors.AccentBlue
+                                    color = TvTokens.Primary
                                 )
                             }
                         }
@@ -967,43 +1005,43 @@ fun TvSettingsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(ApexColors.CardSurface.copy(alpha = 0.85f))
-                                .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.6f), RoundedCornerShape(TvTokens.RadiusLg))
                                 .padding(24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Receive from Benny's Matches mobile", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
-                            Text("On your phone: Settings → APIs, Backup & TV → Send to Android TV", fontSize = 13.sp, color = ApexColors.TextSecondary)
+                            Text("Receive from Benny's Matches mobile", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                            Text("On your phone: Settings → APIs, Backup & TV → Send to Android TV", fontSize = 13.sp, color = TvTokens.OnSurfaceVariant)
                             Spacer(modifier = Modifier.height(6.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                                 Column {
-                                    Text("TV Address", fontSize = 11.sp, color = ApexColors.TextTertiary)
-                                    Text(tvWebServer.baseUrl, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.TextPrimary)
+                                    Text("TV Address", fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
+                                    Text(tvWebServer.baseUrl, fontFamily = TvTokens.MonoFamily, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.OnSurface)
                                 }
                                 Column {
-                                    Text("Pairing Code", fontSize = 11.sp, color = ApexColors.TextTertiary)
-                                    Text(tvWebServer.pairingCode, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.AccentBlue, letterSpacing = 4.sp)
+                                    Text("Pairing Code", fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
+                                    Text(tvWebServer.pairingCode, fontFamily = TvTokens.MonoFamily, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.Primary, letterSpacing = 4.sp)
                                 }
                             }
                             Text(
                                 "Always listening while this TV app is open. You can also just enter the IP without :8765!",
                                 fontSize = 12.sp,
-                                color = ApexColors.SuccessGreen
+                                color = TvTokens.Verified
                             )
                             lastWebEvent?.let { evt ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(ApexColors.SuccessGreenSoft)
-                                        .border(1.dp, ApexColors.SuccessGreen, RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                                        .background(TvTokens.SurfaceContainerHigh)
+                                        .border(1.dp, TvTokens.Verified, RoundedCornerShape(TvTokens.RadiusMd))
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.CheckCircle, null, tint = ApexColors.SuccessGreen, modifier = Modifier.size(18.dp))
-                                    Text(evt, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                                    Icon(Icons.Rounded.CheckCircle, null, tint = TvTokens.Verified, modifier = Modifier.size(18.dp))
+                                    Text(evt, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
                                 }
                             }
                         }
@@ -1016,22 +1054,22 @@ fun TvSettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(ApexColors.CardSurface.copy(alpha = 0.85f))
-                                .border(1.dp, ApexColors.AccentBlue.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.Primary.copy(alpha = 0.65f), RoundedCornerShape(TvTokens.RadiusLg))
                                 .padding(20.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(22.dp)
                         ) {
                             TvQrCodeCard(data = tvWebServer.watchUrl, size = 152.dp)
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Pick a game on a separate device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextPrimary)
+                                Text("Pick a game on a separate device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
                                 Text(
                                     "Scan with any phone, tablet, or laptop on the same Wi-Fi. Today's games appear right in the browser — tap Watch to play them here on your TV!",
                                     fontSize = 13.sp,
-                                    color = ApexColors.TextSecondary
+                                    color = TvTokens.OnSurfaceVariant
                                 )
-                                Text(tvWebServer.watchUrl, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ApexColors.AccentBlue)
+                                Text(tvWebServer.watchUrl, fontFamily = TvTokens.MonoFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TvTokens.Primary)
                             }
                         }
                     }
@@ -1222,35 +1260,37 @@ fun TvSettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ApexColors.CardSurface)
-                                    .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                    .background(TvTokens.SurfaceContainer)
+                                    .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
                                     text = "${idx + 1}.",
+                                    fontFamily = TvTokens.MonoFamily,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ApexColors.TextTertiary,
+                                    color = TvTokens.OnSurfaceVariant,
                                     modifier = Modifier.width(24.dp)
                                 )
-                                TvSmallLogo(lg.cdnLogoUrl, size = 22.dp, fallbackLabel = lg.label)
+                                TvSmallLogo(lg.cdnLogoUrl, size = 24.dp, fallbackLabel = lg.label)
                                 Text(
                                     text = lg.label,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = ApexColors.TextPrimary,
+                                    color = TvTokens.OnSurface,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (idx > 0) {
                                     var upFocused by remember { mutableStateOf(false) }
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (upFocused) Color.White else ApexColors.SecondarySurface)
-                                            .border(if (upFocused) 2.dp else 1.dp, if (upFocused) Color.White else ApexColors.HairlineBorder, RoundedCornerShape(8.dp))
+                                            .tvFocusScale(upFocused, 1.05f)
+                                            .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                            .background(if (upFocused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh)
+                                            .border(if (upFocused) 2.dp else 1.dp, if (upFocused) TvTokens.FocusRing else TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusFull))
                                             .tvFocusableClick(
                                                 onClick = {
                                                     val next = leagueOrder.toMutableList()
@@ -1263,21 +1303,22 @@ fun TvSettingsScreen(
                                                 },
                                                 onFocusedChange = { upFocused = it }
                                             )
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(Icons.Rounded.ArrowUpward, "Move up", tint = if (upFocused) Color.Black else ApexColors.TextPrimary, modifier = Modifier.size(14.dp))
-                                        Text("Up", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (upFocused) Color.Black else ApexColors.TextPrimary)
+                                        Icon(Icons.Rounded.ArrowUpward, "Move up", tint = if (upFocused) Color(0xFF0B0D14) else TvTokens.OnSurface, modifier = Modifier.size(14.dp))
+                                        Text("Up", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (upFocused) Color(0xFF0B0D14) else TvTokens.OnSurface)
                                     }
                                 }
                                 if (idx < enabledInOrder.lastIndex) {
                                     var dnFocused by remember { mutableStateOf(false) }
                                     Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (dnFocused) Color.White else ApexColors.SecondarySurface)
-                                            .border(if (dnFocused) 2.dp else 1.dp, if (dnFocused) Color.White else ApexColors.HairlineBorder, RoundedCornerShape(8.dp))
+                                            .tvFocusScale(dnFocused, 1.05f)
+                                            .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                            .background(if (dnFocused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh)
+                                            .border(if (dnFocused) 2.dp else 1.dp, if (dnFocused) TvTokens.FocusRing else TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusFull))
                                             .tvFocusableClick(
                                                 onClick = {
                                                     val next = leagueOrder.toMutableList()
@@ -1290,12 +1331,12 @@ fun TvSettingsScreen(
                                                 },
                                                 onFocusedChange = { dnFocused = it }
                                             )
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (dnFocused) Color.Black else ApexColors.TextPrimary, modifier = Modifier.size(14.dp))
-                                        Text("Down", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (dnFocused) Color.Black else ApexColors.TextPrimary)
+                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (dnFocused) Color(0xFF0B0D14) else TvTokens.OnSurface, modifier = Modifier.size(14.dp))
+                                        Text("Down", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (dnFocused) Color(0xFF0B0D14) else TvTokens.OnSurface)
                                     }
                                 }
                             }
@@ -1303,41 +1344,116 @@ fun TvSettingsScreen(
                     }
                 }
 
-                // Screenshot 2: Favorite Teams
+                // Unified ScoreBoxTV Favorite Teams (2-column card grid + purple Add button)
                 TvSettingsSection.FAVORITES -> {
-                    item {
-                        TvSettingsRow(
-                            title = "+ Add Team",
-                            subtitle = "Pick a league logo to browse and follow teams",
-                            icon = Icons.Rounded.Add,
-                            onClick = { section = TvSettingsSection.ADD_TEAM_LEAGUES }
-                        )
-                    }
-                    if (favorites.isNotEmpty()) {
-                        item {
-                            Text("YOUR TEAMS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
+                    item(key = "fav_add_row") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "YOUR FOLLOWED TEAMS (${favorites.size})",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TvTokens.OnSurfaceVariant
+                            )
+                            TvCornerPill(
+                                label = "Add team",
+                                icon = Icons.Rounded.Add,
+                                primary = true,
+                                onClick = { section = TvSettingsSection.ADD_TEAM_LEAGUES }
+                            )
                         }
-                        items(favorites, key = { it.key }) { fav ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    }
+                    if (favorites.isEmpty()) {
+                        item(key = "fav_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                    .background(TvTokens.SurfaceContainer)
+                                    .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.55f), RoundedCornerShape(TvTokens.RadiusLg))
+                                    .padding(28.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                TvSmallLogo(fav.logoUrl, size = 28.dp)
-                                Box(modifier = Modifier.weight(1f)) {
-                                    TvSettingsRow(
-                                        title = fav.displayName,
-                                        subtitle = fav.leagueId.uppercase(),
-                                        trailing = "Remove",
-                                        onClick = { scope.launch { container.settingsRepository.removeFavoriteTeam(fav.key) } }
-                                    )
+                                Text(
+                                    text = "No favorite teams yet — select Add team to follow your clubs.",
+                                    color = TvTokens.OnSurfaceVariant,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(favorites.chunked(3), key = { idx, row -> "favrow_${row.first().key}_$idx" }) { _, rowFavs ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                for (i in 0 until 3) {
+                                    val fav = rowFavs.getOrNull(i)
+                                    if (fav != null) {
+                                        var focused by remember { mutableStateOf(false) }
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .tvFocusScale(focused, 1.03f)
+                                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                                .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+                                                .border(
+                                                    width = if (focused) 3.dp else 1.dp,
+                                                    color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.6f),
+                                                    shape = RoundedCornerShape(TvTokens.RadiusLg)
+                                                )
+                                                .tvFocusableClick(
+                                                    onClick = { scope.launch { container.settingsRepository.removeFavoriteTeam(fav.key) } },
+                                                    onFocusedChange = { focused = it }
+                                                )
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(TvTokens.SurfaceContainerHigh),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                TvSmallLogo(fav.logoUrl, size = 30.dp, fallbackLabel = fav.abbreviation)
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = fav.displayName,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TvTokens.OnSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = fav.leagueId.uppercase(),
+                                                    fontFamily = TvTokens.MonoFamily,
+                                                    fontSize = 10.5.sp,
+                                                    color = TvTokens.Primary
+                                                )
+                                            }
+                                            Text(
+                                                text = if (focused) "Remove" else "★",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (focused) TvTokens.Error else TvTokens.Tertiary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                                    .background(if (focused) TvTokens.ErrorContainer else Color.Transparent)
+                                                    .padding(horizontal = if (focused) 8.dp else 2.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    } else Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
 
-                // Screenshot 3: Add Team (League Logo Grid with followed-team count badge!)
+                // Unified ScoreBoxTV Add Team League Grid (with followed-team purple count badge!)
                 TvSettingsSection.ADD_TEAM_LEAGUES -> {
                     val browseable = listOf(
                         League.NFL, League.NBA, League.MLB, League.NHL, League.LIGAMX, League.UCL,
@@ -1345,9 +1461,9 @@ fun TvSettingsScreen(
                         League.CARABAO, League.COPA_DEL_REY, League.WNBA, League.NCAAF, League.NCAAM, League.NCAAW,
                         League.MLS, League.LALIGA, League.UEL
                     )
-                    itemsIndexed(browseable.chunked(6), key = { i, _ -> "addtm_$i" }) { _, rowLeagues ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            for (i in 0 until 6) {
+                    itemsIndexed(browseable.chunked(5), key = { i, _ -> "addtm_$i" }) { _, rowLeagues ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (i in 0 until 5) {
                                 val lg = rowLeagues.getOrNull(i)
                                 if (lg != null) {
                                     val count = favorites.count { it.leagueId == lg.id }
@@ -1367,40 +1483,126 @@ fun TvSettingsScreen(
                     }
                 }
 
+                // Unified ScoreBoxTV 3-column Select Teams card grid!
                 TvSettingsSection.ADD_TEAM_PICK -> {
                     if (pickTeamsLoading) {
                         item(key = "pick_loading") {
-                            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = ApexColors.TextPrimary, strokeWidth = 2.5.dp)
+                            Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = TvTokens.PrimaryContainer, strokeWidth = 3.dp)
                             }
                         }
                     } else if (pickTeamsError != null) {
                         item(key = "pick_err") {
-                            Text(pickTeamsError.orEmpty(), color = ApexColors.LiveRed, fontSize = 13.sp)
+                            Text(pickTeamsError.orEmpty(), color = TvTokens.Error, fontSize = 13.sp)
                         }
                     } else if (pickTeams.isEmpty()) {
                         item(key = "pick_empty") {
-                            Text("No teams returned for ${teamPickLeague.label}.", color = ApexColors.TextSecondary, fontSize = 13.sp)
+                            Text("No teams returned for ${teamPickLeague.label}.", color = TvTokens.OnSurfaceVariant, fontSize = 13.sp)
                         }
                     } else {
-                        items(pickTeams, key = { "pick_${teamPickLeague.id}_${it.id}" }) { t ->
-                            val key = t.favoriteKey(teamPickLeague)
-                            val followed = key in favKeys
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                TvSmallLogo(t.logoUrl, size = 28.dp)
-                                Box(modifier = Modifier.weight(1f)) {
-                                    TvSettingsRow(
-                                        title = t.displayName,
-                                        subtitle = t.abbreviation,
-                                        trailing = if (followed) "★ Following" else "Follow",
-                                        onClick = {
-                                            scope.launch { container.settingsRepository.toggleFavoriteTeam(t.toFavoriteTeam(teamPickLeague)) }
+                        itemsIndexed(pickTeams.chunked(3), key = { idx, row -> "pickrow_${teamPickLeague.id}_${row.first().id}_$idx" }) { _, rowTeams ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                for (i in 0 until 3) {
+                                    val t = rowTeams.getOrNull(i)
+                                    if (t != null) {
+                                        val key = t.favoriteKey(teamPickLeague)
+                                        val followed = key in favKeys
+                                        var focused by remember { mutableStateOf(false) }
+                                        val accent = remember(t.colorHex) {
+                                            vividTeamColor(
+                                                com.apexsports.app.ui.theme.parseHexColor(t.colorHex, TvTokens.PrimaryContainer),
+                                                TvTokens.PrimaryContainer
+                                            )
                                         }
-                                    )
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .tvFocusScale(focused, 1.035f)
+                                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                                .background(
+                                                    when {
+                                                        focused -> TvTokens.SurfaceContainerHighest
+                                                        followed -> TvTokens.SecondaryContainer
+                                                        else -> TvTokens.SurfaceContainer
+                                                    }
+                                                )
+                                                .border(
+                                                    width = if (focused) 3.dp else if (followed) 1.5.dp else 1.dp,
+                                                    color = when {
+                                                        focused -> TvTokens.FocusRing
+                                                        followed -> TvTokens.Primary
+                                                        else -> TvTokens.OutlineVariant.copy(alpha = 0.55f)
+                                                    },
+                                                    shape = RoundedCornerShape(TvTokens.RadiusLg)
+                                                )
+                                                .tvFocusableClick(
+                                                    onClick = {
+                                                        scope.launch { container.settingsRepository.toggleFavoriteTeam(t.toFavoriteTeam(teamPickLeague)) }
+                                                    },
+                                                    onFocusedChange = { focused = it }
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            // Crisp team-color accent bar
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .height(38.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(accent)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(TvTokens.SurfaceContainerHigh),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                TvSmallLogo(t.logoUrl, size = 30.dp, fallbackLabel = t.abbreviation)
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = t.displayName,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = TvTokens.OnSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = t.abbreviation,
+                                                    fontFamily = TvTokens.MonoFamily,
+                                                    fontSize = 10.5.sp,
+                                                    color = TvTokens.OnSurfaceVariant
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                                    .background(
+                                                        when {
+                                                            followed -> TvTokens.PrimaryContainer
+                                                            focused -> TvTokens.FocusRing
+                                                            else -> TvTokens.SurfaceContainerHigh
+                                                        }
+                                                    )
+                                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (followed) "✓" else "+",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = when {
+                                                        followed -> Color.White
+                                                        focused -> Color(0xFF0B0D14)
+                                                        else -> TvTokens.OnSurfaceVariant
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } else Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -1771,12 +1973,12 @@ fun TvSettingsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (entry.isError) ApexColors.LiveRedSoft else ApexColors.CardSurface.copy(alpha = 0.65f))
+                                    .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                                    .background(if (entry.isError) TvTokens.ErrorContainer.copy(alpha = 0.65f) else TvTokens.SurfaceContainer)
                                     .border(
                                         1.dp,
-                                        if (entry.isError) ApexColors.LiveRed.copy(alpha = 0.5f) else ApexColors.HairlineBorder.copy(alpha = 0.4f),
-                                        RoundedCornerShape(10.dp)
+                                        if (entry.isError) TvTokens.Error.copy(alpha = 0.6f) else TvTokens.OutlineVariant.copy(alpha = 0.45f),
+                                        RoundedCornerShape(TvTokens.RadiusMd)
                                     )
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -1790,12 +1992,12 @@ fun TvSettingsScreen(
                                     text = "${entry.category} • $ts",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (entry.isError) ApexColors.LiveRed else ApexColors.TextSecondary
+                                    color = if (entry.isError) TvTokens.Error else TvTokens.OnSurfaceVariant
                                 )
                                 Text(
                                     text = entry.message,
                                     fontSize = 12.sp,
-                                    color = ApexColors.TextPrimary
+                                    color = TvTokens.OnSurface
                                 )
                             }
                         }
@@ -1881,19 +2083,24 @@ private fun TvLeagueLogoTile(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> ApexColors.TextPrimary.copy(alpha = 0.25f)
-        highlighted -> ApexColors.SecondarySurface.copy(alpha = 0.9f)
-        else -> ApexColors.CardSurface.copy(alpha = 0.58f)
+        focused -> TvTokens.SurfaceContainerHighest
+        highlighted -> TvTokens.SecondaryContainer
+        else -> TvTokens.SurfaceContainer
     }
     Box(
         modifier = modifier
-            .height(92.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(98.dp)
+            .tvFocusScale(focused, 1.045f)
+            .clip(RoundedCornerShape(TvTokens.RadiusLg))
             .background(bg)
             .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) ApexColors.TextPrimary else ApexColors.HairlineBorder.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(14.dp)
+                width = if (focused) 3.dp else if (highlighted) 1.5.dp else 1.dp,
+                color = when {
+                    focused -> TvTokens.FocusRing
+                    highlighted -> TvTokens.Primary
+                    else -> TvTokens.OutlineVariant.copy(alpha = 0.6f)
+                },
+                shape = RoundedCornerShape(TvTokens.RadiusLg)
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(10.dp)
@@ -1902,18 +2109,18 @@ private fun TvLeagueLogoTile(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(19.dp)
+                    .size(22.dp)
                     .clip(CircleShape)
-                    .background(ApexColors.WarningAmber),
+                    .background(TvTokens.PrimaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Text(badgeText, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black)
+                Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
             }
         }
         Column(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             val fallbackIcon = when (league) {
                 League.NFL, League.NCAAF -> Icons.Rounded.SportsFootball
@@ -1928,15 +2135,15 @@ private fun TvLeagueLogoTile(
             }
             TvSmallLogo(
                 logoUrl = league.cdnLogoUrl,
-                size = 36.dp,
+                size = 38.dp,
                 fallbackIcon = fallbackIcon,
                 fallbackLabel = league.label
             )
             Text(
                 text = league.label,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = ApexColors.TextPrimary,
+                color = TvTokens.OnSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -1997,14 +2204,14 @@ private fun TvApiActionButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> Color.White
-        danger -> ApexColors.LiveRed.copy(alpha = 0.2f)
-        else -> ApexColors.SecondarySurface
+        focused -> TvTokens.FocusRing
+        danger -> TvTokens.ErrorContainer
+        else -> TvTokens.PrimaryContainer
     }
     val fg = when {
-        focused -> Color.Black
-        danger -> ApexColors.LiveRed
-        else -> ApexColors.TextPrimary
+        focused -> Color(0xFF0B0D14)
+        danger -> TvTokens.Error
+        else -> Color.White
     }
     Text(
         text = label,
@@ -2012,12 +2219,13 @@ private fun TvApiActionButton(
         fontWeight = FontWeight.Bold,
         color = fg,
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .tvFocusScale(focused, 1.04f)
+            .clip(RoundedCornerShape(TvTokens.RadiusMd))
             .background(bg)
             .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else if (danger) ApexColors.LiveRed.copy(alpha = 0.45f) else ApexColors.HairlineBorder,
-                shape = RoundedCornerShape(10.dp)
+                width = if (focused) 2.5.dp else 1.dp,
+                color = if (focused) TvTokens.FocusRing else if (danger) TvTokens.Error.copy(alpha = 0.6f) else TvTokens.Primary,
+                shape = RoundedCornerShape(TvTokens.RadiusMd)
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -2026,12 +2234,12 @@ private fun TvApiActionButton(
 
 @Composable
 private fun tvFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = ApexColors.TextPrimary,
-    unfocusedBorderColor = ApexColors.HairlineBorder,
-    focusedTextColor = ApexColors.TextPrimary,
-    unfocusedTextColor = ApexColors.TextPrimary,
-    focusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.7f),
-    unfocusedContainerColor = ApexColors.CardSurface.copy(alpha = 0.55f)
+    focusedBorderColor = TvTokens.FocusRing,
+    unfocusedBorderColor = TvTokens.OutlineVariant,
+    focusedTextColor = TvTokens.OnSurface,
+    unfocusedTextColor = TvTokens.OnSurface,
+    focusedContainerColor = TvTokens.SurfaceContainer,
+    unfocusedContainerColor = TvTokens.SurfaceContainerLow
 )
 
 private fun folderSize(dir: File): Long {

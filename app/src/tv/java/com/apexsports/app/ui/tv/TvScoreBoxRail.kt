@@ -77,6 +77,8 @@ fun TvScoreBoxSlimRail(
     favoriteTeams: List<FavoriteTeam> = emptyList(),
     followedLeagues: List<League> = emptyList(),
     onOpenDrawer: () -> Unit,
+    onAutoExpandOnLeft: () -> Unit = onOpenDrawer,
+    onExitRight: () -> Unit = {},
     onResume: () -> Unit,
     onSelect: (TvDestination) -> Unit,
     onOpenTeam: (FavoriteTeam) -> Unit = {},
@@ -88,37 +90,50 @@ fun TvScoreBoxSlimRail(
             .width(TvTokens.SlimRailWidth)
             .fillMaxHeight()
             .background(TvTokens.RailBackground)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    onExitRight()
+                    true
+                } else false
+            }
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Clean brand icon at top (focusing ANY rail icon auto-expands the drawer!)
+        // Clean brand icon at top (click opens drawer; focusing opens ONLY on intentional Left press!)
+        var brandFocused by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .size(34.dp)
+                .tvFocusScale(brandFocused, 1.08f)
                 .clip(RoundedCornerShape(10.dp))
+                .background(if (brandFocused) TvTokens.FocusRing else Color.Transparent)
+                .border(if (brandFocused) 2.dp else 0.dp, TvTokens.FocusRing, RoundedCornerShape(10.dp))
                 .tvFocusableClick(
                     onClick = onOpenDrawer,
-                    onFocusedChange = { if (it) onOpenDrawer() }
+                    onFocusedChange = {
+                        brandFocused = it
+                        if (it) onAutoExpandOnLeft()
+                    }
                 ),
             contentAlignment = Alignment.Center
         ) {
             BennysBrandIcon(size = 26.dp)
         }
         if (hasResume) {
-            TvSlimIconBtn(Icons.Rounded.PlayArrow, "Resume", false, tintOverride = TvTokens.Primary, onFocused = onOpenDrawer, onClick = onResume)
+            TvSlimIconBtn(Icons.Rounded.PlayArrow, "Resume", false, tintOverride = TvTokens.Primary, onFocused = onAutoExpandOnLeft, onClick = onResume)
         }
         Spacer(Modifier.height(2.dp))
-        TvSlimIconBtn(Icons.Rounded.Search, "Search", active == TvDestination.Search, onFocused = onOpenDrawer) { onSelect(TvDestination.Search) }
-        TvSlimIconBtn(Icons.Rounded.Home, "Home", active == TvDestination.Home, onFocused = onOpenDrawer) { onSelect(TvDestination.Home) }
-        TvSlimIconBtn(Icons.Rounded.CalendarMonth, "Games", active == TvDestination.AllLeagues || active is TvDestination.LeagueView || active == TvDestination.LiveNow || active == TvDestination.Upcoming, onFocused = onOpenDrawer) {
+        TvSlimIconBtn(Icons.Rounded.Search, "Search", active == TvDestination.Search, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Search) }
+        TvSlimIconBtn(Icons.Rounded.Home, "Home", active == TvDestination.Home, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Home) }
+        TvSlimIconBtn(Icons.Rounded.CalendarMonth, "Games", active == TvDestination.AllLeagues || active is TvDestination.LeagueView || active == TvDestination.LiveNow || active == TvDestination.Upcoming, onFocused = onAutoExpandOnLeft) {
             onSelect(TvDestination.AllLeagues)
         }
-        TvSlimIconBtn(Icons.Rounded.Tv, "Networks", active == TvDestination.Networks, onFocused = onOpenDrawer) { onSelect(TvDestination.Networks) }
-        TvSlimIconBtn(Icons.Rounded.LiveTv, "Channels", active == TvDestination.LiveTv, onFocused = onOpenDrawer) { onSelect(TvDestination.LiveTv) }
-        TvSlimIconBtn(Icons.Rounded.History, "Replays", active == TvDestination.Replays, onFocused = onOpenDrawer) { onSelect(TvDestination.Replays) }
-        TvSlimIconBtn(Icons.Rounded.GridView, "Multiview", active == TvDestination.Multiview, onFocused = onOpenDrawer) { onSelect(TvDestination.Multiview) }
-        TvSlimIconBtn(Icons.Rounded.Settings, "Settings", active == TvDestination.Settings, onFocused = onOpenDrawer) { onSelect(TvDestination.Settings) }
+        TvSlimIconBtn(Icons.Rounded.Tv, "Networks", active == TvDestination.Networks, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Networks) }
+        TvSlimIconBtn(Icons.Rounded.LiveTv, "Channels", active == TvDestination.LiveTv, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.LiveTv) }
+        TvSlimIconBtn(Icons.Rounded.History, "Replays", active == TvDestination.Replays, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Replays) }
+        TvSlimIconBtn(Icons.Rounded.GridView, "Multiview", active == TvDestination.Multiview, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Multiview) }
+        TvSlimIconBtn(Icons.Rounded.Settings, "Settings", active == TvDestination.Settings, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Settings) }
 
         if (favoriteTeams.isNotEmpty() || followedLeagues.isNotEmpty()) {
             HorizontalDivider(
@@ -190,6 +205,7 @@ private fun TvSlimIconBtn(
     Box(
         modifier = Modifier
             .size(34.dp)
+            .tvFocusScale(focused, 1.08f)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .tvFocusableClick(
@@ -485,8 +501,14 @@ private fun TvDrawerNavItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .tvFocusScale(focused, 1.02f)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) TvTokens.FocusRing else Color.Transparent,
+                shape = RoundedCornerShape(10.dp)
+            )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
