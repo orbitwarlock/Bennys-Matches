@@ -1,8 +1,8 @@
 {
-  "versionCode": 32,
-  "versionName": "1.9.3",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.3.apk",
-  "sha256": "4c69ac3871c458426d827608ab3da59a83d7a1e5e3ab7a49b834f4edce7bf35d",
-  "releaseNotes": "v1.9.3 (TV Only): Fixed left drawer auto-expanding unexpectedly — now only expands on an intentional Left D-pad press from content (never on screen load, Down, or Back). Added deterministic initial focus across every screen (Home lands directly on the first event card, Settings on Following, Channels on Your networks, Search on A). Locked D-pad Up/Down inside the Settings sub-menu and separated Focused (solid white pill) vs Selected (ScoreBox purple pill) states. Added crisp 3dp white focus rings and GPU scale zoom across cards, pills, and hero controls. Restyled all Settings sub-pages and rebuilt Favorite Teams, Add Team, and Select Teams into unified ScoreBoxTV grids with team-color accents.",
+  "versionCode": 33,
+  "versionName": "1.9.4",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.4.apk",
+  "sha256": "77ef89729bf2565b096a07f62f8baf59320ecb515ca2254d7d79d0cbfea615b9",
+  "releaseNotes": "v1.9.4 (TV Only): Fixed left navigation drawer auto-open when pressing Left from Home/any screen (no accidental opens on load, Down, or Back). Added smooth GPU-composited slide/fade animations (220ms open / 160ms close) and 95ms focus zoom ease. Major TV performance pass: dropped unused 10k+ channel subscriptions on Home, reused Canvas Paths, stopped 1s polling during fullscreen video playback, and moved Search filtering off the UI thread with 80ms debounce. Upgraded team & league logos to razor-sharp density-aware HD ARGB_8888 (96/160/256/384px buckets + High filter quality) and tuned TV Coil cache (16% RAM / 64 MB disk).",
   "minAndroidSdk": 26
 }

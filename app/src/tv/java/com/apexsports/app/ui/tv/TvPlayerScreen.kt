@@ -234,8 +234,10 @@ fun TvPlayerScreen(
         }
     }
 
-    // Refresh live position, duration, video/audio format & tracks once per second while OSD or Video Stats visible
-    LaunchedEffect(showOsd, activeDrawer, state.currentChannel?.id) {
+    // Poll ExoPlayer ONLY when OSD / Filmstrip / Video Stats / Audio drawer are visible (zero recompositions during fullscreen video!)
+    LaunchedEffect(showOsd, showFilmstrip, activeDrawer, state.currentChannel?.id) {
+        val needsPolling = showOsd || showFilmstrip || activeDrawer == TvPlayerDrawer.VIDEO_STATS || activeDrawer == TvPlayerDrawer.AUDIO
+        if (!needsPolling) return@LaunchedEffect
         while (true) {
             positionMs = player.currentPosition.coerceAtLeast(0L)
             durationMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
@@ -973,6 +975,15 @@ fun TvPlayerScreen(
                         TvStitchFilterPill("Stats", activeDrawer == TvPlayerDrawer.GAME_STATS) { activeDrawer = TvPlayerDrawer.GAME_STATS }
                     }
 
+                    val drawerFavGames = remember(liveGames, favoriteTeamKeys) {
+                        liveGames.filter { it.hasFavoriteTeam(favoriteTeamKeys) }
+                    }
+                    val drawerGroupedLive = remember(liveGames, favoriteTeamKeys) {
+                        liveGames
+                            .filterNot { it.hasFavoriteTeam(favoriteTeamKeys) }
+                            .filter { it.isLive || it.isUpcoming }
+                            .groupBy { it.league }
+                    }
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1019,11 +1030,8 @@ fun TvPlayerScreen(
                         }
 
                         TvPlayerDrawer.LIVE_SCORES -> {
-                            val favGames = liveGames.filter { it.hasFavoriteTeam(favoriteTeamKeys) }
-                            val groupedLive = liveGames
-                                .filterNot { it.hasFavoriteTeam(favoriteTeamKeys) }
-                                .filter { it.isLive || it.isUpcoming }
-                                .groupBy { it.league }
+                            val favGames = drawerFavGames
+                            val groupedLive = drawerGroupedLive
                             if (favGames.isNotEmpty()) {
                                 item {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

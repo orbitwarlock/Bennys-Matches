@@ -61,9 +61,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +76,7 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import coil.size.Scale
 import com.apexsports.app.core.QrCodeEncoder
 import com.apexsports.app.domain.model.EventCardStyle
 import com.apexsports.app.domain.model.Game
@@ -1157,16 +1160,27 @@ fun TvSmallLogo(
             }
         }
     } else {
-        val request = remember(logoUrl, context) {
+        // Density-aware reusable HD buckets (96 / 160 / 256 / 384 px) with ARGB_8888 + High filter quality
+        // so ESPN 500×500 PNGs render razor-sharp on 1080p & 4K TVs while sharing Coil memory cache!
+        val density = LocalDensity.current
+        val targetPx = with(density) { size.roundToPx() }
+        val bucketPx = when {
+            targetPx <= 48 -> 96
+            targetPx <= 96 -> 160
+            targetPx <= 160 -> 256
+            else -> 384
+        }
+        val request = remember(logoUrl, context, bucketPx) {
             ImageRequest.Builder(context)
                 .data(logoUrl)
-                .memoryCacheKey(logoUrl)
+                .memoryCacheKey("${logoUrl}_hq_$bucketPx")
                 .diskCacheKey(logoUrl)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
-                .size(48, 48)
-                .precision(Precision.INEXACT)
-                .allowRgb565(true)
+                .size(bucketPx, bucketPx)
+                .scale(Scale.FIT)
+                .precision(Precision.EXACT)
+                .allowRgb565(false)
                 .crossfade(false)
                 .build()
         }
@@ -1174,6 +1188,7 @@ fun TvSmallLogo(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            filterQuality = FilterQuality.High,
             onError = { failed = true },
             modifier = Modifier.size(size)
         )

@@ -63,16 +63,18 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (isTv) 0.10 else 0.20)
+                    .maxSizePercent(if (isTv) 0.16 else 0.20)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(if (isTv) 30L * 1024L * 1024L else 80L * 1024L * 1024L)
+                    .maxSizeBytes(if (isTv) 64L * 1024L * 1024L else 80L * 1024L * 1024L)
                     .build()
             }
-            .allowRgb565(isTv)
+            // Keep ARGB_8888 globally so team & league logos stay razor-sharp (zero 16-bit banding);
+            // large stadium backdrop photos still opt into allowRgb565(true) individually to save RAM.
+            .allowRgb565(false)
             .respectCacheHeaders(false)
             .crossfade(false)
             .build()

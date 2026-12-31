@@ -122,9 +122,6 @@ fun TvHomeScreen(
     val context = LocalContext.current
     val state by scoresViewModel.uiState.collectAsStateWithLifecycle()
     val spoilers by container.settingsRepository.spoilerSettings.collectAsStateWithLifecycle(SpoilerSettings())
-    val allChannels by container.iptvRepository.channels.collectAsStateWithLifecycle()
-    val continueWatching by container.settingsRepository.continueWatching.collectAsStateWithLifecycle(emptyList())
-    val followedNetIds = remember(destination) { TvPrefs.getFollowedNetworks(context) }
 
     var clockLabel by remember {
         mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_CLOCK_FMT))
@@ -232,10 +229,20 @@ fun TvHomeScreen(
                 }
             }
 
-            // Load EPG live info for Channel / Network heroes lazily on IO
+            // Load EPG live info lazily ONLY for Channel / Network heroes (skip entirely for Game heroes!)
             var heroEpgNow by remember { mutableStateOf<EpgProgram?>(null) }
             var heroEpgNext by remember { mutableStateOf<EpgProgram?>(null) }
-            LaunchedEffect(activeHero) {
+            val epgHeroKey = when (activeHero) {
+                is ScoreBoxHeroTarget.ChannelHero -> "ch_${activeHero.channel.id}"
+                is ScoreBoxHeroTarget.NetworkHero -> "net_${activeHero.group.def.id}"
+                else -> null
+            }
+            LaunchedEffect(epgHeroKey) {
+                if (epgHeroKey == null) {
+                    if (heroEpgNow != null) heroEpgNow = null
+                    if (heroEpgNext != null) heroEpgNext = null
+                    return@LaunchedEffect
+                }
                 val tvgIds = when (activeHero) {
                     is ScoreBoxHeroTarget.ChannelHero -> listOfNotNull(activeHero.channel.tvgId?.lowercase()?.takeIf { it.isNotBlank() }).toSet()
                     is ScoreBoxHeroTarget.NetworkHero -> activeHero.group.channels.mapNotNull { it.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }.take(6).toSet()
@@ -372,7 +379,11 @@ fun TvHomeScreen(
                                 contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                itemsIndexed(liveShelfGames, key = { _, it -> "sbl_${it.compositeKey}" }) { idx, g ->
+                                itemsIndexed(
+                                    items = liveShelfGames,
+                                    key = { _, it -> "sbl_${it.compositeKey}" },
+                                    contentType = { _, _ -> "sb_game_card" }
+                                ) { idx, g ->
                                     val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
                                     val hide = spoilers.hideAllLiveScores || (isFav && spoilers.hideFavoriteLiveScores)
                                     ScoreBoxGameCard(
@@ -405,7 +416,11 @@ fun TvHomeScreen(
                                 contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                itemsIndexed(upcomingShelfGames.take(30), key = { _, it -> "sbu_${it.compositeKey}" }) { idx, g ->
+                                itemsIndexed(
+                                    items = upcomingShelfGames.take(30),
+                                    key = { _, it -> "sbu_${it.compositeKey}" },
+                                    contentType = { _, _ -> "sb_game_card" }
+                                ) { idx, g ->
                                     val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
                                     val isVeryFirst = liveShelfGames.isEmpty() && idx == 0
                                     ScoreBoxGameCard(
@@ -438,7 +453,11 @@ fun TvHomeScreen(
                                 contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                itemsIndexed(finishedGames.take(30), key = { _, it -> "sbf_${it.compositeKey}" }) { idx, g ->
+                                itemsIndexed(
+                                    items = finishedGames.take(30),
+                                    key = { _, it -> "sbf_${it.compositeKey}" },
+                                    contentType = { _, _ -> "sb_game_card" }
+                                ) { idx, g ->
                                     val isVeryFirst = liveShelfGames.isEmpty() && upcomingShelfGames.isEmpty() && idx == 0
                                     ScoreBoxGameCard(
                                         game = g,
@@ -884,6 +903,13 @@ private fun ScoreBoxGameCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val statusText = remember(game.compositeKey, game.isLive, game.isFinal, game.shortDetail, game.startTimeIso) {
+        when {
+            game.isLive -> "● ${game.shortDetail.ifBlank { "Live" }}"
+            game.isFinal -> "Final"
+            else -> game.formattedLocalStartTime()
+        }
+    }
     Column(
         modifier = modifier
             .width(196.dp)
@@ -906,11 +932,7 @@ private fun ScoreBoxGameCard(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Text(
-            text = when {
-                game.isLive -> "● ${game.shortDetail.ifBlank { "Live" }}"
-                game.isFinal -> "Final"
-                else -> game.formattedLocalStartTime()
-            },
+            text = statusText,
             style = TabularTextStyles.clock,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,

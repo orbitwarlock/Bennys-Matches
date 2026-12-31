@@ -1,6 +1,14 @@
 package com.apexsports.app.ui.tv
 
 import android.view.KeyEvent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +16,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
@@ -90,6 +99,7 @@ fun TvScoreBoxSlimRail(
             .width(TvTokens.SlimRailWidth)
             .fillMaxHeight()
             .background(TvTokens.RailBackground)
+            .onFocusChanged { if (it.hasFocus) onAutoExpandOnLeft() }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     onExitRight()
@@ -146,11 +156,12 @@ fun TvScoreBoxSlimRail(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                items(favoriteTeams.take(6), key = { "slmt_${it.key}" }) { team ->
+                items(favoriteTeams.take(6), key = { "slmt_${it.key}" }, contentType = { "slim_team" }) { team ->
                     var focused by remember { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
                             .size(30.dp)
+                            .tvFocusScale(focused, 1.08f)
                             .clip(CircleShape)
                             .background(if (focused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh.copy(alpha = 0.65f))
                             .border(if (focused) 2.dp else 0.dp, TvTokens.FocusRing, CircleShape)
@@ -160,11 +171,12 @@ fun TvScoreBoxSlimRail(
                         TvSmallLogo(team.logoUrl, size = 20.dp, fallbackLabel = team.abbreviation)
                     }
                 }
-                items(followedLeagues.take(4), key = { "slml_${it.id}" }) { lg ->
+                items(followedLeagues.take(4), key = { "slml_${it.id}" }, contentType = { "slim_lg" }) { lg ->
                     var focused by remember { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
                             .size(30.dp)
+                            .tvFocusScale(focused, 1.08f)
                             .clip(CircleShape)
                             .background(if (focused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh.copy(alpha = 0.65f))
                             .border(if (focused) 2.dp else 0.dp, TvTokens.FocusRing, CircleShape)
@@ -221,10 +233,72 @@ private fun TvSlimIconBtn(
     }
 }
 
+private val DrawerEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 /**
- * Exact ScoreBoxTV expanded slide-over sidebar drawer (Video 1: 00:01 – 00:02).
- * Auto-focuses the active nav item immediately on open so Up/Down ALWAYS work, and Right/Back closes cleanly!
+ * Animated ScoreBoxTV expanded slide-over sidebar drawer:
+ * - Smooth GPU slide + alpha fade on open (220ms) and close (160ms)
+ * - Scrim cross-fades cleanly without touching layout
+ * - Auto-focuses the active nav item immediately on open so Up/Down ALWAYS work, and Right/Back closes cleanly!
  */
+@Composable
+fun TvScoreBoxExpandedDrawerOverlay(
+    visible: Boolean,
+    active: TvDestination,
+    resumeChannelName: String?,
+    favoriteTeams: List<FavoriteTeam>,
+    followedLeagues: List<League>,
+    totalChannelsCount: Int,
+    onClose: () -> Unit,
+    onResume: () -> Unit,
+    onSelect: (TvDestination) -> Unit,
+    onOpenTeam: (FavoriteTeam) -> Unit,
+    onOpenLeague: (League) -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Scrim fade (click-only, never traps D-pad focus)
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(180, easing = DrawerEaseOut)),
+            exit = fadeOut(tween(150, easing = FastOutLinearInEasing))
+        ) {
+            val scrimInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.50f))
+                    .clickable(interactionSource = scrimInteraction, indication = null, onClick = onClose)
+            )
+        }
+
+        // Drawer panel slide + fade
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInHorizontally(
+                initialOffsetX = { -it },
+                animationSpec = tween(durationMillis = 220, easing = DrawerEaseOut)
+            ) + fadeIn(tween(170, easing = DrawerEaseOut)),
+            exit = slideOutHorizontally(
+                targetOffsetX = { -it },
+                animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
+            ) + fadeOut(tween(140, easing = FastOutLinearInEasing))
+        ) {
+            TvScoreBoxExpandedDrawer(
+                active = active,
+                resumeChannelName = resumeChannelName,
+                favoriteTeams = favoriteTeams,
+                followedLeagues = followedLeagues,
+                totalChannelsCount = totalChannelsCount,
+                onClose = onClose,
+                onResume = onResume,
+                onSelect = onSelect,
+                onOpenTeam = onOpenTeam,
+                onOpenLeague = onOpenLeague
+            )
+        }
+    }
+}
+
 @Composable
 fun TvScoreBoxExpandedDrawer(
     active: TvDestination,
@@ -245,22 +319,21 @@ fun TvScoreBoxExpandedDrawer(
         runCatching { initialFocus.requestFocus() }
     }
 
-    Row(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .width(TvTokens.ExpandedRailWidth)
-                .fillMaxHeight()
-                .background(Color(0xFA0E1018))
-                .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.45f))
-                .focusGroup()
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        onClose()
-                        true
-                    } else false
-                }
-                .padding(horizontal = 14.dp, vertical = 16.dp)
-        ) {
+    Column(
+        modifier = Modifier
+            .width(TvTokens.ExpandedRailWidth)
+            .fillMaxHeight()
+            .background(Color(0xFA0E1018))
+            .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.45f))
+            .focusGroup()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    onClose()
+                    true
+                } else false
+            }
+            .padding(horizontal = 14.dp, vertical = 16.dp)
+    ) {
             // Brand header: "Benny's" + yellow "Matches" pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -468,17 +541,6 @@ fun TvScoreBoxExpandedDrawer(
                 color = TvTokens.OnSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
             )
-        }
-
-        // Scrim area: click-only (NOT D-pad focusable so focus stays cleanly inside drawer list!)
-        val scrimInteraction = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .clickable(interactionSource = scrimInteraction, indication = null, onClick = onClose)
-        )
     }
 }
 

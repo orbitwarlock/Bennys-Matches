@@ -1,5 +1,8 @@
 package com.apexsports.app.ui.tv
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -111,11 +114,14 @@ fun TvDiagonalSplitBackground(
     verticalSplit: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // Reuse Path objects across draws to eliminate per-frame GC allocations on low-RAM TV boxes
+    val pathAway = remember { Path() }
+    val pathHome = remember { Path() }
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val pathAway = Path()
-        val pathHome = Path()
+        pathAway.reset()
+        pathHome.reset()
         if (verticalSplit) {
             val slant = h * diagonalRatio
             val midY = h * 0.50f
@@ -177,13 +183,19 @@ fun contrastTextOn(bg: Color): Color {
     return if (lum > 0.58f) Color(0xFF11131B) else Color.White
 }
 
-/** GPU-only focus zoom (no relayout, locked 60fps on Onn 4K TV boxes). */
-fun Modifier.tvFocusScale(focused: Boolean, scale: Float = 1.035f): Modifier =
-    this.graphicsLayer {
-        val s = if (focused) scale else 1f
-        scaleX = s
-        scaleY = s
+/** GPU-only focus zoom (smooth 95ms ease, zero relayout, locked 60fps on Onn 4K TV boxes). */
+@Composable
+fun Modifier.tvFocusScale(focused: Boolean, scale: Float = 1.035f): Modifier {
+    val animScale by animateFloatAsState(
+        targetValue = if (focused) scale else 1f,
+        animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+        label = "tvFocusScale"
+    )
+    return this.graphicsLayer {
+        scaleX = animScale
+        scaleY = animScale
     }
+}
 
 @Composable
 fun TvCornerPill(

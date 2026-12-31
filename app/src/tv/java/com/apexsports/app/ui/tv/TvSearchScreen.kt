@@ -49,7 +49,9 @@ import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
 import com.apexsports.app.domain.model.ReplayEventGroup
 import com.apexsports.app.ui.theme.TabularTextStyles
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -98,35 +100,47 @@ fun TvSearchScreen(
     BackHandler(onBack = onBack)
 
     val qLow = query.trim().lowercase()
-    val gameHits = remember(qLow, games) {
-        if (qLow.isBlank()) games.filter { it.isLive || it.isUpcoming }.take(8)
-        else games.filter { g ->
-            g.displayMatchup.lowercase().contains(qLow) ||
-                g.awayTeam.displayName.lowercase().contains(qLow) ||
-                g.homeTeam.displayName.lowercase().contains(qLow) ||
-                g.awayTeam.abbreviation.lowercase().contains(qLow) ||
-                g.homeTeam.abbreviation.lowercase().contains(qLow) ||
-                g.league.label.lowercase().contains(qLow) ||
-                g.broadcasts.any { it.lowercase().contains(qLow) }
-        }.take(12)
-    }
-    val channelHits = remember(qLow, allChannels) {
-        if (qLow.isBlank()) allChannels.take(8)
-        else allChannels.filter { ch ->
-            ch.name.lowercase().contains(qLow) || ch.groupTitle.lowercase().contains(qLow)
-        }.take(24)
-    }
-    val networkHits = remember(qLow) {
-        if (qLow.isBlank()) TvNetworkCatalog.ALL.take(6)
-        else TvNetworkCatalog.ALL.filter { def ->
-            def.name.lowercase().contains(qLow) || def.callsign.lowercase().contains(qLow) || def.country.lowercase().contains(qLow)
+    var gameHits by remember { mutableStateOf<List<Game>>(emptyList()) }
+    var channelHits by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
+    var networkHits by remember { mutableStateOf<List<TvNetworkDef>>(emptyList()) }
+    var replayHits by remember { mutableStateOf<List<ReplayEventGroup>>(emptyList()) }
+
+    // Off-UI-thread debounced search so typing stays silky-smooth even with 30,000+ IPTV channels!
+    LaunchedEffect(qLow, games, allChannels, cachedReplays) {
+        if (qLow.isNotBlank()) delay(80L)
+        val res = withContext(Dispatchers.Default) {
+            val g = if (qLow.isBlank()) games.filter { it.isLive || it.isUpcoming }.take(8)
+            else games.filter { item ->
+                item.displayMatchup.lowercase().contains(qLow) ||
+                    item.awayTeam.displayName.lowercase().contains(qLow) ||
+                    item.homeTeam.displayName.lowercase().contains(qLow) ||
+                    item.awayTeam.abbreviation.lowercase().contains(qLow) ||
+                    item.homeTeam.abbreviation.lowercase().contains(qLow) ||
+                    item.league.label.lowercase().contains(qLow) ||
+                    item.broadcasts.any { it.lowercase().contains(qLow) }
+            }.take(12)
+            val ch = if (qLow.isBlank()) allChannels.take(8)
+            else allChannels.asSequence().filter { c ->
+                c.name.lowercase().contains(qLow) || c.groupTitle.lowercase().contains(qLow)
+            }.take(24).toList()
+            val net = if (qLow.isBlank()) TvNetworkCatalog.ALL.take(6)
+            else TvNetworkCatalog.ALL.filter { def ->
+                def.name.lowercase().contains(qLow) || def.callsign.lowercase().contains(qLow) || def.country.lowercase().contains(qLow)
+            }
+            val rp = if (qLow.isBlank()) cachedReplays.take(6)
+            else cachedReplays.filter { grp ->
+                grp.game.displayMatchup.lowercase().contains(qLow) || grp.game.league.label.lowercase().contains(qLow)
+            }.take(8)
+            listOf(g, ch, net, rp)
         }
-    }
-    val replayHits = remember(qLow, cachedReplays) {
-        if (qLow.isBlank()) cachedReplays.take(6)
-        else cachedReplays.filter { grp ->
-            grp.game.displayMatchup.lowercase().contains(qLow) || grp.game.league.label.lowercase().contains(qLow)
-        }.take(8)
+        @Suppress("UNCHECKED_CAST")
+        gameHits = res[0] as List<Game>
+        @Suppress("UNCHECKED_CAST")
+        channelHits = res[1] as List<IptvChannel>
+        @Suppress("UNCHECKED_CAST")
+        networkHits = res[2] as List<TvNetworkDef>
+        @Suppress("UNCHECKED_CAST")
+        replayHits = res[3] as List<ReplayEventGroup>
     }
     val totalCount = gameHits.size + channelHits.size + networkHits.size + replayHits.size
 

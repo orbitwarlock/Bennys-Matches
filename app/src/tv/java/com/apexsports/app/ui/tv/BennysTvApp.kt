@@ -81,7 +81,8 @@ fun BennysTvApp(container: AppContainer) {
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var isNavDrawerOpen by remember { mutableStateOf(false) }
     var lastDrawerCloseMs by remember { mutableStateOf(0L) }
-    var lastLeftPressMs by remember { mutableStateOf(0L) }
+    var lastDirKeyCode by remember { mutableStateOf(-1) }
+    var screenEnteredAtMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var drawerReturnTick by remember { mutableStateOf(0) }
     val screenEntryFocus = remember { FocusRequester() }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
@@ -276,12 +277,15 @@ fun BennysTvApp(container: AppContainer) {
             val hide = (game.isFinal && spoilers.hideCompletedScores) ||
                 (game.isLive && spoilers.hideAllLiveScores) ||
                 (game.isLive && isFav && spoilers.hideFavoriteLiveScores)
+            val hubFollowedLeagues = remember(leagueOrderList, hiddenLeaguesSet) {
+                leagueOrderList.filter { it !in hiddenLeaguesSet && it != com.apexsports.app.domain.model.League.SOCCER_ALL && it != com.apexsports.app.domain.model.League.ALL }
+            }
             Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
                 TvScoreBoxSlimRail(
                     active = TvDestination.Home,
                     hasResume = playbackState.currentChannel != null,
                     favoriteTeams = favoriteTeamsList,
-                    followedLeagues = leagueOrderList.filter { it !in hiddenLeaguesSet && it != com.apexsports.app.domain.model.League.SOCCER_ALL && it != com.apexsports.app.domain.model.League.ALL },
+                    followedLeagues = hubFollowedLeagues,
                     onOpenDrawer = {
                         selectedGame = null
                         isNavDrawerOpen = true
@@ -483,12 +487,21 @@ fun BennysTvApp(container: AppContainer) {
                     .fillMaxSize()
                     .background(TvTokens.Background)
                     .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                            lastLeftPressMs = System.currentTimeMillis()
+                        if (ev.type == KeyEventType.KeyDown) {
+                            when (val c = ev.key.nativeKeyCode) {
+                                android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                                android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                                android.view.KeyEvent.KEYCODE_DPAD_UP,
+                                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> lastDirKeyCode = c
+                            }
                         }
                         false
                     }
             ) {
+                LaunchedEffect(activeDestination) {
+                    screenEnteredAtMs = System.currentTimeMillis()
+                    lastDirKeyCode = -1
+                }
                 LaunchedEffect(drawerReturnTick, activeDestination) {
                     if (!isNavDrawerOpen && !showOnboarding) {
                         withFrameNanos { }
@@ -511,13 +524,15 @@ fun BennysTvApp(container: AppContainer) {
                             },
                             onAutoExpandOnLeft = {
                                 val now = System.currentTimeMillis()
-                                val intentionalLeft = now - lastLeftPressMs < 350L
-                                val pastCooldown = now - lastDrawerCloseMs > 450L
-                                if (!isNavDrawerOpen && intentionalLeft && pastCooldown) {
+                                val screenReady = now - screenEnteredAtMs > 320L
+                                val pastCooldown = now - lastDrawerCloseMs > 380L
+                                val intentionalLeft = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                                if (!isNavDrawerOpen && screenReady && pastCooldown && intentionalLeft) {
                                     isNavDrawerOpen = true
                                 }
                             },
                             onExitRight = {
+                                lastDirKeyCode = -1
                                 runCatching { screenEntryFocus.requestFocus() }
                             },
                             onResume = { openCurrentPlayer?.invoke() },
@@ -634,39 +649,39 @@ fun BennysTvApp(container: AppContainer) {
                     }
                 }
 
-                // Slide-over expanded ScoreBox drawer (auto-opens on intentional Left focus, closes cleanly on Right/Back)
-                if (isNavDrawerOpen) {
-                    val closeDrawer: () -> Unit = {
-                        lastDrawerCloseMs = System.currentTimeMillis()
-                        isNavDrawerOpen = false
-                        drawerReturnTick++
-                    }
-                    BackHandler { closeDrawer() }
-                    TvScoreBoxExpandedDrawer(
-                        active = activeDestination,
-                        resumeChannelName = playbackState.currentChannel?.name,
-                        favoriteTeams = favoriteTeamsList,
-                        followedLeagues = followedLeagues,
-                        totalChannelsCount = allChannels.size,
-                        onClose = closeDrawer,
-                        onResume = { closeDrawer(); openCurrentPlayer?.invoke() },
-                        onSelect = { dest -> closeDrawer(); goToDest(dest) },
-                        onOpenTeam = { team ->
-                            val hit = scoresState.games.firstOrNull { g ->
-                                g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
-                            }
-                            if (hit != null) {
-                                statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
-                                statsGame = hit
-                            } else {
-                                val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
-                                if (lg != null) activeDestination = TvDestination.LeagueView(lg)
-                                else activeDestination = TvDestination.AllLeagues
-                            }
-                        },
-                        onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) }
-                    )
+                // Animated slide-over ScoreBox drawer (auto-opens reliably on Left D-pad press, closes smoothly on Right/Back)
+                val closeDrawer: () -> Unit = {
+                    lastDirKeyCode = -1
+                    lastDrawerCloseMs = System.currentTimeMillis()
+                    isNavDrawerOpen = false
+                    drawerReturnTick++
                 }
+                BackHandler(enabled = isNavDrawerOpen) { closeDrawer() }
+                TvScoreBoxExpandedDrawerOverlay(
+                    visible = isNavDrawerOpen,
+                    active = activeDestination,
+                    resumeChannelName = playbackState.currentChannel?.name,
+                    favoriteTeams = favoriteTeamsList,
+                    followedLeagues = followedLeagues,
+                    totalChannelsCount = allChannels.size,
+                    onClose = closeDrawer,
+                    onResume = { closeDrawer(); openCurrentPlayer?.invoke() },
+                    onSelect = { dest -> closeDrawer(); goToDest(dest) },
+                    onOpenTeam = { team ->
+                        val hit = scoresState.games.firstOrNull { g ->
+                            g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
+                        }
+                        if (hit != null) {
+                            statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
+                            statsGame = hit
+                        } else {
+                            val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
+                            if (lg != null) activeDestination = TvDestination.LeagueView(lg)
+                            else activeDestination = TvDestination.AllLeagues
+                        }
+                    },
+                    onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) }
+                )
 
                 // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV
                 tvToastMessage?.let { toast ->
