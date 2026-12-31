@@ -90,6 +90,11 @@ fun BennysTvApp(container: AppContainer) {
     val screenEntryFocus = remember { FocusRequester() }
     val contentFocusMemory = remember { FocusRequester() }
     var drawerOriginDestination by remember { mutableStateOf<TvDestination?>(null) }
+    // Matchup is a distinct surface; its rail must share the same drawer owner.
+    val eventContentFocus = remember { FocusRequester() }
+    var eventDrawerReturnTick by remember { mutableStateOf(0) }
+    var eventDrawerOriginGameId by remember { mutableStateOf<String?>(null) }
+    var eventRailDirection by remember { mutableStateOf(-1) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
@@ -279,17 +284,55 @@ fun BennysTvApp(container: AppContainer) {
             val hubFollowedLeagues = remember(leagueOrderList, hiddenLeaguesSet) {
                 leagueOrderList.filter { it !in hiddenLeaguesSet && it != com.apexsports.app.domain.model.League.SOCCER_ALL && it != com.apexsports.app.domain.model.League.ALL }
             }
-            Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(TvTokens.Background)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                            // Preserve the focused event control before focus enters the rail.
+                            runCatching { eventContentFocus.saveFocusedChild() }
+                            eventRailDirection = android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                        } else if (ev.type == KeyEventType.KeyDown) {
+                            eventRailDirection = ev.key.nativeKeyCode
+                        }
+                        false
+                    }
+            ) {
+                LaunchedEffect(eventDrawerReturnTick) {
+                    if (eventDrawerReturnTick > 0 && !isNavDrawerOpen && selectedGame?.id == eventDrawerOriginGameId) {
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
+                            runCatching { eventContentFocus.requestFocus() }
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxSize()) {
                 TvScoreBoxSlimRail(
                     active = TvDestination.Home,
                     hasResume = playbackState.currentChannel != null,
                     favoriteTeams = favoriteTeamsList,
                     followedLeagues = hubFollowedLeagues,
                     onOpenDrawer = {
-                        selectedGame = null
-                        isNavDrawerOpen = true
+                        if (!isNavDrawerOpen) {
+                            eventDrawerOriginGameId = game.id
+                            runCatching { eventContentFocus.saveFocusedChild() }
+                            isNavDrawerOpen = true
+                        }
                     },
-                    onAutoExpandOnLeft = {},
+                    onAutoExpandOnLeft = {
+                        if (!isNavDrawerOpen && eventRailDirection == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                            eventDrawerOriginGameId = game.id
+                            isNavDrawerOpen = true
+                        }
+                    },
+                    onExitRight = {
+                        eventRailDirection = -1
+                        if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
+                            runCatching { eventContentFocus.requestFocus() }
+                        }
+                    },
                     onResume = {
                         selectedGame = null
                         openCurrentPlayer?.invoke()
@@ -306,7 +349,7 @@ fun BennysTvApp(container: AppContainer) {
                         }
                     }
                 )
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxSize().focusRequester(eventContentFocus).focusGroup()) {
                     TvGameHubScreen(
                         game = game,
                         matchedChannels = matches,
@@ -349,9 +392,51 @@ fun BennysTvApp(container: AppContainer) {
                             selectedNetworkId = netId
                             activeDestination = TvDestination.Networks
                         },
-                        onBack = { selectedGame = null }
+                        onBack = { selectedGame = null },
+                        initialFocusRequester = eventContentFocus
                     )
                 }
+                }
+                val closeEventDrawer: () -> Unit = {
+                    eventRailDirection = -1
+                    lastDrawerCloseMs = System.currentTimeMillis()
+                    isNavDrawerOpen = false
+                    eventDrawerReturnTick++
+                }
+                BackHandler(enabled = isNavDrawerOpen) { closeEventDrawer() }
+                TvScoreBoxExpandedDrawerOverlay(
+                    visible = isNavDrawerOpen,
+                    active = activeDestination,
+                    resumeChannelName = playbackState.currentChannel?.name,
+                    favoriteTeams = favoriteTeamsList,
+                    followedLeagues = hubFollowedLeagues,
+                    totalChannelsCount = allChannels.size,
+                    onClose = closeEventDrawer,
+                    onResume = { closeEventDrawer(); selectedGame = null; openCurrentPlayer?.invoke() },
+                    onSelect = { dest ->
+                        closeEventDrawer()
+                        selectedGame = null
+                        if (dest == TvDestination.Multiview) {
+                            multiviewPrimaryChannel = playbackState.currentChannel
+                            multiviewSecondaryChannel = null
+                            container.playbackManager.stop()
+                            isMultiviewOpen = true
+                        } else {
+                            activeDestination = dest
+                        }
+                    },
+                    onOpenTeam = { team ->
+                        closeEventDrawer()
+                        selectedGame = null
+                        val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
+                        activeDestination = if (lg != null) TvDestination.LeagueView(lg) else TvDestination.AllLeagues
+                    },
+                    onOpenLeague = { lg ->
+                        closeEventDrawer()
+                        selectedGame = null
+                        activeDestination = TvDestination.LeagueView(lg)
+                    }
+                )
             }
         }
 
