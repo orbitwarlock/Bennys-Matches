@@ -71,10 +71,16 @@ fun BennysTvApp(container: AppContainer) {
     var statsGame by remember { mutableStateOf<Game?>(null) }
     var statsFocusAway by remember { mutableStateOf(true) }
     var selectedNetworkId by remember { mutableStateOf<String?>(null) }
+    var isNavDrawerOpen by remember { mutableStateOf(false) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var dismissedOnboarding by remember { mutableStateOf(false) }
+    val favoriteTeamsList by container.settingsRepository.favoriteTeams.collectAsStateWithLifecycle(emptyList())
+    val hiddenLeaguesSet by container.settingsRepository.hiddenLeagues.collectAsStateWithLifecycle(emptySet())
+    val leagueOrderList by container.settingsRepository.leagueOrder.collectAsStateWithLifecycle(
+        com.apexsports.app.domain.model.League.concreteLeagues
+    )
 
     val savedMultiviewLayout by container.settingsRepository.multiviewLayout.collectAsStateWithLifecycle(
         initialValue = MultiviewLayout.AUTO
@@ -258,50 +264,79 @@ fun BennysTvApp(container: AppContainer) {
             val hide = (game.isFinal && spoilers.hideCompletedScores) ||
                 (game.isLive && spoilers.hideAllLiveScores) ||
                 (game.isLive && isFav && spoilers.hideFavoriteLiveScores)
-            TvGameHubScreen(
-                game = game,
-                matchedChannels = matches,
-                favoriteTeamKeys = scoresState.favoriteTeamKeys,
-                hideScores = hide,
-                container = container,
-                onToggleFavoriteTeam = scoresVm::toggleFavoriteTeam,
-                onTogglePinChannel = { broadcast, chId, pinned ->
-                    if (pinned) scoresVm.unpinBroadcastChannel(broadcast)
-                    else scoresVm.pinBroadcastChannel(broadcast, chId)
-                },
-                onWatchChannel = { ch, q, label ->
-                    selectedGame = null
-                    openPlayer(ch, q, label, false)
-                },
-                onWatchReplay = { ch, q, label ->
-                    selectedGame = null
-                    openPlayer(ch, q, label, true)
-                },
-                onOpenMultiview = { primary, q ->
-                    container.playbackManager.stop()
-                    multiviewPrimaryChannel = primary
-                    multiviewSecondaryChannel = null
-                    multiviewSecondaryBackups = q
-                    selectedGame = null
-                    isPlayerOpen = false
-                    isMultiviewOpen = true
-                },
-                onBrowseAllChannels = {
-                    selectedGame = null
-                    activeDestination = TvDestination.LiveTv
-                },
-                onOpenTeamStats = { g, isAway ->
-                    selectedGame = null
-                    statsFocusAway = isAway
-                    statsGame = g
-                },
-                onOpenNetwork = { netId ->
-                    selectedGame = null
-                    selectedNetworkId = netId
-                    activeDestination = TvDestination.Networks
-                },
-                onBack = { selectedGame = null }
-            )
+            Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
+                TvScoreBoxSlimRail(
+                    active = TvDestination.Home,
+                    hasResume = playbackState.currentChannel != null,
+                    favoriteTeams = favoriteTeamsList,
+                    followedLeagues = leagueOrderList.filter { it !in hiddenLeaguesSet && it != com.apexsports.app.domain.model.League.SOCCER_ALL && it != com.apexsports.app.domain.model.League.ALL },
+                    onOpenDrawer = {
+                        selectedGame = null
+                        isNavDrawerOpen = true
+                    },
+                    onResume = {
+                        selectedGame = null
+                        openCurrentPlayer?.invoke()
+                    },
+                    onSelect = { dest ->
+                        selectedGame = null
+                        if (dest == TvDestination.Multiview) {
+                            multiviewPrimaryChannel = playbackState.currentChannel
+                            multiviewSecondaryChannel = null
+                            container.playbackManager.stop()
+                            isMultiviewOpen = true
+                        } else {
+                            activeDestination = dest
+                        }
+                    }
+                )
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    TvGameHubScreen(
+                        game = game,
+                        matchedChannels = matches,
+                        favoriteTeamKeys = scoresState.favoriteTeamKeys,
+                        hideScores = hide,
+                        container = container,
+                        onToggleFavoriteTeam = scoresVm::toggleFavoriteTeam,
+                        onTogglePinChannel = { broadcast, chId, pinned ->
+                            if (pinned) scoresVm.unpinBroadcastChannel(broadcast)
+                            else scoresVm.pinBroadcastChannel(broadcast, chId)
+                        },
+                        onWatchChannel = { ch, q, label ->
+                            selectedGame = null
+                            openPlayer(ch, q, label, false)
+                        },
+                        onWatchReplay = { ch, q, label ->
+                            selectedGame = null
+                            openPlayer(ch, q, label, true)
+                        },
+                        onOpenMultiview = { primary, q ->
+                            container.playbackManager.stop()
+                            multiviewPrimaryChannel = primary
+                            multiviewSecondaryChannel = null
+                            multiviewSecondaryBackups = q
+                            selectedGame = null
+                            isPlayerOpen = false
+                            isMultiviewOpen = true
+                        },
+                        onBrowseAllChannels = {
+                            selectedGame = null
+                            activeDestination = TvDestination.LiveTv
+                        },
+                        onOpenTeamStats = { g, isAway ->
+                            selectedGame = null
+                            statsFocusAway = isAway
+                            statsGame = g
+                        },
+                        onOpenNetwork = { netId ->
+                            selectedGame = null
+                            selectedNetworkId = netId
+                            activeDestination = TvDestination.Networks
+                        },
+                        onBack = { selectedGame = null }
+                    )
+                }
+            }
         }
 
         statsGame != null -> {
@@ -412,79 +447,166 @@ fun BennysTvApp(container: AppContainer) {
                 }
             }
 
+            val followedLeagues = remember(leagueOrderList, hiddenLeaguesSet) {
+                leagueOrderList.filter { it !in hiddenLeaguesSet && it != com.apexsports.app.domain.model.League.SOCCER_ALL && it != com.apexsports.app.domain.model.League.ALL }
+            }
+
+            val openFavTeamFromRail: (com.apexsports.app.domain.model.FavoriteTeam) -> Unit = { team ->
+                selectedGame = null
+                val hit = scoresState.games.firstOrNull { g ->
+                    g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
+                }
+                if (hit != null) {
+                    statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
+                    statsGame = hit
+                } else {
+                    val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
+                    activeDestination = if (lg != null) TvDestination.LeagueView(lg) else TvDestination.AllLeagues
+                }
+            }
+
             Box(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
-                when {
-                    showOnboarding -> TvQrOnboardingScreen(
-                        setupUrl = tvWebServer.setupUrl,
-                        onAddManually = {
-                            dismissedOnboarding = true
-                            activeDestination = TvDestination.Settings
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // Persistent ScoreBox slim left icon+logo rail across ALL non-player screens!
+                    if (!showOnboarding) {
+                        TvScoreBoxSlimRail(
+                            active = activeDestination,
+                            hasResume = playbackState.currentChannel != null,
+                            favoriteTeams = favoriteTeamsList,
+                            followedLeagues = followedLeagues,
+                            onOpenDrawer = { isNavDrawerOpen = true },
+                            onResume = { openCurrentPlayer?.invoke() },
+                            onSelect = goToDest,
+                            onOpenTeam = openFavTeamFromRail,
+                            onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) }
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        when {
+                            showOnboarding -> TvQrOnboardingScreen(
+                                setupUrl = tvWebServer.setupUrl,
+                                onAddManually = {
+                                    dismissedOnboarding = true
+                                    activeDestination = TvDestination.Settings
+                                },
+                                onSkip = { dismissedOnboarding = true }
+                            )
+
+                            activeDestination == TvDestination.AllLeagues -> TvGamesScheduleScreen(
+                                scoresViewModel = scoresVm,
+                                onOpenGame = { selectedGame = it },
+                                onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) },
+                                onBack = { activeDestination = TvDestination.Home }
+                            )
+
+                            activeDestination is TvDestination.LeagueView -> TvLeaguePageScreen(
+                                league = (activeDestination as TvDestination.LeagueView).league,
+                                games = scoresState.games,
+                                favoriteTeamKeys = scoresState.favoriteTeamKeys,
+                                onRefresh = { scoresVm.refresh(showPullIndicator = true) },
+                                onOpenGame = { selectedGame = it },
+                                onBack = { activeDestination = TvDestination.Home }
+                            )
+
+                            activeDestination == TvDestination.LiveTv -> TvLiveTvScreen(
+                                viewModel = channelsVm,
+                                database = container.database,
+                                onOpenSearch = { activeDestination = TvDestination.Search },
+                                onOpenNetworks = { netId ->
+                                    selectedNetworkId = netId
+                                    activeDestination = TvDestination.Networks
+                                },
+                                onManageChannels = { activeDestination = TvDestination.Settings },
+                                onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                                onBack = { activeDestination = TvDestination.Home }
+                            )
+
+                            activeDestination == TvDestination.Networks -> TvNetworksScreen(
+                                allChannels = allChannels,
+                                games = scoresState.games,
+                                database = container.database,
+                                initialNetworkId = selectedNetworkId,
+                                onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                                onRefreshGames = { scoresVm.refresh(showPullIndicator = true) },
+                                onBack = { activeDestination = TvDestination.Home }
+                            )
+
+                            activeDestination == TvDestination.Search -> TvSearchScreen(
+                                games = scoresState.games,
+                                allChannels = allChannels,
+                                cachedReplays = container.replayRepository.getCachedReplays(),
+                                onOpenGame = { selectedGame = it },
+                                onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                                onOpenNetwork = { netId ->
+                                    selectedNetworkId = netId
+                                    activeDestination = TvDestination.Networks
+                                },
+                                onBack = { activeDestination = TvDestination.Home }
+                            )
+
+                            activeDestination == TvDestination.Settings -> TvSettingsScreen(
+                                container = container,
+                                tvWebServer = tvWebServer,
+                                lastWebEvent = lastWebEvent,
+                                onOpenLiveTv = { activeDestination = TvDestination.LiveTv },
+                                onOpenPlayer = openCurrentPlayer,
+                                onBack = { activeDestination = TvDestination.Home }
+                            )
+
+                            else -> TvHomeScreen(
+                                destination = activeDestination,
+                                scoresViewModel = scoresVm,
+                                container = container,
+                                activeChannelName = playbackState.currentChannel?.name,
+                                spoilersHidden = globalSpoilersHidden,
+                                recentChannels = recentTvChannels,
+                                onSelectDestination = goToDest,
+                                onOpenNowPlaying = openCurrentPlayer,
+                                onToggleSpoilers = toggleSpoilersGlobal,
+                                onOpenGame = { selectedGame = it },
+                                onOpenTeamStats = { g, isAway ->
+                                    statsFocusAway = isAway
+                                    statsGame = g
+                                },
+                                onOpenNetwork = { netId ->
+                                    selectedNetworkId = netId
+                                    activeDestination = TvDestination.Networks
+                                },
+                                onWatchBestGame = watchBestForGame,
+                                onOpenMultiviewGame = openMultiviewForGame,
+                                onWatchChannel = openPlayer
+                            )
+                        }
+                    }
+                }
+
+                // Slide-over expanded ScoreBox drawer (Video 1: 00:01 – 00:02)
+                if (isNavDrawerOpen) {
+                    BackHandler { isNavDrawerOpen = false }
+                    TvScoreBoxExpandedDrawer(
+                        active = activeDestination,
+                        resumeChannelName = playbackState.currentChannel?.name,
+                        favoriteTeams = favoriteTeamsList,
+                        followedLeagues = followedLeagues,
+                        totalChannelsCount = allChannels.size,
+                        onClose = { isNavDrawerOpen = false },
+                        onResume = { openCurrentPlayer?.invoke() },
+                        onSelect = goToDest,
+                        onOpenTeam = { team ->
+                            val hit = scoresState.games.firstOrNull { g ->
+                                g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
+                            }
+                            if (hit != null) {
+                                statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
+                                statsGame = hit
+                            } else {
+                                val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
+                                if (lg != null) activeDestination = TvDestination.LeagueView(lg)
+                                else activeDestination = TvDestination.AllLeagues
+                            }
                         },
-                        onSkip = { dismissedOnboarding = true }
-                    )
-
-                    activeDestination == TvDestination.LiveTv -> TvLiveTvScreen(
-                        viewModel = channelsVm,
-                        database = container.database,
-                        onOpenSearch = { activeDestination = TvDestination.Search },
-                        onOpenNetworks = { netId ->
-                            selectedNetworkId = netId
-                            activeDestination = TvDestination.Networks
-                        },
-                        onManageChannels = { activeDestination = TvDestination.Settings },
-                        onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
-                        onBack = { activeDestination = TvDestination.Home }
-                    )
-
-                    activeDestination == TvDestination.Networks -> TvNetworksScreen(
-                        allChannels = allChannels,
-                        games = scoresState.games,
-                        database = container.database,
-                        initialNetworkId = selectedNetworkId,
-                        onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
-                        onRefreshGames = { scoresVm.refresh(showPullIndicator = true) },
-                        onBack = { activeDestination = TvDestination.Home }
-                    )
-
-                    activeDestination == TvDestination.Search -> TvSearchScreen(
-                        games = scoresState.games,
-                        allChannels = allChannels,
-                        cachedReplays = container.replayRepository.getCachedReplays(),
-                        onOpenGame = { selectedGame = it },
-                        onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
-                        onOpenNetwork = { netId ->
-                            selectedNetworkId = netId
-                            activeDestination = TvDestination.Networks
-                        },
-                        onBack = { activeDestination = TvDestination.Home }
-                    )
-
-                    activeDestination == TvDestination.Settings -> TvSettingsScreen(
-                        container = container,
-                        tvWebServer = tvWebServer,
-                        lastWebEvent = lastWebEvent,
-                        onOpenLiveTv = { activeDestination = TvDestination.LiveTv },
-                        onOpenPlayer = openCurrentPlayer,
-                        onBack = { activeDestination = TvDestination.Home }
-                    )
-
-                    else -> TvHomeScreen(
-                        destination = activeDestination,
-                        scoresViewModel = scoresVm,
-                        container = container,
-                        activeChannelName = playbackState.currentChannel?.name,
-                        spoilersHidden = globalSpoilersHidden,
-                        onSelectDestination = goToDest,
-                        onOpenNowPlaying = openCurrentPlayer,
-                        onToggleSpoilers = toggleSpoilersGlobal,
-                        onOpenGame = { selectedGame = it },
-                        onOpenTeamStats = { g, isAway ->
-                            statsFocusAway = isAway
-                            statsGame = g
-                        },
-                        onWatchBestGame = watchBestForGame,
-                        onOpenMultiviewGame = openMultiviewForGame,
-                        onWatchChannel = openPlayer
+                        onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) }
                     )
                 }
 

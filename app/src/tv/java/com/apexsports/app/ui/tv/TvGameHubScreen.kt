@@ -1,5 +1,7 @@
 package com.apexsports.app.ui.tv
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,12 +19,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
@@ -41,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,20 +72,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * Exact Stitch spec implementation for `Matchup` (`benny_s_matches_matchup/code.html`):
- * - 12-col split:
- *   - Left 4 cols: Vertical diagonal team-split column (`172deg`) with `‹ Home` pill, Away team
- *     (`City · Stats ›`, name, Follow star, big logo/code, giant score), center `● LEAGUE · clock` pill,
- *     Home team (logo/code, giant score, `City · Stats ›`, name, venue, Follow star).
- *   - Right 8 cols (`#11131B`): Header (`On <broadcasts>   N matched`, `Refresh games`, clock),
- *     `All channels` dropdown pill + `Scan quality` pill (runs StreamHealthProber!),
- *     6-col Market Filter Tiles (`Watch now`, Home market, Away market, National networks, By name),
- *     Reason line + `<Network> page →`, and two-line EPG channel rows with `4K · 60 FPS ✓` mono badges.
+ * Exact ScoreBoxTV Matchup / "Watch it again" / "Where to watch" split screen matching Video 2:
+ * - Left (~34%): Vivid vertical diagonal team-color split with records, names, crests, scores & center league badge
+ * - Right (~66%): Header + counts, filters + Scan quality, Purple "Watch again"/"Watch now" tile +
+ *   market/network tiles, dynamic list swapping cleanly as you focus between Watch again & network tiles,
+ *   plus "Watch the highlights" (YouTube) and "Watch from the start" (Catch-up ✓) cards!
  */
 @Composable
 fun TvGameHubScreen(
@@ -93,22 +101,26 @@ fun TvGameHubScreen(
     onBrowseAllChannels: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val watchFocus = remember { FocusRequester() }
+    val primaryFocus = remember { FocusRequester() }
     var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_MATCH_CLOCK_FMT))
+        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_M_CLOCK_FMT))
     }
     var replays by remember(game.compositeKey) { mutableStateOf<List<ReplayCandidate>>(emptyList()) }
+    var findingReplays by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
+    var catchupOnly by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
     var healthChecking by remember { mutableStateOf(false) }
     val healthResults = remember(game.compositeKey) { mutableStateMapOf<String, StreamProbeStatus>() }
     val epgNowMap = remember(game.compositeKey) { mutableStateMapOf<String, EpgProgram>() }
-    var selectedBucketId by remember(game.compositeKey) { mutableStateOf<String?>(null) }
+    // null = primary "Watch again" / "Watch now" tile; non-null = specific network bucket ID
+    var activeTileId by remember(game.compositeKey) { mutableStateOf<String?>(null) }
 
     val buckets = remember(game.compositeKey, matchedChannels) {
         TvNetworkCatalog.buildMarketBuckets(game, matchedChannels)
     }
-    val activeBucket = remember(buckets, selectedBucketId) {
-        if (selectedBucketId == null) null else buckets.firstOrNull { it.id == selectedBucketId }
+    val activeBucket = remember(buckets, activeTileId) {
+        activeTileId?.let { id -> buckets.firstOrNull { it.id == id } }
     }
     val displayedMatches = activeBucket?.matches ?: matchedChannels
 
@@ -117,24 +129,31 @@ fun TvGameHubScreen(
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_MATCH_CLOCK_FMT)
+            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(SB_M_CLOCK_FMT)
         }
     }
 
     LaunchedEffect(game.compositeKey, matchedChannels) {
-        runCatching { watchFocus.requestFocus() }
+        runCatching { primaryFocus.requestFocus() }
         if (game.isFinal) {
+            findingReplays = true
             replays = runCatching { container.replayRepository.findReplaysForGame(game) }.getOrDefault(emptyList())
+            findingReplays = false
         }
         val tvgIds = matchedChannels.mapNotNull { it.channel.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }.toSet()
         if (tvgIds.isNotEmpty()) {
             val found = withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
-                runCatching { container.database.getProgramsForTvgIds(tvgIds, now - 3 * 3600_000L, now + 3600_000L) }.getOrDefault(emptyList())
+                runCatching {
+                    container.database.getProgramsForTvgIds(tvgIds, now - 6 * 3600_000L, now + 3600_000L)
+                }.getOrDefault(emptyList())
             }
             val now = System.currentTimeMillis()
-            found.filter { it.startEpochMillis <= now && it.endEpochMillis >= now }
-                .forEach { p -> epgNowMap[p.channelTvgId.lowercase()] = p }
+            found.forEach { p ->
+                val key = p.channelTvgId.lowercase()
+                if (p.startEpochMillis <= now && p.endEpochMillis >= now) epgNowMap[key] = p
+                else if (key !in epgNowMap) epgNowMap[key] = p
+            }
         }
     }
 
@@ -155,170 +174,166 @@ fun TvGameHubScreen(
         }
     }
 
-    val awayColor = remember(game.awayTeam.colorHex) { darkenColor(parseHexColor(game.awayTeam.colorHex, Color(0xFF005A9C)), 0.88f) }
-    val homeColor = remember(game.homeTeam.colorHex) { darkenColor(parseHexColor(game.homeTeam.colorHex, Color(0xFF0C2340)), 0.82f) }
-    val awayFav = game.awayTeam.favoriteKey(game.league) in favoriteTeamKeys
-    val homeFav = game.homeTeam.favoriteKey(game.league) in favoriteTeamKeys
-    val awayCity = game.awayTeam.displayName.substringBeforeLast(" ", "").ifBlank { game.league.label }
-    val homeCity = game.homeTeam.displayName.substringBeforeLast(" ", "").ifBlank { game.league.label }
-    val awayShort = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName }
-    val homeShort = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName }
-
-    val primaryNetworkName = remember(game.broadcasts, matchedChannels) {
-        game.broadcasts.firstOrNull()
-            ?: matchedChannels.firstOrNull()?.matchedBroadcast
-            ?: "Network"
-    }
-    val primaryNetDef = remember(primaryNetworkName) { TvNetworkCatalog.inferNetworkForBroadcast(primaryNetworkName) }
-    val broadcastsHeadline = remember(game.broadcasts) {
-        when {
-            game.broadcasts.isEmpty() -> "Matched channels"
-            game.broadcasts.size <= 2 -> "On ${game.broadcasts.joinToString(", ")}"
-            else -> "On ${game.broadcasts.take(2).joinToString(", ")} and ${game.broadcasts.size - 2} more"
+    val openHighlightsYouTube: () -> Unit = {
+        runCatching {
+            val q = URLEncoder.encode("${game.awayTeam.displayName} vs ${game.homeTeam.displayName} highlights", "UTF-8")
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
         }
     }
 
+    val awayColor = remember(game.awayTeam.colorHex) {
+        vividTeamColor(parseHexColor(game.awayTeam.colorHex, Color(0xFF0E63BE)), Color(0xFF0E63BE))
+    }
+    val homeColor = remember(game.homeTeam.colorHex) {
+        vividTeamColor(parseHexColor(game.homeTeam.colorHex, Color(0xFFD91E26)), Color(0xFFD91E26))
+    }
+    val awayFav = game.awayTeam.favoriteKey(game.league) in favoriteTeamKeys
+    val homeFav = game.homeTeam.favoriteKey(game.league) in favoriteTeamKeys
+    val confirmedReplays = replays.count { it.isConfirmed }
+    val selectedNetDef = remember(activeBucket, game.broadcasts) {
+        val hint = activeBucket?.title ?: game.broadcasts.firstOrNull().orEmpty()
+        TvNetworkCatalog.inferNetworkForBroadcast(hint)
+    }
+
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
-        // LEFT 4 COLS: Vertical diagonal team-split matchup column
-        Box(modifier = Modifier.weight(4f).fillMaxHeight()) {
+        // LEFT ~34%: Vivid Vertical Diagonal Matchup Column (Video 2 exact!)
+        Box(modifier = Modifier.weight(3.5f).fillMaxHeight()) {
             TvDiagonalSplitBackground(
                 awayColor = awayColor,
                 homeColor = homeColor,
-                diagonalRatio = 0.045f,
+                diagonalRatio = 0.04f,
                 verticalSplit = true,
                 modifier = Modifier.matchParentSize()
             )
             Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Back Home pill
-                TvCornerPill("Home", Icons.Rounded.ChevronLeft, onClick = onBack)
-
-                // Away team block
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Top away team
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(game.awayTeam.record.orEmpty(), style = TabularTextStyles.record, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                        TvCornerPill("Home", Icons.Rounded.ChevronLeft, onClick = onBack)
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.tvFocusableClick(onClick = { onOpenTeamStats(game, true) })
                     ) {
-                        var af by remember { mutableStateOf(false) }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(if (af) 2.dp else 0.dp, if (af) TvTokens.FocusRing else Color.Transparent, RoundedCornerShape(12.dp))
-                                .tvFocusableClick(onClick = { onOpenTeamStats(game, true) }, onFocusedChange = { af = it })
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text("$awayCity · Stats ›", fontSize = 13.sp, color = TvTokens.OnSurface.copy(alpha = 0.88f))
+                        Text(
+                            text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = if (awayFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (awayFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(18.dp).tvFocusableClick(onClick = { onToggleFavoriteTeam(game.awayTeam.toFavoriteTeam(game.league)) })
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        TvSmallLogo(game.awayTeam.logoUrl, size = 66.dp, fallbackLabel = game.awayTeam.abbreviation)
+                        if (!game.isUpcoming) {
                             Text(
-                                text = awayShort,
-                                fontSize = 36.sp,
-                                lineHeight = 40.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = TvTokens.OnSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = if (hideScores) "••" else game.awayTeam.score,
+                                style = TabularTextStyles.scoreSheet,
+                                fontSize = 68.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                         }
-                        TvFollowPill(awayFav) { onToggleFavoriteTeam(game.awayTeam.toFavoriteTeam(game.league)) }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TvSmallLogo(game.awayTeam.logoUrl, size = 56.dp, fallbackLabel = game.awayTeam.abbreviation)
-                        Text(
-                            text = when {
-                                game.isUpcoming -> ""
-                                hideScores -> "••"
-                                else -> game.awayTeam.score
-                            },
-                            style = TabularTextStyles.scoreSheet,
-                            fontSize = 64.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TvTokens.OnSurface
-                        )
                     }
                 }
 
-                // Center clock pill
+                // Centered League Badge on the diagonal seam
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TvStatusScrimPill(
-                        text = when {
-                            game.isLive -> "${game.league.label} · ${game.shortDetail.ifBlank { "Live" }}"
-                            game.isFinal -> "${game.league.label} · Final"
-                            else -> "${game.league.label} · ${game.formattedLocalStartTime()}"
-                        },
-                        dotColor = if (game.isLive) TvTokens.Live else null,
-                        alpha = 0.90f
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xEE181B28))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        TvSmallLogo(game.league.cdnLogoUrl, size = 28.dp, fallbackLabel = game.league.label)
+                        Spacer(Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (game.isLive) TvLiveDot(size = 6.dp)
+                            Text(
+                                text = when {
+                                    game.isLive -> game.shortDetail.ifBlank { "Live" }
+                                    game.isFinal -> "Final"
+                                    else -> game.formattedLocalStartTime()
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
 
-                // Home team block
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Bottom home team
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        if (!game.isUpcoming) {
+                            Text(
+                                text = if (hideScores) "••" else game.homeTeam.score,
+                                style = TabularTextStyles.scoreSheet,
+                                fontSize = 68.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        } else Spacer(Modifier.width(1.dp))
+                        Text(game.homeTeam.record.orEmpty(), style = TabularTextStyles.record, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.85f))
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+                        modifier = Modifier.fillMaxWidth().tvFocusableClick(onClick = { onOpenTeamStats(game, false) }),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        TvSmallLogo(game.homeTeam.logoUrl, size = 56.dp, fallbackLabel = game.homeTeam.abbreviation)
-                        Text(
-                            text = when {
-                                game.isUpcoming -> ""
-                                hideScores -> "••"
-                                else -> game.homeTeam.score
-                            },
-                            style = TabularTextStyles.scoreSheet,
-                            fontSize = 64.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TvTokens.OnSurface
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        var hf by remember { mutableStateOf(false) }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(if (hf) 2.dp else 0.dp, if (hf) TvTokens.FocusRing else Color.Transparent, RoundedCornerShape(12.dp))
-                                .tvFocusableClick(onClick = { onOpenTeamStats(game, false) }, onFocusedChange = { hf = it })
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text("$homeCity · Stats ›", fontSize = 13.sp, color = TvTokens.OnSurface.copy(alpha = 0.88f))
-                            Text(
-                                text = homeShort,
-                                fontSize = 36.sp,
-                                lineHeight = 40.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = TvTokens.OnSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = if (homeFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = "Favorite",
+                                    tint = if (homeFav) Color(0xFFFF6B81) else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(18.dp).tvFocusableClick(onClick = { onToggleFavoriteTeam(game.homeTeam.toFavoriteTeam(game.league)) })
+                                )
+                            }
                             game.venue?.takeIf { it.isNotBlank() }?.let { v ->
-                                Text(v, fontSize = 13.sp, color = TvTokens.OnSurface.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(v, fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        TvFollowPill(homeFav) { onToggleFavoriteTeam(game.homeTeam.toFavoriteTeam(game.league)) }
+                        TvSmallLogo(game.homeTeam.logoUrl, size = 66.dp, fallbackLabel = game.homeTeam.abbreviation)
                     }
                 }
             }
         }
 
-        // RIGHT 8 COLS: Matched Channels, Market Buckets & Quality Scan
+        // RIGHT ~66%: "Watch it again" / "Where to watch" Panel (Video 2 exact!)
         Column(
             modifier = Modifier
-                .weight(8f)
+                .weight(6.5f)
                 .fillMaxHeight()
                 .background(TvTokens.Background)
-                .padding(horizontal = TvTokens.GutterXl, vertical = TvTokens.GutterLg),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header
             Row(
@@ -327,46 +342,48 @@ fun TvGameHubScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).padding(end = 12.dp),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f).padding(end = 10.dp)
                 ) {
                     Text(
-                        text = broadcastsHeadline,
-                        fontSize = 21.sp,
+                        text = if (game.isFinal) "Watch it again" else "Where to watch",
+                        fontSize = 23.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TvTokens.OnSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        color = TvTokens.OnSurface
                     )
+                    val countsLabel = buildString {
+                        append("${matchedChannels.size + replays.size} matched")
+                        if (game.isFinal) append(" · $confirmedReplays confirmed")
+                    }
                     Text(
-                        text = "${matchedChannels.size + replays.size} matched",
+                        text = if (findingReplays) "Finding channels…" else countsLabel,
                         style = TabularTextStyles.clock,
-                        fontSize = 13.sp,
-                        color = TvTokens.OnSurfaceVariant
+                        fontSize = 12.5.sp,
+                        color = TvTokens.OnSurfaceVariant,
+                        maxLines = 1
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (matchedChannels.isNotEmpty() && !game.isFinal) {
-                        TvCornerPill("Multiview") {
-                            onOpenMultiview(matchedChannels.first().channel, matchedChannels.map { it.channel })
-                        }
+                        TvCornerPill("Multiview") { onOpenMultiview(matchedChannels.first().channel, matchedChannels.map { it.channel }) }
                     }
                     TvStatusScrimPill(clockLabel, alpha = 1f)
                 }
             }
 
-            // Filter & Quality Scan row
+            // Filter Bar + Scan quality
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TvStitchFilterPill(
-                    label = if (selectedBucketId == null) "All channels (${matchedChannels.size})" else "Show all channels",
-                    selected = selectedBucketId == null
-                ) { selectedBucketId = null }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvStitchFilterPill("All (${matchedChannels.size})", activeTileId == null) { activeTileId = null }
+                    if (game.isFinal) {
+                        TvStitchFilterPill("Catch-up only", catchupOnly) { catchupOnly = !catchupOnly }
+                    }
+                }
                 TvCornerPill(
                     label = if (healthChecking) "Scanning…" else "Scan quality",
                     icon = Icons.Rounded.Speed,
@@ -375,137 +392,273 @@ fun TvGameHubScreen(
                 )
             }
 
-            // 6-col Market Filter Tiles (Watch now + Home/Away/National/By name)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Tile 1: Watch now
-                var wf by remember { mutableStateOf(false) }
-                val bestReplay = replays.firstOrNull()
-                val bestLive = displayedMatches.firstOrNull() ?: matchedChannels.firstOrNull()
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(74.dp)
-                        .clip(RoundedCornerShape(TvTokens.RadiusMd))
-                        .background(TvTokens.SurfaceContainerHigh)
-                        .border(if (wf) 2.dp else 1.dp, if (wf) TvTokens.FocusRing else TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusMd))
-                        .focusRequester(watchFocus)
-                        .tvFocusableClick(
-                            onClick = {
-                                when {
-                                    game.isFinal && bestReplay != null -> {
-                                        val q = replays.map { it.channel.copy(streamUrl = it.replayUrl, fallbackStreamUrl = null) }
-                                        onWatchReplay(q.first(), q, "Replay: ${game.displayMatchup}")
-                                    }
-                                    bestLive != null -> onWatchChannel(bestLive.channel, displayedMatches.map { it.channel }, game.displayMatchup)
-                                    else -> onBrowseAllChannels()
-                                }
-                            },
-                            onFocusedChange = { wf = it }
-                        )
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = TvTokens.Verified, modifier = Modifier.size(22.dp))
-                    Text(
-                        text = if (game.isFinal && bestReplay != null) "Watch replay" else if (bestLive != null) "Watch now" else "Live TV",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = TvTokens.OnSurface,
-                        maxLines = 1
-                    )
-                }
-
-                // Up to 5 Market Bucket Tiles
-                buckets.take(5).forEach { bucket ->
-                    val isSel = selectedBucketId == bucket.id
-                    var bf by remember { mutableStateOf(false) }
+            // Action Tile Row (Bright ScoreBox Purple primary tile + network/market tiles!)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(key = "tile_primary") {
+                    var focused by remember { mutableStateOf(false) }
+                    val isSelected = activeTileId == null
+                    val bestReplay = replays.firstOrNull()
+                    val bestLive = matchedChannels.firstOrNull()
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(74.dp)
-                            .clip(RoundedCornerShape(TvTokens.RadiusMd))
-                            .background(if (isSel) TvTokens.SecondaryContainer else TvTokens.SurfaceContainerHigh)
+                            .width(126.dp)
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                            .background(if (isSelected || focused) TvTokens.PrimaryContainer else TvTokens.SurfaceContainerHigh)
                             .border(
-                                if (bf) 2.dp else 1.dp,
-                                if (bf) TvTokens.FocusRing else if (isSel) TvTokens.Primary else TvTokens.OutlineVariant,
-                                RoundedCornerShape(TvTokens.RadiusMd)
+                                if (focused) 2.5.dp else 1.dp,
+                                if (focused) TvTokens.FocusRing else if (isSelected) TvTokens.Primary else TvTokens.OutlineVariant,
+                                RoundedCornerShape(TvTokens.RadiusLg)
+                            )
+                            .focusRequester(primaryFocus)
+                            .tvFocusableClick(
+                                onClick = {
+                                    activeTileId = null
+                                    when {
+                                        game.isFinal && bestReplay != null -> {
+                                            val q = replays.map { it.channel.copy(streamUrl = it.replayUrl, fallbackStreamUrl = null) }
+                                            onWatchReplay(q.first(), q, "Replay: ${game.displayMatchup}")
+                                        }
+                                        bestLive != null && !game.isFinal -> {
+                                            onWatchChannel(bestLive.channel, matchedChannels.map { it.channel }, game.displayMatchup)
+                                        }
+                                    }
+                                },
+                                onFocusedChange = {
+                                    focused = it
+                                    if (it) activeTileId = null
+                                }
+                            )
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircle,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Text(
+                            text = if (game.isFinal) "Watch again" else "Watch now",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                items(buckets, key = { "bkt_${it.id}" }) { bucket ->
+                    var focused by remember { mutableStateOf(false) }
+                    val isSelected = activeTileId == bucket.id
+                    Column(
+                        modifier = Modifier
+                            .width(142.dp)
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                            .background(if (isSelected) TvTokens.SecondaryContainer else TvTokens.SurfaceContainerHigh)
+                            .border(
+                                if (focused) 2.5.dp else 1.dp,
+                                if (focused) TvTokens.FocusRing else if (isSelected) TvTokens.Primary else TvTokens.OutlineVariant,
+                                RoundedCornerShape(TvTokens.RadiusLg)
                             )
                             .tvFocusableClick(
-                                onClick = { selectedBucketId = if (isSel) null else bucket.id },
-                                onFocusedChange = { bf = it }
+                                onClick = { activeTileId = bucket.id },
+                                onFocusedChange = {
+                                    focused = it
+                                    if (it) activeTileId = bucket.id
+                                }
                             )
-                            .padding(10.dp),
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = bucket.title,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TvTokens.OnSurface,
-                            maxLines = 1,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(bucket.subtitle, fontSize = 11.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1)
-                            Text("${bucket.matches.size}", fontFamily = TvTokens.MonoFamily, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                            Text(bucket.subtitle, fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
+                            Text("${bucket.matches.size}", fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
-                val pad = (5 - buckets.size.coerceAtMost(5)).coerceAtLeast(0)
-                repeat(pad) { Spacer(Modifier.weight(1f)) }
             }
 
-            // Reason & Network Page Jump Link
+            // Context bar: "N channel(s) have the whole game" + purple "Network page →" pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (game.broadcasts.isNotEmpty()) "● The league names $primaryNetworkName"
-                    else "● Matched automatically from your playlists",
+                    text = when {
+                        activeBucket != null -> "${activeBucket.matches.size} channel${if (activeBucket.matches.size == 1) "" else "s"} in ${activeBucket.title}"
+                        game.isFinal && replays.isNotEmpty() -> "${replays.size} catch-up archive${if (replays.size == 1) "" else "s"} ready"
+                        game.broadcasts.isNotEmpty() -> "The league lists ${game.broadcasts.first()}"
+                        else -> "Matched automatically from your playlists"
+                    },
                     fontSize = 13.sp,
-                    color = TvTokens.OnSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = TvTokens.OnSurfaceVariant
                 )
-                if (primaryNetDef != null) {
-                    TvStitchFilterPill("${primaryNetDef.name} page →", false) {
-                        onOpenNetwork(primaryNetDef.id)
-                    }
+                if (selectedNetDef != null) {
+                    TvCornerPill(
+                        label = "${selectedNetDef.name} page",
+                        icon = Icons.Rounded.ArrowForward,
+                        primary = true,
+                        onClick = { onOpenNetwork(selectedNetDef.id) }
+                    )
                 }
             }
 
-            // Two-line Matched Channel List (+ Replay Archives when Final)
+            // Option Cards List (swaps cleanly when focusing Watch again vs a network tile!)
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                if (game.isFinal && replays.isNotEmpty()) {
-                    itemsIndexed(replays, key = { i, r -> "mrep_${r.channel.id}_$i" }) { _, r ->
-                        TvStitchReplayRow(r) {
-                            val q = replays.map { it.channel.copy(streamUrl = it.replayUrl, fallbackStreamUrl = null) }
-                            val chosen = r.channel.copy(streamUrl = r.replayUrl, fallbackStreamUrl = null)
-                            onWatchReplay(chosen, q, "Replay: ${game.displayMatchup}")
+                if (game.isFinal && activeTileId == null) {
+                    // Video 2 Card 1: "Watch the highlights" (opens YouTube!)
+                    item(key = "sb_highlights") {
+                        var hf by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(if (hf) 2.5.dp else 1.dp, if (hf) TvTokens.FocusRing else TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg))
+                                .tvFocusableClick(onClick = openHighlightsYouTube, onFocusedChange = { hf = it })
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+                                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                Text("Highlights", fontSize = 10.sp, color = TvTokens.OnSurfaceVariant)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Watch the highlights", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("Opens in YouTube", fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant)
+                            }
+                            Icon(Icons.Rounded.ArrowForward, null, tint = TvTokens.OnSurfaceVariant, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    // Video 2 Card 2+: "Watch from the start" (real catch-up replays!)
+                    if (replays.isNotEmpty()) {
+                        itemsIndexed(replays, key = { i, r -> "sbrp_${r.channel.id}_$i" }) { idx, r ->
+                            var rf by remember { mutableStateOf(false) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                    .background(TvTokens.SurfaceContainer)
+                                    .border(if (rf) 2.5.dp else 1.dp, if (rf) TvTokens.FocusRing else TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg))
+                                    .tvFocusableClick(
+                                        onClick = {
+                                            val q = replays.map { it.channel.copy(streamUrl = it.replayUrl, fallbackStreamUrl = null) }
+                                            val chosen = r.channel.copy(streamUrl = r.replayUrl, fallbackStreamUrl = null)
+                                            onWatchReplay(chosen, q, "Replay: ${game.displayMatchup}")
+                                        },
+                                        onFocusedChange = { rf = it }
+                                    )
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(64.dp)) {
+                                        Icon(Icons.Rounded.History, null, tint = TvTokens.Primary, modifier = Modifier.size(28.dp))
+                                        Text(if (idx == 0) "Top pick" else "Replay", fontSize = 10.sp, color = TvTokens.Primary, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Watch from the start", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                        Text("${r.channel.name} · ${r.channel.playlistName}", fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(r.programTitle, fontSize = 12.5.sp, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Icon(Icons.Rounded.CheckCircle, null, tint = TvTokens.Primary, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = if (r.isConfirmed) "Catch-up" else "Est.",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TvTokens.Primary
+                                        )
+                                    }
+                                }
+                                game.venue?.takeIf { it.isNotBlank() }?.let { v ->
+                                    Text(
+                                        text = "${game.awayTeam.displayName} vs ${game.homeTeam.displayName} at $v.",
+                                        fontSize = 12.sp,
+                                        color = TvTokens.OnSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                if (displayedMatches.isNotEmpty()) {
-                    itemsIndexed(displayedMatches, key = { i, m -> "mch_${m.channel.id}_$i" }) { idx, m ->
+
+                val listToShow = if (game.isFinal && catchupOnly && activeTileId == null) emptyList() else displayedMatches
+                if (listToShow.isNotEmpty()) {
+                    itemsIndexed(listToShow, key = { i, m -> "sbm_${m.channel.id}_$i" }) { idx, m ->
                         val epg = m.channel.tvgId?.lowercase()?.let { epgNowMap[it] }
-                        TvStitchMatchChannelRow(
-                            match = m,
-                            isTopPick = idx == 0,
-                            epg = epg,
-                            health = healthResults[m.channel.id],
-                            onClick = { onWatchChannel(m.channel, displayedMatches.map { it.channel }, game.displayMatchup) }
-                        )
+                        val health = healthResults[m.channel.id]
+                        var cf by remember { mutableStateOf(false) }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(if (cf) 2.5.dp else 1.dp, if (cf) TvTokens.FocusRing else TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg))
+                                .tvFocusableClick(
+                                    onClick = { onWatchChannel(m.channel, listToShow.map { it.channel }, game.displayMatchup) },
+                                    onFocusedChange = { cf = it }
+                                )
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                TvSmallLogo(m.channel.logoUrl, size = 38.dp, fallbackLabel = m.channel.name)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(m.channel.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = buildString {
+                                            if (idx == 0) append("Top pick · ")
+                                            append(m.channel.playlistName.ifBlank { m.channel.groupTitle })
+                                        },
+                                        fontSize = 12.sp,
+                                        color = TvTokens.OnSurfaceVariant
+                                    )
+                                    Text(
+                                        text = epg?.title ?: m.matchReason ?: m.matchedBroadcast,
+                                        fontSize = 12.5.sp,
+                                        color = TvTokens.OnSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = when (health) {
+                                        is StreamProbeStatus.OnAir -> "${tvChannelQualityMono(m.channel.name)} ✓"
+                                        is StreamProbeStatus.NoSignal -> "Offline"
+                                        is StreamProbeStatus.Checking -> "Scanning…"
+                                        StreamProbeStatus.Unchecked, null -> tvChannelQualityMono(m.channel.name)
+                                    },
+                                    fontFamily = TvTokens.MonoFamily,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (health is StreamProbeStatus.NoSignal) TvTokens.Live else TvTokens.Verified
+                                )
+                            }
+                            epg?.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                                Text(desc, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
-                } else if (replays.isEmpty()) {
+                } else if (!game.isFinal && matchedChannels.isEmpty()) {
                     item {
                         Box(
                             modifier = Modifier
@@ -516,7 +669,7 @@ fun TvGameHubScreen(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("No matched channels yet. Try browsing Channels or syncing your playlist.", color = TvTokens.OnSurfaceVariant, fontSize = 14.sp)
+                            Text("No matched channels yet. Try browsing Channels or syncing your playlist.", color = TvTokens.OnSurfaceVariant)
                         }
                     }
                 }
@@ -525,138 +678,4 @@ fun TvGameHubScreen(
     }
 }
 
-@Composable
-private fun TvStitchMatchChannelRow(
-    match: ChannelMatch,
-    isTopPick: Boolean,
-    epg: EpgProgram?,
-    health: StreamProbeStatus?,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val progFraction = remember(epg) {
-        epg?.let { p ->
-            val dur = (p.endEpochMillis - p.startEpochMillis).coerceAtLeast(1L)
-            val elapsed = (System.currentTimeMillis() - p.startEpochMillis).coerceIn(0L, dur)
-            (elapsed.toFloat() / dur.toFloat()).coerceIn(0.05f, 1f)
-        } ?: 0.5f
-    }
-    val subLine = remember(isTopPick, match, epg) {
-        buildList {
-            if (isTopPick) add("Top pick")
-            if (match.channel.groupTitle.isNotBlank()) add(match.channel.groupTitle)
-            if (epg != null) {
-                add(epg.title)
-                val s = Instant.ofEpochMilli(epg.startEpochMillis).atZone(ZoneId.systemDefault()).format(TV_MATCH_CLOCK_FMT)
-                val e = Instant.ofEpochMilli(epg.endEpochMillis).atZone(ZoneId.systemDefault()).format(TV_MATCH_CLOCK_FMT)
-                add("$s – $e")
-            } else {
-                add(match.matchReason ?: match.matchedBroadcast)
-            }
-        }.joinToString(" · ")
-    }
-    val badgeText = when (health) {
-        is StreamProbeStatus.OnAir -> "${tvChannelQualityMono(match.channel.name)} ✓"
-        is StreamProbeStatus.NoSignal -> "Offline"
-        is StreamProbeStatus.Checking -> "Scanning…"
-        StreamProbeStatus.Unchecked, null -> tvChannelQualityMono(match.channel.name)
-    }
-    val badgeColor = when (health) {
-        is StreamProbeStatus.OnAir -> TvTokens.Verified
-        is StreamProbeStatus.NoSignal -> TvTokens.Live
-        is StreamProbeStatus.Checking -> TvTokens.Tertiary
-        StreamProbeStatus.Unchecked, null -> TvTokens.Verified
-    }
-    val callsign = remember(match.channel.name) {
-        match.channel.name.replace(Regex("[^A-Za-z0-9 ]"), " ").trim()
-            .split(Regex("\\s+")).filter { it.length >= 2 }.firstOrNull()?.take(4)?.uppercase() ?: "TV"
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(TvTokens.RadiusLg)
-            )
-            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .width(52.dp)
-                .height(34.dp)
-                .clip(RoundedCornerShape(TvTokens.RadiusSm))
-                .background(TvTokens.SurfaceContainerHighest),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(callsign, fontFamily = TvTokens.MonoFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1)
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(match.channel.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subLine, fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(TvTokens.RadiusFull))
-                    .background(TvTokens.SurfaceContainerHighest)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progFraction)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(TvTokens.RadiusFull))
-                        .background(if (isTopPick || focused) TvTokens.Primary else TvTokens.Outline)
-                )
-            }
-        }
-        Text(
-            text = badgeText,
-            fontFamily = TvTokens.MonoFamily,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = badgeColor
-        )
-    }
-}
-
-@Composable
-private fun TvStitchReplayRow(candidate: ReplayCandidate, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(TvTokens.RadiusLg))
-            .background(TvTokens.SurfaceContainer)
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant,
-                shape = RoundedCornerShape(TvTokens.RadiusLg)
-            )
-            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        TvSmallLogo(candidate.channel.logoUrl, size = 34.dp, fallbackLabel = candidate.channel.name)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(candidate.channel.name, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${candidate.channel.playlistName} · ${candidate.programTitle}", fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text(
-            text = if (candidate.isConfirmed) "REPLAY ✓" else "TIME-BASED",
-            fontFamily = TvTokens.MonoFamily,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (candidate.isConfirmed) TvTokens.Verified else TvTokens.Tertiary
-        )
-    }
-}
-
-private val TV_MATCH_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+private val SB_M_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")

@@ -1,8 +1,8 @@
 {
-  "versionCode": 28,
-  "versionName": "1.8.0",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.8.0.apk",
-  "sha256": "6a4d3d00da52ad982708e6510919e8971ce3d0d24a527659b69757d4c7727a76",
-  "releaseNotes": "v1.8.0 Broadcast UI Redesign (TV Only): Complete 11-screen 10-foot TV redesign matching the Benny's Matches Broadcast UI design system. Diagonal team-color hero with focus-morphing scoreboard, Matchup split view with Home/Away/National market buckets & Scan quality prober, new Networks Hub with followed networks & EPG preview, 3-column Channels guide, Replays Vault, Multiview Grid, Video Player with Quick Switch slide-over drawer, zero-trap on-screen Search keyboard, Team Stats, and split Settings. Zero blur shaders, tuned for Onn 4K TV boxes.",
+  "versionCode": 30,
+  "versionName": "1.9.1",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.1.apk",
+  "sha256": "ee88bf949c5eb327d988b54e07d76223cb4416fd03fd6e970d8ffcd0ce466630",
+  "releaseNotes": "v1.9.1 ScoreBox TV Redesign (TV Only): Full ScoreBoxTV-inspired layout across Home (pinned 3-mode morphing hero + vivid diagonal team clashes + Today/Recently watched/Followed networks/Finished shelves), persistent slim left icon+logo rail with slide-over drawer, Matchup 'Watch it again' split with purple tile + YouTube highlights + Catch-up cards, 3-pane Settings (Following/Providers/System w/ red Danger zone), 3-column Team Page & League Page (dual solid team-color vs rows), Games Schedule (date strip + sport rail), and redesigned Video Player with light score pill, white circular Pause, expanding right-side pills, red seek bar w/ blue tooltip, cyan 1080P/60 FPS, and slide-up Live games carousel.",
   "minAndroidSdk": 26
 }
