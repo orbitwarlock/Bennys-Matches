@@ -105,11 +105,12 @@ fun TvGameHubScreen(
     onOpenTeamStats: (Game, Boolean) -> Unit,
     onOpenNetwork: (String) -> Unit,
     onBrowseAllChannels: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialFocusRequester: FocusRequester = remember { FocusRequester() }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val primaryFocus = remember { FocusRequester() }
+    val primaryFocus = initialFocusRequester
     var clockLabel by remember {
         mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_M_CLOCK_FMT))
     }
@@ -143,8 +144,13 @@ fun TvGameHubScreen(
         }
     }
 
-    LaunchedEffect(game.compositeKey, matchedChannels) {
+    // Score/EPG and matched-channel updates must not steal remote focus while browsing.
+    LaunchedEffect(game.compositeKey) {
+        withFrameNanos { }
         runCatching { primaryFocus.requestFocus() }
+    }
+
+    LaunchedEffect(game.compositeKey, matchedChannels) {
         if (game.isFinal) {
             findingReplays = true
             replays = runCatching { container.replayRepository.findReplaysForGame(game) }.getOrDefault(emptyList())
