@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -317,7 +318,22 @@ fun TvScoreBoxExpandedDrawer(
     onOpenLeague: (League) -> Unit
 ) {
     val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
+    val drawerListState = rememberLazyListState()
+    // A LazyColumn may not have composed the selected entry yet; scroll it into
+    // view before requesting focus instead of silently losing the D-pad target.
+    val selectedNavIndex = when (active) {
+        TvDestination.Search -> 0
+        TvDestination.Home, TvDestination.LiveNow, TvDestination.Upcoming, TvDestination.MyTeams -> 1
+        TvDestination.AllLeagues, is TvDestination.LeagueView -> 2
+        TvDestination.Networks -> 3
+        TvDestination.LiveTv -> 4
+        TvDestination.Replays -> 5
+        TvDestination.Multiview -> 6
+        TvDestination.Settings -> 7
+        else -> 1
+    } + if (resumeChannelName.isNullOrBlank()) 0 else 1
+    LaunchedEffect(selectedNavIndex) {
+        drawerListState.scrollToItem(selectedNavIndex)
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialFocus.requestFocus() }
@@ -373,6 +389,7 @@ fun TvScoreBoxExpandedDrawer(
             Spacer(Modifier.height(10.dp))
 
             LazyColumn(
+                state = drawerListState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
