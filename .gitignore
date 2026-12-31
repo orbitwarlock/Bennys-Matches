@@ -1,0 +1,31 @@
+# Gradle & build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+out/
+captures/
+
+# Local machine config & signing keys
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pepk
+
+# Compiled packages
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Cached scratch files
+*.log
+*.hprof
