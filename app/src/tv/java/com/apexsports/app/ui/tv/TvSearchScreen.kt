@@ -78,6 +78,7 @@ fun TvSearchScreen(
     games: List<Game>,
     allChannels: List<IptvChannel>,
     cachedReplays: List<ReplayEventGroup>,
+    favoriteTeamKeys: Set<String> = emptySet(),
     initialFocusRequester: FocusRequester = remember { FocusRequester() },
     onOpenGame: (Game) -> Unit,
     onWatchChannel: (IptvChannel, List<IptvChannel>, String) -> Unit,
@@ -116,7 +117,7 @@ fun TvSearchScreen(
     }
 
     // Off-UI-thread debounced search so typing stays silky-smooth even with 30,000-50,000 IPTV channels!
-    LaunchedEffect(qLow, games, searchIndex, cachedReplays) {
+    LaunchedEffect(qLow, games, searchIndex, cachedReplays, favoriteTeamKeys) {
         if (qLow.isNotBlank()) delay(80L)
         val res = withContext(Dispatchers.Default) {
             TvSearchEngine.search(
@@ -124,7 +125,8 @@ fun TvSearchScreen(
                 games = games,
                 channelIndex = searchIndex,
                 networks = TvNetworkCatalog.ALL,
-                replays = cachedReplays
+                replays = cachedReplays,
+                favoriteTeamKeys = favoriteTeamKeys
             )
         }
         gameHits = res.games
@@ -514,10 +516,14 @@ internal object TvSearchEngine {
         games: List<Game>,
         channelIndex: List<IndexedSearchChannel>,
         networks: List<TvNetworkDef>,
-        replays: List<ReplayEventGroup>
+        replays: List<ReplayEventGroup>,
+        favoriteTeamKeys: Set<String> = emptySet()
     ): SearchResults {
         val g = if (queryLower.isBlank()) {
-            games.filter { it.isLive || it.isUpcoming }.take(8)
+            games.filter { it.isLive || it.isUpcoming }
+                .sortedWith(compareByDescending<Game> { it.isLive }
+                    .thenByDescending { it.hasFavoriteTeam(favoriteTeamKeys) })
+                .take(8)
         } else {
             games.asSequence().filter { item ->
                 item.displayMatchup.lowercase().contains(queryLower) ||
@@ -527,7 +533,11 @@ internal object TvSearchEngine {
                     item.homeTeam.abbreviation.lowercase().contains(queryLower) ||
                     item.league.label.lowercase().contains(queryLower) ||
                     item.broadcasts.any { it.lowercase().contains(queryLower) }
-            }.take(12).toList()
+            }.sortedWith(compareByDescending<Game> { it.displayMatchup.equals(queryLower, ignoreCase = true) }
+                .thenByDescending { it.isLive }
+                .thenByDescending { it.hasFavoriteTeam(favoriteTeamKeys) }
+                .thenByDescending { it.isUpcoming })
+                .take(12).toList()
         }
 
         val ch = if (queryLower.isBlank()) {

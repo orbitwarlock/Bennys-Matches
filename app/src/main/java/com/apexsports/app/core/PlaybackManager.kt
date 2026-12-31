@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -51,7 +52,9 @@ data class PlaybackUiState(
     val stallTimeoutSeconds: Int = 10,
     val backgroundPlayEnabled: Boolean = false,
     val isInBackgroundService: Boolean = false,
-    val triedChannelIds: Set<String> = emptySet()
+    val triedChannelIds: Set<String> = emptySet(),
+    val streamStartupMs: Long? = null,
+    val failoverAttempts: Int = 0
 ) {
     val currentIndexInQueue: Int
         get() = currentChannel?.let { cur -> queue.indexOfFirst { it.id == cur.id } } ?: -1
@@ -86,6 +89,7 @@ class PlaybackManager(
     private var watchdogJob: Job? = null
     private var bannerClearJob: Job? = null
     private var triedFallbackForCurrent = false
+    private var streamPreparedAtMs = 0L
     private var lastObservedPosition = -1L
     private var stagnantSeconds = 0
     private var healthySeconds = 0
@@ -228,7 +232,10 @@ class PlaybackManager(
             _state.update {
                 it.copy(
                     isBuffering = buffering,
-                    errorMessage = if (playbackState == Player.STATE_READY) null else it.errorMessage
+                    errorMessage = if (playbackState == Player.STATE_READY) null else it.errorMessage,
+                    streamStartupMs = if (playbackState == Player.STATE_READY && it.streamStartupMs == null && streamPreparedAtMs > 0L) {
+                        (SystemClock.elapsedRealtime() - streamPreparedAtMs).coerceAtLeast(0L)
+                    } else it.streamStartupMs
                 )
             }
             if (playbackState == Player.STATE_READY) {
@@ -312,6 +319,8 @@ class PlaybackManager(
                 usingFallbackFormat = false,
                 isBuffering = true,
                 errorMessage = null,
+                streamStartupMs = null,
+                failoverAttempts = if (resetTriedSet) 0 else currentState.failoverAttempts + 1,
                 triedChannelIds = triedIds
             )
         }
@@ -525,6 +534,7 @@ class PlaybackManager(
     }
 
     private fun prepareStream(url: String) {
+        streamPreparedAtMs = SystemClock.elapsedRealtime()
         requestAudioFocusAndNoisyReceiver()
         val player = getOrCreatePlayer()
         val mediaItem = buildMediaItem(url)
@@ -590,6 +600,8 @@ class PlaybackManager(
                     activeUrl = fallbackUrl,
                     usingFallbackFormat = true,
                     isBuffering = true,
+                    streamStartupMs = null,
+                    failoverAttempts = cur.failoverAttempts + 1,
                     errorMessage = null
                 )
             }
@@ -605,14 +617,18 @@ class PlaybackManager(
             val orderedCandidates = (1 until cur.queue.size).map { offset ->
                 cur.queue[(currentIdx + offset) % cur.queue.size]
             }
-            val nextChannel = orderedCandidates.firstOrNull { it.id !in cur.triedChannelIds }
+            val nextChannel = chooseReliableFailoverChannel(
+                orderedCandidates,
+                cur.triedChannelIds,
+                _channelHealthScores.value
+            )
             if (nextChannel != null) {
                 playChannel(
                     channel = nextChannel,
                     queue = cur.queue,
                     queueLabel = cur.queueLabel,
                     resetTriedSet = false,
-                    bannerMessage = "Frozen/offline â€” failing over to ${nextChannel.name}"
+                    bannerMessage = "Frozen/offline — failing over to ${nextChannel.name}"
                 )
                 return
             }
@@ -765,3 +781,26 @@ class PlaybackManager(
         }
     }
 }
+
+
+/**
+ * Auto-failover only: trust observed reliability before language, then preserve
+ * the channel-matcher queue order for equal scores. Manual switching is unchanged.
+ */
+internal fun chooseReliableFailoverChannel(
+    candidates: List<IptvChannel>,
+    triedIds: Set<String>,
+    healthScores: Map<String, Int>
+): IptvChannel? = candidates.asSequence()
+    .filterNot { it.id in triedIds }
+    .toList()
+    .sortedWith(
+        compareByDescending<IptvChannel> { healthScores[it.id] ?: 0 }
+            .thenByDescending {
+                when (it.language.lowercase()) {
+                    "en", "eng", "english" -> 2
+                    "es", "spa", "spanish" -> 1
+                    else -> 0
+                }
+            }
+    ).firstOrNull()

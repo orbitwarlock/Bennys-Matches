@@ -299,7 +299,13 @@ fun TvPlayerScreen(
                     bannerMessage = "Jumped ${if (deltaSec > 0) "+" else ""}${deltaSec}s"
                 )
             } else {
-                playbackManager.seekTo(clamped)
+                // No seekable timeline and no supported catch-up URL: don't silently
+                // issue a seek that the stream cannot honor.
+                seekToast = if (state.isReplay) {
+                    "Seeking unavailable for this replay source"
+                } else {
+                    "This live stream does not support seeking"
+                }
             }
         }
         pendingSeekMs = -1L
@@ -1155,6 +1161,8 @@ fun TvPlayerScreen(
                             item { TvInfoRow("Frame Rate", videoFormat?.frameRate?.takeIf { it > 0f }?.let { "${"%.1f".format(it)} fps" } ?: "—") }
                             item { TvInfoRow("Audio", aCodecBadge.ifBlank { "—" }) }
                             item { TvInfoRow("Bitrate", videoFormat?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "—") }
+                            item { TvInfoRow("Stream startup", state.streamStartupMs?.let { "${it} ms" } ?: "Measuring…") }
+                            item { TvInfoRow("Recovery attempts", state.failoverAttempts.toString()) }
                             item { TvInfoRow("Buffered", "${(bufferedMs - positionMs).coerceAtLeast(0L) / 1000L}s") }
                             item { TvInfoRow("Seekable", if (player.isCurrentMediaItemSeekable) "Yes" else "Timeshift URL") }
                         }

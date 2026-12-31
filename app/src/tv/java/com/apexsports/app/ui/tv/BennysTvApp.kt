@@ -701,6 +701,7 @@ fun BennysTvApp(container: AppContainer) {
                                 games = scoresState.games,
                                 allChannels = allChannels,
                                 cachedReplays = container.replayRepository.getCachedReplays(),
+                                favoriteTeamKeys = scoresState.favoriteTeamKeys,
                                 initialFocusRequester = screenEntryFocus,
                                 onOpenGame = { selectedGame = it },
                                 onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },

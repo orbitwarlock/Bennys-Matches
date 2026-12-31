@@ -1,6 +1,8 @@
 package com.apexsports.app.ui.tv
 
 import android.net.Uri
+import android.app.ActivityManager
+import android.content.Context
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -157,7 +159,11 @@ fun TvMultiviewScreen(
     }
     val channelIndex = sharedChannelIndex ?: fallbackIndex
 
-    val maxAllowed = maxProviderConnections ?: 4
+    // Respect provider limits and avoid decoder exhaustion on low-memory TV hardware.
+    val lowMemoryDevice = remember(context) {
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    }
+    val maxAllowed = minOf((maxProviderConnections ?: 4).coerceAtLeast(1), if (lowMemoryDevice) 2 else 4)
     val slotCap = if (mode == TvMultiLayoutMode.DUAL) 2 else 4
     val overLimit = slots.size > maxAllowed
 
@@ -185,7 +191,7 @@ fun TvMultiviewScreen(
                     ) {
                         TvCornerPill("Multiview", icon = null, onClick = onBack)
                         Text(
-                            text = "${slots.size} active stream${if (slots.size == 1) "" else "s"} · $maxAllowed max",
+                            text = "${slots.size} active stream${if (slots.size == 1) "" else "s"} · $maxAllowed max${if (lowMemoryDevice) " (device RAM)" else ""}",
                             style = TabularTextStyles.clock,
                             fontSize = 13.sp,
                             color = if (overLimit) TvTokens.Tertiary else TvTokens.OnSurfaceVariant
@@ -210,7 +216,7 @@ fun TvMultiviewScreen(
                             dotColor = TvTokens.Verified,
                             alpha = 1f
                         )
-                        if (slots.size < slotCap) {
+                        if (slots.size < minOf(slotCap, maxAllowed)) {
                             TvCornerPill("+ Add", primary = true) { pickerTargetSlot = -1 }
                         }
                     }
@@ -230,7 +236,11 @@ fun TvMultiviewScreen(
                                         context = context,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                         onSelectAudio = { activeAudioIndex = i },
-                                        onAddOrSwitch = { pickerTargetSlot = if (i < slots.size) i else -1 },
+                                        onAddOrSwitch = {
+                                            if (i < slots.size || slots.size < minOf(slotCap, maxAllowed)) {
+                                                pickerTargetSlot = if (i < slots.size) i else -1
+                                            }
+                                        },
                                         onExpand = {
                                             slots.getOrNull(i)?.let { s ->
                                                 onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
@@ -269,7 +279,11 @@ fun TvMultiviewScreen(
                                                 context = context,
                                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                                                 onSelectAudio = { activeAudioIndex = i },
-                                                onAddOrSwitch = { pickerTargetSlot = if (i < slots.size) i else -1 },
+                                                onAddOrSwitch = {
+                                            if (i < slots.size || slots.size < minOf(slotCap, maxAllowed)) {
+                                                pickerTargetSlot = if (i < slots.size) i else -1
+                                            }
+                                        },
                                                 onExpand = {
                                                     slots.getOrNull(i)?.let { s ->
                                                         onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
@@ -307,7 +321,11 @@ fun TvMultiviewScreen(
                                     context = context,
                                     modifier = Modifier.weight(0.66f).fillMaxHeight(),
                                     onSelectAudio = { activeAudioIndex = 0 },
-                                    onAddOrSwitch = { pickerTargetSlot = if (slots.isNotEmpty()) 0 else -1 },
+                                    onAddOrSwitch = {
+                                        if (slots.isNotEmpty() || slots.size < minOf(slotCap, maxAllowed)) {
+                                            pickerTargetSlot = if (slots.isNotEmpty()) 0 else -1
+                                        }
+                                    },
                                     onExpand = {
                                         slots.getOrNull(0)?.let { s ->
                                             onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
@@ -339,7 +357,11 @@ fun TvMultiviewScreen(
                                             context = context,
                                             modifier = Modifier.weight(1f).fillMaxWidth(),
                                             onSelectAudio = { activeAudioIndex = i },
-                                            onAddOrSwitch = { pickerTargetSlot = if (i < slots.size) i else -1 },
+                                            onAddOrSwitch = {
+                                            if (i < slots.size || slots.size < minOf(slotCap, maxAllowed)) {
+                                                pickerTargetSlot = if (i < slots.size) i else -1
+                                            }
+                                        },
                                             onExpand = {
                                                 slots.getOrNull(i)?.let { s ->
                                                     onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
@@ -390,7 +412,7 @@ fun TvMultiviewScreen(
                         val newSlot = TvMultiSlot(channel = ch, backupQueue = backups, game = game)
                         if (targetIdx in slots.indices) {
                             slots[targetIdx] = newSlot
-                        } else if (slots.size < 4) {
+                        } else if (slots.size < minOf(slotCap, maxAllowed)) {
                             slots.add(newSlot)
                         }
                         pickerTargetSlot = null

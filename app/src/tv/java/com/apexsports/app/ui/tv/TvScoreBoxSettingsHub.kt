@@ -202,13 +202,8 @@ internal fun TvScoreBoxSettingsHub(
                                 onPaneChanged(pane)
                                 runCatching { rightPaneFirstFocus.requestFocus() }
                             },
-                            onFocusedChange = {
-                                focused = it
-                                if (it) {
-                                    activePane = pane
-                                    onPaneChanged(pane)
-                                }
-                            }
+                            onFocusedChange = { focused = it }
+                            // Only OK changes panes; passing over an item cannot rebuild content.
                         )
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
