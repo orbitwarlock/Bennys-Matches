@@ -18,12 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -37,640 +35,460 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apexsports.app.data.repository.EspnRepository
 import com.apexsports.app.domain.model.EventDetail
 import com.apexsports.app.domain.model.Game
-import com.apexsports.app.domain.model.PeriodScore
 import com.apexsports.app.domain.model.TeamStatComparison
-import com.apexsports.app.ui.theme.ApexColors
 import com.apexsports.app.ui.theme.TabularTextStyles
-import com.apexsports.app.ui.theme.parseHexColor
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-private enum class TvStatsTab(val label: String) {
-    TEAM_STATS("Team Stats"),
-    PLAY_BY_PLAY("Play-by-Play"),
+private enum class TvTeamStatsTab(val label: String) {
+    OVERVIEW("Overview & Stats"),
+    SCHEDULE("Schedule & Replays"),
+    LEADERS("Play-by-Play"),
     STANDINGS("Standings")
 }
 
 /**
- * Full-screen 10-foot Android TV Team Stats / Play-by-Play / Standings page
- * matching mockups #8 & #9, powered by real ESPN EventDetail data.
- *
- * Zero blur shaders and crisp D-pad focus highlights for Onn 4K / 2 GB RAM boxes.
+ * Exact Stitch spec implementation for `Team Stats` (`benny_s_matches_team_stats/code.html`):
+ * - Header: `‹ Back`, league/division pill, `Following`/`Follow` pill, clock
+ * - Team Identity Hero Banner: logo/code tile, display-lg name, record pill, venue + right `Watch Live` primary blue pill
+ * - Sub-nav pills: `Overview & Stats`, `Schedule & Replays`, `Play-by-Play`, `Standings`
+ * - 12-col content grid: Left 7 cols 4-card Season Team Stats + comparison bars; Right 5 cols Schedule & Replays
  */
 @Composable
 fun TvStatsScreen(
     game: Game,
+    focusAwayTeam: Boolean = true,
     espnRepository: EspnRepository,
+    allGames: List<Game> = emptyList(),
     hasMatchedChannel: Boolean,
+    isFollowing: Boolean = false,
+    onToggleFollow: (() -> Unit)? = null,
     onWatch: (() -> Unit)?,
+    onOpenGame: ((Game) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     var detail by remember(game.compositeKey) { mutableStateOf<EventDetail?>(null) }
     var loading by remember(game.compositeKey) { mutableStateOf(true) }
-    var activeTab by remember { mutableStateOf(TvStatsTab.TEAM_STATS) }
-    val firstTabFocus = remember { FocusRequester() }
+    var activeTab by remember { mutableStateOf(TvTeamStatsTab.OVERVIEW) }
+    var clockLabel by remember {
+        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_ST_CLOCK_FMT))
+    }
+
+    val focusTeam = if (focusAwayTeam) game.awayTeam else game.homeTeam
+    val otherTeam = if (focusAwayTeam) game.homeTeam else game.awayTeam
 
     BackHandler(onBack = onBack)
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_ST_CLOCK_FMT)
+        }
+    }
 
     LaunchedEffect(game.compositeKey) {
         loading = true
         detail = runCatching { espnRepository.fetchEventDetail(game) }.getOrNull()
         loading = false
-        runCatching { firstTabFocus.requestFocus() }
     }
 
-    val awayColor = remember(game.awayTeam.colorHex) { parseHexColor(game.awayTeam.colorHex, Color(0xFF7C3AED)) }
-    val homeColor = remember(game.homeTeam.colorHex) { parseHexColor(game.homeTeam.colorHex, Color(0xFF22C55E)) }
-
-    TvBackdrop {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Top bar: ← Back | League • Status (or compact matchup pill) | Gold Watch Live pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                TvActionPill(
-                    label = "Back",
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    onClick = onBack
-                )
-
-                if (activeTab == TvStatsTab.TEAM_STATS) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "${game.leagueSubtitle ?: game.league.label} • ${if (game.isLive) "Live" else if (game.isFinal) "Final" else "Upcoming"}",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = ApexColors.TextPrimary
-                        )
-                        if (game.isLive) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(ApexColors.LiveRed)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White))
-                                Text(
-                                    text = game.shortDetail.ifBlank { "LIVE" },
-                                    style = TabularTextStyles.clock,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(ApexColors.CardSurface)
-                            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(22.dp))
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        TvSmallLogo(game.awayTeam.logoUrl, size = 20.dp)
-                        Text(
-                            text = if (game.isUpcoming) game.displayMatchup
-                            else "${game.awayTeam.shortDisplayName} ${game.awayTeam.score} – ${game.homeTeam.score} ${game.homeTeam.shortDisplayName}",
-                            style = TabularTextStyles.clock,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ApexColors.TextPrimary
-                        )
-                        TvSmallLogo(game.homeTeam.logoUrl, size = 20.dp)
-                    }
-                }
-
-                if (onWatch != null && (hasMatchedChannel || game.isFinal)) {
-                    TvActionPill(
-                        label = if (game.isFinal) "Replay" else "Watch Live",
-                        icon = Icons.Rounded.PlayArrow,
-                        gold = true,
-                        onClick = onWatch
-                    )
-                } else {
-                    Spacer(Modifier.width(100.dp))
-                }
-            }
-
-            // Hero Scoreboard Banner (shown prominently on Team Stats tab)
-            if (activeTab == TvStatsTab.TEAM_STATS) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(ApexColors.CardSurface)
-                        .background(
-                            Brush.horizontalGradient(
-                                0.0f to awayColor.copy(alpha = 0.28f),
-                                0.5f to Color.Transparent,
-                                1.0f to homeColor.copy(alpha = 0.28f)
-                            )
-                        )
-                        .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 28.dp, vertical = 18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        // Away Team
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            TvSmallLogo(game.awayTeam.logoUrl, size = 56.dp)
-                            Column {
-                                Text(
-                                    text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = ApexColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                game.awayTeam.record?.let {
-                                    Text(it, style = TabularTextStyles.record, fontSize = 13.sp, color = ApexColors.TextSecondary)
-                                }
-                            }
-                        }
-
-                        // Center Score + Period breakdown
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (game.isUpcoming) game.formattedLocalStartTime()
-                                else "${game.awayTeam.score}   –   ${game.homeTeam.score}",
-                                style = TabularTextStyles.scoreSheet,
-                                fontSize = if (game.isUpcoming) 28.sp else 40.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = ApexColors.TextPrimary
-                            )
-                            val periods = detail?.periodScores.orEmpty()
-                            if (periods.isNotEmpty()) {
-                                PeriodBreakdownStrip(periods = periods, totalAway = game.awayTeam.score, totalHome = game.homeTeam.score)
-                            }
-                        }
-
-                        // Home Team
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    text = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = ApexColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                game.homeTeam.record?.let {
-                                    Text(it, style = TabularTextStyles.record, fontSize = 13.sp, color = ApexColors.TextSecondary)
-                                }
-                            }
-                            TvSmallLogo(game.homeTeam.logoUrl, size = 56.dp)
-                        }
-                    }
-                }
-            }
-
-            // Tab Switcher Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvStatsTab.entries.forEachIndexed { idx, tab ->
-                        var focused by remember { mutableStateOf(false) }
-                        val selected = activeTab == tab
-                        val bg = when {
-                            focused || selected -> Color.White
-                            else -> ApexColors.CardSurface
-                        }
-                        val fg = if (focused || selected) Color(0xFF0A1F16) else ApexColors.TextPrimary
-                        Text(
-                            text = tab.label,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = fg,
-                            modifier = Modifier
-                                .then(if (idx == 0) Modifier.focusRequester(firstTabFocus) else Modifier)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(bg)
-                                .border(
-                                    1.dp,
-                                    if (focused || selected) Color.White else ApexColors.HairlineBorder,
-                                    RoundedCornerShape(22.dp)
-                                )
-                                .tvFocusableClick(
-                                    onClick = { activeTab = tab },
-                                    onFocusedChange = { focused = it }
-                                )
-                                .padding(horizontal = 22.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-            }
-
-            // Main Content Card
-            if (loading) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ApexColors.PrimaryCta, strokeWidth = 3.dp)
-                }
-            } else {
-                val loaded = detail
-                when (activeTab) {
-                    TvStatsTab.TEAM_STATS -> {
-                        val stats = loaded?.statComparisons.orEmpty()
-                        val plays = loaded?.playByPlay.orEmpty()
-                        if (stats.isEmpty()) {
-                            TvEmptyCard("Team stats will appear once this game gets underway.")
-                        } else {
-                            Row(
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                // Main Comparison Bars Card
-                                LazyColumn(
-                                    modifier = Modifier
-                                        .weight(if (plays.isNotEmpty()) 0.65f else 1f)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(ApexColors.CardSurface)
-                                        .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
-                                        .padding(horizontal = 22.dp, vertical = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    itemsIndexed(stats, key = { i, s -> "st_${s.label}_$i" }) { _, stat ->
-                                        StatComparisonBarRow(stat = stat, awayColor = awayColor, homeColor = homeColor)
-                                    }
-                                }
-                                // Compact Live Play-by-Play preview card alongside (like mockup #9!)
-                                if (plays.isNotEmpty()) {
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(0.35f)
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(ApexColors.CardSurface)
-                                            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp))
-                                            .padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "Play-by-Play",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = ApexColors.TextPrimary
-                                        )
-                                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(plays.take(10), key = { it.id }) { p ->
-                                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        Text(
-                                                            text = p.clock.ifBlank { p.period },
-                                                            style = TabularTextStyles.clock,
-                                                            fontSize = 11.sp,
-                                                            color = if (p.isScoringPlay) ApexColors.PrimaryCta else ApexColors.TextSecondary,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                        Text(
-                                                            text = p.text,
-                                                            fontSize = 12.sp,
-                                                            color = ApexColors.TextPrimary,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                    HorizontalDivider(thickness = 0.5.dp, color = ApexColors.HairlineBorder)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    TvStatsTab.PLAY_BY_PLAY -> {
-                        val plays = loaded?.playByPlay.orEmpty()
-                        if (plays.isEmpty()) {
-                            TvEmptyCard("No play-by-play updates available yet for this event.")
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(ApexColors.CardSurface)
-                                    .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp)),
-                                contentPadding = PaddingValues(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(plays, key = { it.id }) { p ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (p.isScoringPlay) ApexColors.PrimaryCta.copy(alpha = 0.14f) else Color.Transparent)
-                                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Text(
-                                            text = listOfNotNull(p.period.takeIf { it.isNotBlank() }, p.clock.takeIf { it.isNotBlank() }).joinToString(" • "),
-                                            style = TabularTextStyles.clock,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (p.isScoringPlay) ApexColors.PrimaryCta else ApexColors.TextSecondary,
-                                            modifier = Modifier.width(86.dp)
-                                        )
-                                        Text(
-                                            text = p.text,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (p.isScoringPlay) FontWeight.Bold else FontWeight.Normal,
-                                            color = ApexColors.TextPrimary,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    HorizontalDivider(thickness = 0.5.dp, color = ApexColors.HairlineBorder.copy(alpha = 0.6f))
-                                }
-                            }
-                        }
-                    }
-
-                    TvStatsTab.STANDINGS -> {
-                        val standings = loaded?.standings.orEmpty()
-                        if (standings.isEmpty()) {
-                            TvEmptyCard("No standings published for ${game.league.label} right now.")
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(ApexColors.CardSurface)
-                                    .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp)),
-                                contentPadding = PaddingValues(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val grouped = standings.groupBy { it.groupName }
-                                grouped.forEach { (groupName, rows) ->
-                                    item(key = "std_hdr_$groupName") {
-                                        Text(
-                                            text = groupName.uppercase(),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = ApexColors.PrimaryCta,
-                                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
-                                        )
-                                    }
-                                    items(rows, key = { "std_${it.groupName}_${it.teamId}" }) { row ->
-                                        var focused by remember { mutableStateOf(false) }
-                                        val highlight = row.isHighlighted
-                                        val bg = when {
-                                            focused -> Color.White
-                                            highlight -> ApexColors.PrimaryCta.copy(alpha = 0.16f)
-                                            else -> Color.Transparent
-                                        }
-                                        val fg = if (focused) Color.Black else ApexColors.TextPrimary
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(bg)
-                                                .border(
-                                                    width = if (highlight && !focused) 1.dp else 0.dp,
-                                                    color = if (highlight && !focused) ApexColors.PrimaryCta.copy(alpha = 0.65f) else Color.Transparent,
-                                                    shape = RoundedCornerShape(10.dp)
-                                                )
-                                                .tvFocusableClick(onClick = {}, onFocusedChange = { focused = it })
-                                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            Text(
-                                                text = "${row.rank}",
-                                                style = TabularTextStyles.clock,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (focused) Color.Black else ApexColors.TextSecondary,
-                                                modifier = Modifier.width(26.dp)
-                                            )
-                                            TvSmallLogo(row.logoUrl, size = 24.dp)
-                                            Text(
-                                                text = row.name,
-                                                fontSize = 14.sp,
-                                                fontWeight = if (highlight) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                                color = fg,
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = row.statsSummary,
-                                                style = TabularTextStyles.clock,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (focused) Color.Black else ApexColors.TextSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    val teamSchedule = remember(allGames, focusTeam.id, focusTeam.abbreviation) {
+        allGames.filter { g ->
+            g.awayTeam.abbreviation.equals(focusTeam.abbreviation, ignoreCase = true) ||
+                g.homeTeam.abbreviation.equals(focusTeam.abbreviation, ignoreCase = true)
+        }.take(6).ifEmpty { listOf(game) }
     }
-}
 
-@Composable
-private fun PeriodBreakdownStrip(periods: List<PeriodScore>, totalAway: String, totalHome: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        periods.take(6).forEach { p ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(p.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ApexColors.TextTertiary)
-                Text("${p.awayScore}–${p.homeScore}", style = TabularTextStyles.clock, fontSize = 12.sp, color = ApexColors.TextSecondary)
-            }
-        }
-        Box(Modifier.width(1.dp).height(24.dp).background(ApexColors.HairlineBorder))
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("TOT", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.PrimaryCta)
-            Text("$totalAway–$totalHome", style = TabularTextStyles.clock, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = ApexColors.TextPrimary)
-        }
-    }
-}
-
-@Composable
-private fun StatComparisonBarRow(stat: TeamStatComparison, awayColor: Color, homeColor: Color) {
-    val awayNum = parseStatNumeric(stat.awayValue)
-    val homeNum = parseStatNumeric(stat.homeValue)
-    val sum = (awayNum + homeNum).takeIf { it > 0f } ?: 1f
-    val awayFrac = (awayNum / sum).coerceIn(0.05f, 0.95f)
-    val homeFrac = (homeNum / sum).coerceIn(0.05f, 0.95f)
-
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TvTokens.Background)
+            .padding(horizontal = TvTokens.PageMargin, vertical = TvTokens.GutterLg),
+        verticalArrangement = Arrangement.spacedBy(TvTokens.GutterMd)
+    ) {
+        // Top Header Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = stat.awayValue,
-                style = TabularTextStyles.clock,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = ApexColors.TextPrimary,
-                modifier = Modifier.width(80.dp)
-            )
-            Text(
-                text = stat.label,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = ApexColors.TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = stat.homeValue,
-                style = TabularTextStyles.clock,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = ApexColors.TextPrimary,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(80.dp)
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TvCornerPill("Back", Icons.Rounded.ChevronLeft, onClick = onBack)
+                TvStatusScrimPill(game.leagueSubtitle ?: game.league.label, alpha = 1f)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onToggleFollow != null) {
+                    TvFollowPill(isFollowing = isFollowing, onClick = onToggleFollow)
+                }
+                TvStatusScrimPill(clockLabel, alpha = 1f)
+            }
         }
+
+        // Team Identity Hero Banner
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(TvTokens.RadiusXl))
+                .background(TvTokens.SurfaceContainerLow)
+                .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusXl))
+                .padding(TvTokens.GutterLg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(TvTokens.RadiusXl))
+                        .background(TvTokens.SurfaceContainerHigh)
+                        .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusXl)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TvSmallLogo(focusTeam.logoUrl, size = 44.dp, fallbackLabel = focusTeam.abbreviation)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = focusTeam.displayName,
+                            fontSize = 34.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TvTokens.OnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        focusTeam.record?.takeIf { it.isNotBlank() }?.let { rec ->
+                            Text(
+                                text = rec,
+                                fontFamily = TvTokens.MonoFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TvTokens.OnSurface,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                    .background(TvTokens.SurfaceContainerHigh)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = listOfNotNull(
+                            game.league.fullName,
+                            game.venue?.takeIf { it.isNotBlank() }
+                        ).joinToString(" · "),
+                        fontSize = 15.sp,
+                        color = TvTokens.OnSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (onWatch != null && (hasMatchedChannel || game.isFinal)) {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TvCornerPill(
+                        label = when {
+                            game.isLive -> "Watch Live · ${game.awayTeam.abbreviation} ${game.awayTeam.score} – ${game.homeTeam.score} ${game.homeTeam.abbreviation}"
+                            game.isFinal -> "Watch Replay"
+                            else -> "Open Matchup Channels"
+                        },
+                        badgeDotColor = if (game.isLive) TvTokens.Live else null,
+                        primary = true,
+                        onClick = onWatch
+                    )
+                    Text(
+                        text = "${if (game.isLive) game.shortDetail else game.formattedLocalStartTime()} · ${game.broadcasts.firstOrNull().orEmpty()}",
+                        style = TabularTextStyles.clock,
+                        fontSize = 12.sp,
+                        color = TvTokens.OnSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Sub-Navigation Tabs
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvTeamStatsTab.entries.forEach { tab ->
+                TvStitchFilterPill(tab.label, activeTab == tab) { activeTab = tab }
+            }
+        }
+
+        if (loading) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = TvTokens.PrimaryContainer, strokeWidth = 3.dp)
+            }
+        } else {
+            val loaded = detail
+            when (activeTab) {
+                TvTeamStatsTab.OVERVIEW -> {
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(TvTokens.GutterLg)
+                    ) {
+                        // Left 7 cols: KPI Cards + Comparison Bars
+                        LazyColumn(
+                            modifier = Modifier.weight(7f).fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+                            val stats = loaded?.statComparisons.orEmpty()
+                            item {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Matchup Team Stats", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                    Text("${game.awayTeam.abbreviation} vs ${game.homeTeam.abbreviation}", fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
+                                }
+                            }
+                            if (stats.isEmpty()) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                            .background(TvTokens.SurfaceContainer)
+                                            .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg))
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("Detailed team stats appear once this matchup is underway.", color = TvTokens.OnSurfaceVariant, fontSize = 14.sp)
+                                    }
+                                }
+                            } else {
+                                // Top 4 KPI cards
+                                item {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        stats.take(4).forEach { s ->
+                                            val value = if (focusAwayTeam) s.awayValue else s.homeValue
+                                            val opp = if (focusAwayTeam) s.homeValue else s.awayValue
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                                    .background(TvTokens.SurfaceContainer)
+                                                    .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg))
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(s.label, fontSize = 11.5.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(value, style = TabularTextStyles.scoreLarge, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                                Text("vs $opp", fontFamily = TvTokens.MonoFamily, fontSize = 11.sp, color = TvTokens.Verified)
+                                            }
+                                        }
+                                    }
+                                }
+                                // Full comparison bars card
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                            .background(TvTokens.SurfaceContainer)
+                                            .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg))
+                                            .padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        stats.forEach { s -> TvStitchStatBar(s) }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Right 5 cols: Schedule & Replays
+                        Column(
+                            modifier = Modifier.weight(5f).fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Schedule & Replays", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(teamSchedule, key = { "ts_${it.compositeKey}" }) { sg ->
+                                    TvTeamScheduleCard(sg, onClick = { onOpenGame?.invoke(sg) })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TvTeamStatsTab.SCHEDULE -> {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(teamSchedule, key = { "tsc_${it.compositeKey}" }) { sg ->
+                            TvTeamScheduleCard(sg, onClick = { onOpenGame?.invoke(sg) })
+                        }
+                    }
+                }
+
+                TvTeamStatsTab.LEADERS -> {
+                    val plays = loaded?.playByPlay.orEmpty()
+                    if (plays.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("No play-by-play feed available yet.", color = TvTokens.OnSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg)),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(plays, key = { it.id }) { p ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                                        .background(if (p.isScoringPlay) TvTokens.SecondaryContainer else Color.Transparent)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Text(
+                                        text = listOfNotNull(p.period.takeIf { it.isNotBlank() }, p.clock.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                        fontFamily = TvTokens.MonoFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (p.isScoringPlay) TvTokens.Primary else TvTokens.OnSurfaceVariant,
+                                        modifier = Modifier.width(86.dp)
+                                    )
+                                    Text(p.text, fontSize = 13.5.sp, color = TvTokens.OnSurface, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TvTeamStatsTab.STANDINGS -> {
+                    val standings = loaded?.standings.orEmpty()
+                    if (standings.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("No standings published for ${game.league.label}.", color = TvTokens.OnSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusLg)),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            standings.groupBy { it.groupName }.forEach { (grp, rows) ->
+                                item(key = "sg_$grp") {
+                                    Text(grp.uppercase(), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.Primary, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+                                }
+                                items(rows, key = { "sr_${it.groupName}_${it.teamId}" }) { row ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                                            .background(if (row.isHighlighted) TvTokens.SecondaryContainer else Color.Transparent)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text("${row.rank}", fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant, modifier = Modifier.width(24.dp))
+                                        TvSmallLogo(row.logoUrl, size = 22.dp)
+                                        Text(row.name, fontSize = 14.sp, fontWeight = if (row.isHighlighted) FontWeight.Bold else FontWeight.Medium, color = TvTokens.OnSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(row.statsSummary, fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvStitchStatBar(stat: TeamStatComparison) {
+    val aVal = stat.awayValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
+    val hVal = stat.homeValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
+    val sum = (aVal + hVal).takeIf { it > 0f } ?: 1f
+    val aFrac = (aVal / sum).coerceIn(0.06f, 0.94f)
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(stat.awayValue, fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+            Text(stat.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurfaceVariant)
+            Text(stat.homeValue, fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                .background(TvTokens.SurfaceContainerHigh)
         ) {
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(ApexColors.SecondarySurface),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(awayFrac)
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(awayColor)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(ApexColors.SecondarySurface),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(homeFrac)
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(homeColor)
-                )
-            }
+                    .fillMaxWidth(aFrac)
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                    .background(TvTokens.PrimaryContainer)
+            )
         }
     }
 }
 
 @Composable
-private fun TvActionPill(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    gold: Boolean = false,
-    onClick: () -> Unit
-) {
+private fun TvTeamScheduleCard(sg: Game, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        focused -> Color.White
-        gold -> ApexColors.PrimaryCta
-        else -> ApexColors.CardSurface
-    }
-    val fg = when {
-        focused -> Color.Black
-        gold -> ApexColors.OnPrimaryCta
-        else -> ApexColors.TextPrimary
-    }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(bg)
-            .border(1.dp, if (focused) Color.White else if (gold) ApexColors.PrimaryCta else ApexColors.HairlineBorder, RoundedCornerShape(22.dp))
-            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(17.dp))
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = fg)
-    }
-}
-
-@Composable
-private fun TvEmptyCard(message: String) {
-    Box(
-        modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(ApexColors.CardSurface)
-            .border(1.dp, ApexColors.HairlineBorder, RoundedCornerShape(18.dp)),
-        contentAlignment = Alignment.Center
+            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+            .background(if (sg.isLive) TvTokens.SurfaceContainerHigh else TvTokens.SurfaceContainer)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) TvTokens.FocusRing else if (sg.isLive) TvTokens.Primary else TvTokens.OutlineVariant,
+                shape = RoundedCornerShape(TvTokens.RadiusLg)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(message, fontSize = 14.sp, color = ApexColors.TextSecondary)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (sg.isLive) TvLiveDot(size = 7.dp)
+                Text(
+                    text = when {
+                        sg.isLive -> "LIVE · ${sg.shortDetail}"
+                        sg.isFinal -> "FINAL · REPLAY"
+                        else -> sg.formattedLocalStartTime()
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (sg.isLive) TvTokens.Live else TvTokens.OnSurfaceVariant
+                )
+            }
+            Text(sg.displayMatchup, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            sg.broadcasts.firstOrNull()?.let { b ->
+                Text(b, fontSize = 11.5.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1)
+            }
+        }
+        Text(
+            text = if (sg.isUpcoming) "Upcoming" else "${sg.awayTeam.score} – ${sg.homeTeam.score}",
+            fontFamily = if (sg.isUpcoming) null else TvTokens.MonoFamily,
+            fontSize = if (sg.isUpcoming) 11.5.sp else 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (sg.isFinal) TvTokens.Verified else TvTokens.OnSurface
+        )
     }
 }
 
-private fun parseStatNumeric(raw: String): Float {
-    val clean = raw.trim().removeSuffix("%")
-    if (clean.contains(":")) {
-        val parts = clean.split(":")
-        val m = parts.getOrNull(0)?.toFloatOrNull() ?: 0f
-        val s = parts.getOrNull(1)?.toFloatOrNull() ?: 0f
-        return m * 60f + s
-    }
-    if (clean.contains("/")) {
-        val parts = clean.split("/")
-        return parts.getOrNull(0)?.toFloatOrNull() ?: 0f
-    }
-    return clean.toFloatOrNull() ?: 0f
-}
+private val TV_ST_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")

@@ -155,15 +155,15 @@ fun TvMultiviewScreen(
         if (pickerTargetSlot != null) pickerTargetSlot = null else onBack()
     }
 
-    TvBackdrop {
+    Box(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = TvTokens.GutterLg, vertical = TvTokens.GutterMd),
+                verticalArrangement = Arrangement.spacedBy(TvTokens.GutterMd)
             ) {
-                // Header matching Mockup Tab 4
+                // Stitch Multiview Header: ‹ Multiview · N active streams | 2×2 Grid · 1+3 Focus · Audio: Pane N · Clock
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -173,44 +173,35 @@ fun TvMultiviewScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        TvMultiPill("← Back", selected = false) { onBack() }
+                        TvCornerPill("Multiview", icon = null, onClick = onBack)
                         Text(
-                            text = "Multiview Room",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "${slots.size} / $maxAllowed Provider Connections",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (overLimit) ApexColors.WarningAmber else Color(0xFF86EFAC),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (overLimit) ApexColors.WarningAmber.copy(alpha = 0.2f) else Color(0x2810B981))
-                                .border(
-                                    0.75.dp,
-                                    if (overLimit) ApexColors.WarningAmber else Color(0x6634D399),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                            text = "${slots.size} active stream${if (slots.size == 1) "" else "s"} · $maxAllowed max",
+                            style = TabularTextStyles.clock,
+                            fontSize = 13.sp,
+                            color = if (overLimit) TvTokens.Tertiary else TvTokens.OnSurfaceVariant
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        TvMultiLayoutMode.entries.forEach { m ->
-                            TvMultiPill(label = m.label, selected = mode == m) {
-                                mode = m
-                                val mapped = when (m) {
-                                    TvMultiLayoutMode.FOCUS -> MultiviewLayout.FOCUS
-                                    TvMultiLayoutMode.DUAL -> MultiviewLayout.SIDE_BY_SIDE
-                                    TvMultiLayoutMode.QUAD -> MultiviewLayout.GRID_BORDERED
-                                }
-                                onLayoutChanged(mapped)
-                            }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvStitchFilterPill("2×2 Grid", mode == TvMultiLayoutMode.QUAD) {
+                            mode = TvMultiLayoutMode.QUAD
+                            onLayoutChanged(MultiviewLayout.GRID_BORDERED)
                         }
+                        TvStitchFilterPill("1+3 Focus", mode == TvMultiLayoutMode.FOCUS) {
+                            mode = TvMultiLayoutMode.FOCUS
+                            onLayoutChanged(MultiviewLayout.FOCUS)
+                        }
+                        TvStitchFilterPill("Side-by-Side", mode == TvMultiLayoutMode.DUAL) {
+                            mode = TvMultiLayoutMode.DUAL
+                            onLayoutChanged(MultiviewLayout.SIDE_BY_SIDE)
+                        }
+                        TvStatusScrimPill(
+                            text = "Audio: Pane ${activeAudioIndex + 1}",
+                            dotColor = TvTokens.Verified,
+                            alpha = 1f
+                        )
                         if (slots.size < slotCap) {
-                            TvMultiPill("+ Add", selected = false) { pickerTargetSlot = -1 }
+                            TvCornerPill("+ Add", primary = true) { pickerTargetSlot = -1 }
                         }
                     }
                 }
@@ -427,41 +418,41 @@ private fun TvMultiSlotTile(
     val tint = slot?.game?.awayTeam?.colorHex?.let { parseHexColor(it, fallbackTint) } ?: fallbackTint
 
     if (slot == null) {
-        // Empty slot styled exactly like the sleek team-tinted glass cards in Mockup Tab 4!
+        // Empty pane styled after Stitch Multiview card
         Box(
             modifier = modifier
-                .clip(shape)
+                .clip(RoundedCornerShape(TvTokens.RadiusXl))
                 .background(
                     Brush.linearGradient(
-                        listOf(tint.copy(alpha = 0.55f), Color(0xFF090E18))
+                        listOf(darkenColor(tint, 0.55f), TvTokens.SurfaceContainerLow)
                     )
                 )
                 .border(
-                    width = if (focused) 2.5.dp else 1.dp,
-                    color = if (focused) Color.White else Color.White.copy(alpha = 0.16f),
-                    shape = shape
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant,
+                    shape = RoundedCornerShape(TvTokens.RadiusXl)
                 )
                 .tvFocusableClick(onClick = onAddOrSwitch, onFocusedChange = { focused = it })
-                .padding(16.dp),
+                .padding(18.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
                     Icons.Rounded.Add,
                     contentDescription = "Add stream",
-                    tint = if (focused) ApexColors.PrimaryCta else Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(28.dp)
+                    tint = if (focused) TvTokens.Primary else TvTokens.OnSurfaceVariant,
+                    modifier = Modifier.size(30.dp)
                 )
                 Text(
                     text = "Add Stream",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TvTokens.OnSurface
                 )
                 Text(
-                    text = "Live game or channel",
-                    fontSize = 10.5.sp,
-                    color = Color.White.copy(alpha = 0.6f)
+                    text = "Press OK to pick a live game or channel",
+                    fontSize = 12.sp,
+                    color = TvTokens.OnSurfaceVariant
                 )
             }
         }
@@ -562,46 +553,43 @@ private fun TvMultiSlotTile(
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
         )
 
-        // Top badges: Channel name pill (left) + AUDIO ON / Muted badge (right)
+        // Top badges: Live clock pill (left) + Channel/4K pill (right) matching Stitch Multiview
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(12.dp),
+                .padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = slot.channel.name,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Black,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            TvStatusScrimPill(
+                text = slot.game?.let { "${it.league.label} · ${if (it.isLive) it.shortDetail else it.formattedLocalStartTime()}" } ?: "LIVE",
+                dotColor = TvTokens.Live,
+                alpha = 0.90f
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isAudioActive) ApexColors.PrimaryCta else Color.Black.copy(alpha = 0.5f))
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                    .background(TvTokens.SurfaceContainerLowest.copy(alpha = 0.90f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                Icon(
-                    imageVector = if (isAudioActive) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                    contentDescription = null,
-                    tint = if (isAudioActive) Color.Black else Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(12.dp)
-                )
+                if (isAudioActive) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        tint = TvTokens.Verified,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
                 Text(
-                    text = if (isAudioActive) "AUDIO ON" else "Muted",
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Black,
-                    color = if (isAudioActive) Color.Black else Color.White.copy(alpha = 0.8f)
+                    text = "${slot.channel.name.take(18)} · ${tvChannelQualityTag(slot.channel.name)}",
+                    fontFamily = TvTokens.MonoFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isAudioActive) TvTokens.Verified else TvTokens.OnSurface,
+                    maxLines = 1
                 )
             }
         }

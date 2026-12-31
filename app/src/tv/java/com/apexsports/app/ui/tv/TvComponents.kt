@@ -102,7 +102,9 @@ sealed class TvDestination(val id: String, val label: String) {
     data object Replays : TvDestination("replays", "Replays")
     data object AllLeagues : TvDestination("all_leagues", "All Leagues")
     data class LeagueView(val league: League) : TvDestination("league_${league.id}", league.label)
-    data object LiveTv : TvDestination("live_tv", "Live TV")
+    data object LiveTv : TvDestination("live_tv", "Channels")
+    data object Networks : TvDestination("networks", "Networks")
+    data object Search : TvDestination("search", "Search")
     data object Multiview : TvDestination("multiview", "Multiview")
     data object Settings : TvDestination("settings", "Settings")
 }

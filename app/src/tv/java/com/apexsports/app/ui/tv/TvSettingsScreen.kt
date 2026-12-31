@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -136,7 +137,8 @@ fun TvSettingsScreen(
     tvWebServer: TvWebServer,
     lastWebEvent: String?,
     onOpenLiveTv: () -> Unit,
-    onOpenPlayer: (() -> Unit)?
+    onOpenPlayer: (() -> Unit)?,
+    onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -309,7 +311,216 @@ fun TvSettingsScreen(
         goBackInSettings()
     }
 
-    Column(modifier = Modifier.fillMaxSize().focusGroup()) {
+    // Exact Stitch Settings 12-column split (`benny_s_matches_settings/code.html`) when at HUB!
+    if (section == TvSettingsSection.HUB) {
+        val enabledPlaylists = playlists.filter { it.isEnabled }
+        val totalChannels = enabledPlaylists.sumOf { it.channelCount }
+        val followedCount = leagueOrder.count { it !in hiddenLeagues && it != League.SOCCER_ALL }
+        BackHandler(onBack = onBack)
+        Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
+            // Left 4 cols: Settings Navigation (`bg-dark-surface-container-low` #191B23)
+            Column(
+                modifier = Modifier
+                    .weight(4f)
+                    .fillMaxHeight()
+                    .background(TvTokens.SurfaceContainerLow)
+                    .padding(TvTokens.GutterXl),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    TvCornerPill("Settings", Icons.Rounded.Settings, onClick = onBack)
+                    Text("Benny's Matches", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TvStitchSettingsNavRow("Playlists & EPG", "${enabledPlaylists.size} synced", selected = true, badgeGreen = enabledPlaylists.isNotEmpty()) {
+                            openHubSection(TvSettingsSection.ACCOUNT)
+                        }
+                        TvStitchSettingsNavRow("Followed leagues & teams", "$followedCount · ${favorites.size}") {
+                            openHubSection(TvSettingsSection.LEAGUES)
+                        }
+                        TvStitchSettingsNavRow("Favorite teams", "${favorites.size}") {
+                            openHubSection(TvSettingsSection.FAVORITES)
+                        }
+                        TvStitchSettingsNavRow("Player & Quality scan", streamFormat.label) {
+                            openHubSection(TvSettingsSection.PLAYER)
+                        }
+                        TvStitchSettingsNavRow("Spoiler-free mode", if (spoilers.hideAllLiveScores || spoilers.hideReplayScores) "On" else "Off") {
+                            openHubSection(TvSettingsSection.SCORES)
+                        }
+                        TvStitchSettingsNavRow("QR Setup & Remote", tvWebServer.pairingCode) {
+                            openHubSection(TvSettingsSection.ADD_PLAYLIST)
+                        }
+                        TvStitchSettingsNavRow("APIs & Storage", "Updates") {
+                            openHubSection(TvSettingsSection.STORAGE)
+                        }
+                        TvStitchSettingsNavRow("Appearance", theme.label.substringBefore(" ")) {
+                            openHubSection(TvSettingsSection.APPEARANCE)
+                        }
+                    }
+                }
+                Text(
+                    text = "Playlists stay on your device and never leave your TV.",
+                    fontSize = 13.sp,
+                    color = TvTokens.OnSurfaceVariant
+                )
+            }
+
+            // Hairline divider
+            Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(TvTokens.OutlineVariant))
+
+            // Right 8 cols: Playlists & EPG + Playback & matching cards
+            LazyColumn(
+                modifier = Modifier
+                    .weight(8f)
+                    .fillMaxHeight()
+                    .background(TvTokens.Background),
+                contentPadding = PaddingValues(TvTokens.GutterXl),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Playlists & EPG", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                            Text("Connect M3U or Xtream playlists and XMLTV TV guides.", fontSize = 14.sp, color = TvTokens.OnSurfaceVariant)
+                        }
+                        TvCornerPill("Add playlist", Icons.Rounded.Add, primary = true) {
+                            openHubSection(TvSettingsSection.ADD_PLAYLIST)
+                        }
+                    }
+                }
+
+                if (importProgress.isActive) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusLg))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.Primary, RoundedCornerShape(TvTokens.RadiusLg))
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(importProgress.label.ifBlank { "Syncing…" }, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                importProgress.percent?.let { Text("$it%", fontFamily = TvTokens.MonoFamily, fontSize = 13.sp, color = TvTokens.Primary) }
+                            }
+                            LinearProgressIndicator(
+                                progress = { (importProgress.percent ?: 50) / 100f },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(TvTokens.RadiusFull)),
+                                color = TvTokens.Verified,
+                                trackColor = TvTokens.SurfaceContainerHighest
+                            )
+                        }
+                    }
+                }
+
+                if (playlists.isEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusXl))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusXl))
+                                .padding(24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("No playlists connected yet", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("Scan a QR code with your phone or enter Xtream / M3U credentials.", fontSize = 13.sp, color = TvTokens.OnSurfaceVariant)
+                            }
+                            TvCornerPill("QR Setup", Icons.Rounded.QrCode2, primary = true) {
+                                openHubSection(TvSettingsSection.ADD_PLAYLIST)
+                            }
+                        }
+                    }
+                } else {
+                    items(playlists, key = { "spl_${it.id}" }) { pl ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(TvTokens.RadiusXl))
+                                .background(TvTokens.SurfaceContainer)
+                                .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusXl))
+                                .padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(pl.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = if (pl.isEnabled) "Synced · ${pl.channelCount} ch" else "Disabled",
+                                        fontFamily = TvTokens.MonoFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (pl.isEnabled) TvTokens.Verified else TvTokens.OnSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                            .background(TvTokens.SurfaceContainerHighest)
+                                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "EPG coverage ${pl.epgCoveragePercent}% · Smart Sync ${playlistSchedule.label}",
+                                    fontSize = 13.sp,
+                                    color = TvTokens.OnSurfaceVariant
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TvCornerPill("Sync now") {
+                                    scope.launch { container.iptvRepository.syncAllEnabledPlaylists(streamFormat) }
+                                }
+                                TvCornerPill("Manage") {
+                                    openHubSection(TvSettingsSection.ACCOUNT)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Playback & matching 2x2 grid
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Playback & matching", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvStitchPrefCard("Stream format", "Low-latency ExoPlayer", streamFormat.label, Modifier.weight(1f)) {
+                                openHubSection(TvSettingsSection.PLAYER)
+                            }
+                            TvStitchPrefCard("Auto failover", "Switch feeds on ${stallTimeout}s stall", if (autoFailover) "Enabled" else "Off", Modifier.weight(1f), valueGreen = autoFailover) {
+                                openHubSection(TvSettingsSection.PLAYER)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TvStitchPrefCard("APIs & Data", "ICKX · Boxerbook · TheSportsDB", "Manage", Modifier.weight(1f)) {
+                                openHubSection(TvSettingsSection.APIS)
+                            }
+                            TvStitchPrefCard(
+                                "Spoiler-free mode",
+                                "Hide live & final scores",
+                                if (spoilers.hideAllLiveScores && spoilers.hideCompletedScores) "On" else "Off",
+                                Modifier.weight(1f)
+                            ) {
+                                scope.launch {
+                                    val next = !(spoilers.hideAllLiveScores && spoilers.hideCompletedScores)
+                                    container.settingsRepository.setSpoilerSettings(
+                                        spoilers.copy(hideAllLiveScores = next, hideCompletedScores = next, hideReplayScores = next)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(TvTokens.Background).focusGroup()) {
         TvTopBar(
             title = if (section == TvSettingsSection.ADD_TEAM_PICK) "${teamPickLeague.label} Teams" else section.title,
             icon = Icons.Rounded.Settings,
@@ -1974,4 +2185,89 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024f * 1024f))
     bytes >= 1024L -> "${bytes / 1024L} KB"
     else -> "$bytes B"
+}
+
+@Composable
+private fun TvStitchSettingsNavRow(
+    title: String,
+    trailing: String,
+    selected: Boolean = false,
+    badgeGreen: Boolean = false,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        selected -> TvTokens.SurfaceContainerHighest
+        focused -> TvTokens.SurfaceContainer
+        else -> Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(TvTokens.RadiusMd))
+            .background(bg)
+            .border(
+                width = if (focused) 2.dp else if (selected) 1.dp else 0.dp,
+                color = if (focused) TvTokens.FocusRing else if (selected) TvTokens.OutlineVariant else Color.Transparent,
+                shape = RoundedCornerShape(TvTokens.RadiusMd)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected || focused) TvTokens.OnSurface else TvTokens.OnSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = trailing,
+            fontFamily = TvTokens.MonoFamily,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (badgeGreen) TvTokens.Verified else TvTokens.Outline
+        )
+    }
+}
+
+@Composable
+private fun TvStitchPrefCard(
+    title: String,
+    subtitle: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueGreen: Boolean = false,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(TvTokens.RadiusLg))
+            .background(TvTokens.SurfaceContainer)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant,
+                shape = RoundedCornerShape(TvTokens.RadiusLg)
+            )
+            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1)
+            Text(subtitle, fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            text = value,
+            fontFamily = TvTokens.MonoFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (valueGreen) TvTokens.Verified else TvTokens.Primary
+        )
+    }
 }

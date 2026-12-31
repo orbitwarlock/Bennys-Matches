@@ -527,7 +527,7 @@ fun TvPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Clean-sheet Top Row: Rounded-pill Broadcast Ticker (left) + Ticker/Filmstrip toggle pills (right)
+        // Stitch Video Player Top Overlay: ‹ Back · Channel Spec Pill | Compact Live Score Bug · Clock
         AnimatedVisibility(
             visible = showTicker || showOsd || showFilmstrip,
             enter = fadeIn(tween(150)),
@@ -535,32 +535,85 @@ fun TvPlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = TvTokens.PageMargin, vertical = TvTokens.GutterLg)
         ) {
+            val activeGame = matchedGameForStats
+            val topFpsLabel = videoFormat?.frameRate?.takeIf { it > 0f }?.let { "${it.toInt()} FPS" }
+            val specMono = listOfNotNull(
+                resBadge ?: tvChannelQualityTag(state.currentChannel?.name.orEmpty()),
+                topFpsLabel ?: "60 FPS"
+            ).joinToString(" · ")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (showTicker && liveGames.isNotEmpty()) {
-                    TvLiveScoreTicker(
-                        games = liveGames,
-                        modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp)
-                    )
-                } else {
-                    Spacer(Modifier.width(1.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TvCornerPill("Back", onClick = onBack)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                            .background(TvTokens.SurfaceContainerLowest.copy(alpha = 0.90f))
+                            .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusFull))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = state.currentChannel?.name ?: "Live TV",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TvTokens.OnSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "$specMono ✓",
+                            fontFamily = TvTokens.MonoFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TvTokens.Verified
+                        )
+                        Text(
+                            text = formatTag,
+                            fontFamily = TvTokens.MonoFamily,
+                            fontSize = 11.sp,
+                            color = TvTokens.OnSurfaceVariant
+                        )
+                    }
                 }
-                if (showOsd || showFilmstrip || showTicker) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TvTopGlassChip(label = if (showTicker) "Hide Ticker" else "Show Ticker") {
-                            showTicker = !showTicker
-                        }
-                        if (liveGames.any { it.isLive }) {
-                            TvTopGlassChip(label = if (showFilmstrip) "Hide Filmstrip" else "Show Filmstrip") {
-                                showFilmstrip = !showFilmstrip
-                            }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (showTicker && liveGames.isNotEmpty()) {
+                        TvLiveScoreTicker(games = liveGames, modifier = Modifier.padding(end = 6.dp))
+                    } else if (activeGame != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                .background(TvTokens.SurfaceContainerLowest.copy(alpha = 0.90f))
+                                .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusFull))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (activeGame.isLive) TvLiveDot(size = 7.dp)
+                            Text(
+                                text = if (activeGame.isLive) activeGame.shortDetail else activeGame.formattedLocalStartTime(),
+                                style = TabularTextStyles.clock,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TvTokens.OnSurface
+                            )
+                            Text(
+                                text = if (activeGame.isUpcoming) activeGame.displayMatchup
+                                else "${activeGame.awayTeam.shortDisplayName} ${activeGame.awayTeam.score} — ${activeGame.homeTeam.score} ${activeGame.homeTeam.shortDisplayName}",
+                                style = TabularTextStyles.clock,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TvTokens.OnSurface
+                            )
                         }
                     }
+                    TvTopGlassChip(label = if (showTicker) "Hide Ticker" else "Ticker") { showTicker = !showTicker }
+                    TvTopGlassChip(label = "Quick Switch") { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
                 }
             }
         }
@@ -725,11 +778,11 @@ fun TvPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xB80B101A))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .clip(RoundedCornerShape(TvTokens.RadiusXl))
+                    .background(TvTokens.SurfaceContainerLowest.copy(alpha = 0.92f))
+                    .border(1.dp, TvTokens.OutlineVariant, RoundedCornerShape(TvTokens.RadiusXl))
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Show seek bar inside the ribbon on replays (or while actively scrubbing)
                 if (state.isReplay || seekBarFocused) {
@@ -805,93 +858,121 @@ fun TvPlayerScreen(
                     }
                 }
 
-                // Single-line sleek glass ribbon matching Mockup Tab 6!
+                // Stitch Video Player Action Pills Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Text(
-                                text = state.queueLabel.ifBlank { state.currentChannel?.name ?: "Live TV" },
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Text(
-                                text = if (state.isReplay) "REPLAY" else "LIVE",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(if (state.isReplay) Color.White.copy(alpha = 0.22f) else Color(0xFFDC2626))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                            val badgeText = listOfNotNull(resBadge, fpsLabel).joinToString("").ifBlank { qualityTier }
-                            if (!badgeText.isNullOrBlank()) {
-                                Text(
-                                    text = badgeText,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = ApexColors.PrimaryCta,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = ribbonMeta,
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.68f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    // 5 crisp pill buttons on the exact same row!
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TvOsdPill(
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvCornerPill(
                             label = if (state.isPlaying) "Pause" else "Play",
                             icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            isPrimaryDefault = true,
+                            primary = true,
                             modifier = Modifier.focusRequester(primaryOsdFocus)
                         ) { playbackManager.togglePlayPause() }
-                        TvOsdPill("Streams", Icons.Rounded.SwapHoriz) { activeDrawer = TvPlayerDrawer.CHANNELS }
-                        TvOsdPill("Multi", Icons.Rounded.GridView) { onOpenMultiview() }
-                        TvOsdPill("Audio", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
-                        TvOsdPill("More", Icons.Rounded.MoreHoriz) { activeDrawer = TvPlayerDrawer.MORE }
+                        if (state.isReplay) {
+                            TvCornerPill("15s back", Icons.Rounded.FastRewind) { performReplaySeek(-15_000L) }
+                        }
+                        TvCornerPill("Add to Multiview", Icons.Rounded.GridView) { onOpenMultiview() }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvCornerPill("Audio & CC", Icons.Rounded.GraphicEq) { activeDrawer = TvPlayerDrawer.AUDIO }
+                        TvCornerPill(
+                            label = if (showTicker) "Ticker: On" else "Quick Switch",
+                            icon = Icons.Rounded.SwapHoriz
+                        ) { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
+                        TvCornerPill("More", Icons.Rounded.MoreHoriz) { activeDrawer = TvPlayerDrawer.MORE }
+                    }
+                }
+
+                // Stitch Quick-Switch 4-card Alternate Feeds Strip inside bottom dock
+                if (state.queue.size > 1) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Switch stream · ${state.queue.size} matched feeds for ${state.queueLabel}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TvTokens.OnSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "All ${state.queue.size} channels →",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TvTokens.Primary,
+                                modifier = Modifier.tvFocusableClick(onClick = { activeDrawer = TvPlayerDrawer.CHANNELS })
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.queue.take(4).forEachIndexed { idx, ch ->
+                                val isNow = ch.id == state.currentChannel?.id
+                                var cf by remember { mutableStateOf(false) }
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(TvTokens.RadiusMd))
+                                        .background(TvTokens.SurfaceContainer)
+                                        .border(
+                                            if (cf || isNow) 2.dp else 1.dp,
+                                            if (cf) TvTokens.FocusRing else if (isNow) TvTokens.Primary else TvTokens.OutlineVariant,
+                                            RoundedCornerShape(TvTokens.RadiusMd)
+                                        )
+                                        .tvFocusableClick(
+                                            onClick = {
+                                                playbackManager.playChannel(ch, state.queue, state.queueLabel, isReplay = state.isReplay, resetTriedSet = true)
+                                            },
+                                            onFocusedChange = { cf = it }
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                        Text(ch.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = if (isNow) "Playing now · Top pick" else ch.groupTitle.ifBlank { "Backup feed" },
+                                            fontSize = 11.sp,
+                                            color = TvTokens.OnSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = tvChannelQualityTag(ch.name),
+                                        fontFamily = TvTokens.MonoFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isNow) TvTokens.Verified else TvTokens.OnSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Translucent Right-Side Tabbed Drawer with subtle alpha fade
+        // Stitch Quick Switch Slide-Over Drawer (left-docked over live video peek!)
         AnimatedVisibility(
             visible = activeDrawer != TvPlayerDrawer.NONE,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(140)),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
+                .align(Alignment.CenterStart)
                 .fillMaxHeight()
-                .width(384.dp)
-                .padding(top = 18.dp, bottom = 18.dp, end = 18.dp)
+                .width(460.dp)
         ) {
             val drawerTitle = when (activeDrawer) {
-                TvPlayerDrawer.CHANNELS -> "Channels"
-                TvPlayerDrawer.LIVE_SCORES -> "Live Scores"
+                TvPlayerDrawer.CHANNELS -> "Matched Feeds"
+                TvPlayerDrawer.LIVE_SCORES -> "Quick Switch"
                 TvPlayerDrawer.RECENT -> "Recent"
                 TvPlayerDrawer.AUDIO -> "Audio Tracks"
                 TvPlayerDrawer.GAME_STATS -> "Game Stats"
@@ -903,41 +984,50 @@ fun TvPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xEB0B0E14))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .background(TvTokens.SurfaceContainerLow.copy(alpha = 0.96f))
+                    .border(1.dp, TvTokens.OutlineVariant)
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(drawerTitle, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                    TvOsdPill(
-                        label = "Close",
-                        icon = Icons.Rounded.Close,
-                        modifier = Modifier.focusRequester(drawerFocus)
-                    ) { activeDrawer = TvPlayerDrawer.NONE }
-                }
-
-                // Clean tabbed switcher bar (Channels · Live · Recent · Stats)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TvDrawerTab("Channels", activeDrawer == TvPlayerDrawer.CHANNELS) { activeDrawer = TvPlayerDrawer.CHANNELS }
-                    TvDrawerTab("Live", activeDrawer == TvPlayerDrawer.LIVE_SCORES) { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
-                    TvDrawerTab("Recent", activeDrawer == TvPlayerDrawer.RECENT) { activeDrawer = TvPlayerDrawer.RECENT }
-                    TvDrawerTab("Stats", activeDrawer == TvPlayerDrawer.GAME_STATS) { activeDrawer = TvPlayerDrawer.GAME_STATS }
-                }
-
-                LazyColumn(
+                Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TvCornerPill(
+                                label = "Back",
+                                modifier = Modifier.focusRequester(drawerFocus)
+                            ) { activeDrawer = TvPlayerDrawer.NONE }
+                            Text(drawerTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                        }
+                        TvStatusScrimPill(
+                            text = "${liveGames.count { it.isLive }} live now",
+                            dotColor = TvTokens.Live,
+                            alpha = 1f
+                        )
+                    }
+
+                    // Clean tabbed switcher bar (Live · Streams · Recent · Stats)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TvStitchFilterPill("All Live", activeDrawer == TvPlayerDrawer.LIVE_SCORES) { activeDrawer = TvPlayerDrawer.LIVE_SCORES }
+                        TvStitchFilterPill("Feeds", activeDrawer == TvPlayerDrawer.CHANNELS) { activeDrawer = TvPlayerDrawer.CHANNELS }
+                        TvStitchFilterPill("Recent", activeDrawer == TvPlayerDrawer.RECENT) { activeDrawer = TvPlayerDrawer.RECENT }
+                        TvStitchFilterPill("Stats", activeDrawer == TvPlayerDrawer.GAME_STATS) { activeDrawer = TvPlayerDrawer.GAME_STATS }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 12.dp)
+                    ) {
                     when (activeDrawer) {
                         TvPlayerDrawer.CHANNELS -> {
                             itemsIndexed(state.queue, key = { i, ch -> "dch_${ch.id}_$i" }) { _, ch ->
@@ -1177,6 +1267,30 @@ fun TvPlayerScreen(
 
                         TvPlayerDrawer.NONE -> Unit
                     }
+                    }
+                }
+                // Stitch Quick Switch Drawer Footer
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.dp, Color.Transparent)
+                        .padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "D-pad ▲ ▼ Browse · OK Switch · ◀ Close",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TvTokens.OnSurfaceVariant
+                    )
+                    Text(
+                        text = "Close →",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TvTokens.Primary,
+                        modifier = Modifier.tvFocusableClick(onClick = { activeDrawer = TvPlayerDrawer.NONE })
+                    )
                 }
             }
         }

@@ -69,10 +69,11 @@ fun BennysTvApp(container: AppContainer) {
     var multiviewSecondaryBackups by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var statsGame by remember { mutableStateOf<Game?>(null) }
+    var statsFocusAway by remember { mutableStateOf(true) }
+    var selectedNetworkId by remember { mutableStateOf<String?>(null) }
     var lastWebEvent by remember { mutableStateOf<String?>(null) }
     var tvToastMessage by remember { mutableStateOf<String?>(null) }
     var recentTvChannels by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
-    var showHomeSearch by remember { mutableStateOf(false) }
     var dismissedOnboarding by remember { mutableStateOf(false) }
 
     val savedMultiviewLayout by container.settingsRepository.multiviewLayout.collectAsStateWithLifecycle(
@@ -289,6 +290,16 @@ fun BennysTvApp(container: AppContainer) {
                     selectedGame = null
                     activeDestination = TvDestination.LiveTv
                 },
+                onOpenTeamStats = { g, isAway ->
+                    selectedGame = null
+                    statsFocusAway = isAway
+                    statsGame = g
+                },
+                onOpenNetwork = { netId ->
+                    selectedGame = null
+                    selectedNetworkId = netId
+                    activeDestination = TvDestination.Networks
+                },
                 onBack = { selectedGame = null }
             )
         }
@@ -296,15 +307,25 @@ fun BennysTvApp(container: AppContainer) {
         statsGame != null -> {
             val sg = statsGame!!
             val sgMatches = scoresState.matchedByGameId[sg.id].orEmpty()
+            val focusTeam = if (statsFocusAway) sg.awayTeam else sg.homeTeam
+            val isFollowing = focusTeam.favoriteKey(sg.league) in scoresState.favoriteTeamKeys
             TvStatsScreen(
                 game = sg,
+                focusAwayTeam = statsFocusAway,
                 espnRepository = container.espnRepository,
+                allGames = scoresState.games,
                 hasMatchedChannel = sgMatches.isNotEmpty(),
+                isFollowing = isFollowing,
+                onToggleFollow = { scoresVm.toggleFavoriteTeam(focusTeam.toFavoriteTeam(sg.league)) },
                 onWatch = sgMatches.firstOrNull()?.let { best ->
                     {
                         statsGame = null
                         openPlayer(best.channel, sgMatches.map { it.channel }, sg.displayMatchup, sg.isFinal)
                     }
+                },
+                onOpenGame = { target ->
+                    statsGame = null
+                    selectedGame = target
                 },
                 onBack = { statsGame = null }
             )
@@ -363,124 +384,135 @@ fun BennysTvApp(container: AppContainer) {
         }
 
         else -> {
-            BackHandler(enabled = activeDestination != TvDestination.Home && activeDestination != TvDestination.Settings) {
+            BackHandler(enabled = activeDestination != TvDestination.Home) {
                 activeDestination = TvDestination.Home
             }
             val showOnboarding = playlists.isEmpty() && !dismissedOnboarding && activeDestination == TvDestination.Home
 
-            TvBackdrop {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        TvTopPillDock(
-                            active = activeDestination,
-                            syncedPlaylistCount = enabledCount,
-                            activeChannelName = playbackState.currentChannel?.name,
-                            spoilersHidden = globalSpoilersHidden,
-                            showSearchButton = activeDestination == TvDestination.Home && !showOnboarding,
-                            isSearchOpen = showHomeSearch,
-                            onSelect = { dest ->
-                                if (dest == TvDestination.Multiview) {
-                                    multiviewPrimaryChannel = playbackState.currentChannel
-                                    multiviewSecondaryChannel = null
-                                    container.playbackManager.stop()
-                                    isMultiviewOpen = true
-                                } else {
-                                    showHomeSearch = false
-                                    activeDestination = dest
-                                }
-                            },
-                            onOpenNowPlaying = openCurrentPlayer,
-                            onToggleSearch = {
-                                val next = !showHomeSearch
-                                showHomeSearch = next
-                                if (!next) {
-                                    scoresVm.setSearchActive(false)
-                                    scoresVm.updateSearchQuery("")
-                                }
-                            },
-                            onToggleSpoilers = {
-                                scope.launch {
-                                    val next = !globalSpoilersHidden
-                                    container.settingsRepository.setSpoilerSettings(
-                                        spoilers.copy(
-                                            hideAllLiveScores = next,
-                                            hideCompletedScores = next,
-                                            hideReplayScores = if (next) true else spoilers.hideReplayScores
-                                        )
-                                    )
-                                }
-                            }
+            val goToDest: (TvDestination) -> Unit = { dest ->
+                if (dest == TvDestination.Multiview) {
+                    multiviewPrimaryChannel = playbackState.currentChannel
+                    multiviewSecondaryChannel = null
+                    container.playbackManager.stop()
+                    isMultiviewOpen = true
+                } else {
+                    activeDestination = dest
+                }
+            }
+            val toggleSpoilersGlobal: () -> Unit = {
+                scope.launch {
+                    val next = !globalSpoilersHidden
+                    container.settingsRepository.setSpoilerSettings(
+                        spoilers.copy(
+                            hideAllLiveScores = next,
+                            hideCompletedScores = next,
+                            hideReplayScores = if (next) true else spoilers.hideReplayScores
                         )
+                    )
+                }
+            }
 
-                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                            when {
-                                showOnboarding -> TvQrOnboardingScreen(
-                                    setupUrl = tvWebServer.setupUrl,
-                                    onAddManually = {
-                                        dismissedOnboarding = true
-                                        activeDestination = TvDestination.Settings
-                                    },
-                                    onSkip = { dismissedOnboarding = true }
-                                )
+            Box(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
+                when {
+                    showOnboarding -> TvQrOnboardingScreen(
+                        setupUrl = tvWebServer.setupUrl,
+                        onAddManually = {
+                            dismissedOnboarding = true
+                            activeDestination = TvDestination.Settings
+                        },
+                        onSkip = { dismissedOnboarding = true }
+                    )
 
-                                activeDestination == TvDestination.LiveTv -> TvLiveTvScreen(
-                                    viewModel = channelsVm,
-                                    database = container.database,
-                                    onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) }
-                                )
+                    activeDestination == TvDestination.LiveTv -> TvLiveTvScreen(
+                        viewModel = channelsVm,
+                        database = container.database,
+                        onOpenSearch = { activeDestination = TvDestination.Search },
+                        onOpenNetworks = { netId ->
+                            selectedNetworkId = netId
+                            activeDestination = TvDestination.Networks
+                        },
+                        onManageChannels = { activeDestination = TvDestination.Settings },
+                        onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                        onBack = { activeDestination = TvDestination.Home }
+                    )
 
-                                activeDestination == TvDestination.Settings -> TvSettingsScreen(
-                                    container = container,
-                                    tvWebServer = tvWebServer,
-                                    lastWebEvent = lastWebEvent,
-                                    onOpenLiveTv = { activeDestination = TvDestination.LiveTv },
-                                    onOpenPlayer = openCurrentPlayer
-                                )
+                    activeDestination == TvDestination.Networks -> TvNetworksScreen(
+                        allChannels = allChannels,
+                        games = scoresState.games,
+                        database = container.database,
+                        initialNetworkId = selectedNetworkId,
+                        onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                        onRefreshGames = { scoresVm.refresh(showPullIndicator = true) },
+                        onBack = { activeDestination = TvDestination.Home }
+                    )
 
-                                else -> TvHomeScreen(
-                                    destination = activeDestination,
-                                    scoresViewModel = scoresVm,
-                                    container = container,
-                                    showSearch = showHomeSearch,
-                                    onSelectDestination = {
-                                        showHomeSearch = false
-                                        activeDestination = it
-                                    },
-                                    onOpenGame = { selectedGame = it },
-                                    onWatchBestGame = watchBestForGame,
-                                    onOpenMultiviewGame = openMultiviewForGame,
-                                    onWatchChannel = openPlayer
-                                )
-                            }
-                        }
-                    }
+                    activeDestination == TvDestination.Search -> TvSearchScreen(
+                        games = scoresState.games,
+                        allChannels = allChannels,
+                        cachedReplays = container.replayRepository.getCachedReplays(),
+                        onOpenGame = { selectedGame = it },
+                        onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                        onOpenNetwork = { netId ->
+                            selectedNetworkId = netId
+                            activeDestination = TvDestination.Networks
+                        },
+                        onBack = { activeDestination = TvDestination.Home }
+                    )
 
-                    // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV
-                    tvToastMessage?.let { toast ->
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 68.dp, start = 24.dp, end = 24.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(ApexColors.SuccessGreenSoft)
-                                .border(1.5.dp, ApexColors.SuccessGreen, RoundedCornerShape(14.dp))
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = ApexColors.SuccessGreen,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = toast,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ApexColors.TextPrimary
-                            )
-                        }
+                    activeDestination == TvDestination.Settings -> TvSettingsScreen(
+                        container = container,
+                        tvWebServer = tvWebServer,
+                        lastWebEvent = lastWebEvent,
+                        onOpenLiveTv = { activeDestination = TvDestination.LiveTv },
+                        onOpenPlayer = openCurrentPlayer,
+                        onBack = { activeDestination = TvDestination.Home }
+                    )
+
+                    else -> TvHomeScreen(
+                        destination = activeDestination,
+                        scoresViewModel = scoresVm,
+                        container = container,
+                        activeChannelName = playbackState.currentChannel?.name,
+                        spoilersHidden = globalSpoilersHidden,
+                        onSelectDestination = goToDest,
+                        onOpenNowPlaying = openCurrentPlayer,
+                        onToggleSpoilers = toggleSpoilersGlobal,
+                        onOpenGame = { selectedGame = it },
+                        onOpenTeamStats = { g, isAway ->
+                            statsFocusAway = isAway
+                            statsGame = g
+                        },
+                        onWatchBestGame = watchBestForGame,
+                        onOpenMultiviewGame = openMultiviewForGame,
+                        onWatchChannel = openPlayer
+                    )
+                }
+
+                // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV
+                tvToastMessage?.let { toast ->
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 68.dp, start = 24.dp, end = 24.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(TvTokens.SurfaceContainerHigh)
+                            .border(1.5.dp, TvTokens.Verified, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = TvTokens.Verified,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = toast,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TvTokens.OnSurface
+                        )
                     }
                 }
             }
