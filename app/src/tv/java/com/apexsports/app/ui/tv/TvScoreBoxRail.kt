@@ -11,10 +11,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
@@ -262,12 +263,15 @@ fun TvScoreBoxExpandedDrawerOverlay(
             enter = fadeIn(tween(180, easing = DrawerEaseOut)),
             exit = fadeOut(tween(150, easing = FastOutLinearInEasing))
         ) {
-            val scrimInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.50f))
-                    .clickable(interactionSource = scrimInteraction, indication = null, onClick = onClose)
+                    // Pointer-only dismissal: a clickable scrim becomes a D-pad focus stop
+                    // and can steal focus from the drawer or underlying screen.
+                    .pointerInput(onClose) {
+                        detectTapGestures(onTap = { onClose() })
+                    }
             )
         }
 
