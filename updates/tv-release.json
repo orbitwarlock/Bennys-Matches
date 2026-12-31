@@ -1,8 +1,8 @@
 {
-  "versionCode": 36,
-  "versionName": "1.9.7",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.7.apk",
-  "sha256": "461cd341ca73dac046de4b6754ee256877128d609504ccbc77534734b36c5d1b",
-  "releaseNotes": "v1.9.7 (TV Only): Includes all 6 upstream main commits through 35a0000 — explicit Left/Right handling on the slim rail, removed 320/380ms rail auto-open timing gates that stranded D-pad focus during rapid navigation, unified Event Page drawer navigation with independent event focus memory (restoring exact event card focus after Back/Right), and prevented live matchup refreshes from resetting event screen focus. Verified with :app:testTvDebugUnitTest and :app:assembleTvRelease.",
+  "versionCode": 37,
+  "versionName": "1.9.8",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.8.apk",
+  "sha256": "1e0955e13db569f7ceaece745e9bed134c85ca84c3d54548bbfdf8c847e22536",
+  "releaseNotes": "v1.9.8 (TV Only): Built from upstream main commit 88a0a90 — ranked stream failover, stream startup & recovery attempt diagnostics in Video Stats, replay seek unavailable feedback, low-RAM multiview improvements, stable OK-only Settings pane switching, favorite-team & live-first Search ranking, and Android TV CI checks workflow. Verified with :app:testTvDebugUnitTest (44/44), :app:testMobileDebugUnitTest (39/39), and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }
