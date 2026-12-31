@@ -621,12 +621,13 @@ fun BennysTvApp(container: AppContainer) {
                                 }
                             },
                             onAutoExpandOnLeft = {
-                                val now = System.currentTimeMillis()
-                                val screenReady = now - screenEnteredAtMs > 320L
-                                val pastCooldown = now - lastDrawerCloseMs > 380L
                                 val intentionalLeft = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                                if (!isNavDrawerOpen && screenReady && pastCooldown && intentionalLeft) {
+                                // The previous 320/380ms cooldowns could strand D-pad focus
+                                // on the collapsed rail when the user navigated quickly.
+                                // Open only when an actual Left press moved focus into the rail.
+                                if (!isNavDrawerOpen && intentionalLeft) {
                                     drawerOriginDestination = activeDestination
+                                    lastDirKeyCode = -1
                                     isNavDrawerOpen = true
                                 }
                             },
