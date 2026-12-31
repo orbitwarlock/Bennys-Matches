@@ -92,6 +92,7 @@ fun BennysTvApp(container: AppContainer) {
     var drawerOriginDestination by remember { mutableStateOf<TvDestination?>(null) }
     // Matchup is a distinct surface; its rail must share the same drawer owner.
     val eventContentFocus = remember { FocusRequester() }
+    val eventEntryFocus = remember { FocusRequester() }
     var eventDrawerReturnTick by remember { mutableStateOf(0) }
     var eventDrawerOriginGameId by remember { mutableStateOf<String?>(null) }
     var eventRailDirection by remember { mutableStateOf(-1) }
@@ -304,7 +305,7 @@ fun BennysTvApp(container: AppContainer) {
                         withFrameNanos { }
                         withFrameNanos { }
                         if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
-                            runCatching { eventContentFocus.requestFocus() }
+                            runCatching { eventEntryFocus.requestFocus() }
                         }
                     }
                 }
@@ -330,7 +331,7 @@ fun BennysTvApp(container: AppContainer) {
                     onExitRight = {
                         eventRailDirection = -1
                         if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
-                            runCatching { eventContentFocus.requestFocus() }
+                            runCatching { eventEntryFocus.requestFocus() }
                         }
                     },
                     onResume = {
@@ -393,7 +394,7 @@ fun BennysTvApp(container: AppContainer) {
                             activeDestination = TvDestination.Networks
                         },
                         onBack = { selectedGame = null },
-                        initialFocusRequester = eventContentFocus
+                        initialFocusRequester = eventEntryFocus
                     )
                 }
                 }
