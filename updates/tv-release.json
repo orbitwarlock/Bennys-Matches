@@ -1,8 +1,8 @@
 {
-  "versionCode": 34,
-  "versionName": "1.9.5",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.5.apk",
-  "sha256": "944fcb6c95fae3a833d6828650bed5b872503832e3a097d442b3e58d22d114d7",
-  "releaseNotes": "v1.9.5 (TV Only): Complete static audit P1/P2 fixes. Search keyboard now includes all digits 0-9 in an even 6x6 grid with focusGroup/edge navigation to filters & results, plus pre-normalized TvSearchEngine (3.7x-4.4x faster at 10k-50k channels). Upgraded AppContainer.channelIndexFlow to a shared Dispatchers.Default StateFlow and removed synchronous UI-thread index/playlist building from Multiview (eliminating 58-223ms spikes). Game Hub Scan quality now runs bounded concurrency (max 2) with 8s per-stream timeout and cancellation on leave (~1.84x faster). Fixed single-owner focus so background score updates never steal focus back to card #0 and removed dead legacy HUB focus calls in Settings.",
+  "versionCode": 35,
+  "versionName": "1.9.6",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.6.apk",
+  "sha256": "692dc901e2161cc38801c14ea0a8695e7bbc4a4dbe53edd9898dc5aa0df44f04",
+  "releaseNotes": "v1.9.6 (TV Only): Includes upstream main commits through 094d83a — pointer-only navigation drawer scrim (no D-pad focus trap), scrolls selected drawer item into view before focusing, and saves/restores previous content D-pad focus when dismissing the drawer. Added @OptIn(ExperimentalComposeUiApi::class) for saveFocusedChild()/restoreFocusedChild() so TV compiles cleanly. All TV unit tests passing.",
   "minAndroidSdk": 26
 }

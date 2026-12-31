@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
@@ -66,6 +67,7 @@ import kotlinx.coroutines.withContext
  * - Full-screen Broadcast Game Hub (replaces mobile MatchupBottomSheet)
  * - Always-on TvWebServer on port 8765 for QR Setup (/setup), Web Remote (/watch) & Send to TV
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun BennysTvApp(container: AppContainer) {
     val scope = rememberCoroutineScope()
