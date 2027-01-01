@@ -20,6 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.apexsports.app.ui.theme.ApexThemePalette
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,39 +48,73 @@ import androidx.compose.ui.unit.sp
  */
 object TvTokens {
     // Semantic
-    val Live = Color(0xFFF04B4B)
+    var Live by mutableStateOf(Color(0xFFF04B4B)); private set
     val OnLive = Color(0xFF1C1C1C)
-    val Verified = Color(0xFF22C55E)
+    var Verified by mutableStateOf(Color(0xFF22C55E)); private set
     val OnVerified = Color(0xFF052E16)
-    val FocusRing = Color(0xFFFFFFFF)
+    var FocusRing by mutableStateOf(Color(0xFFFFFFFF)); private set
 
     // ScoreBox Purple primary accent
-    val Primary = Color(0xFFA78BFA)
-    val OnPrimary = Color(0xFF180A36)
-    val PrimaryContainer = Color(0xFF7C3AED)
-    val OnPrimaryContainer = Color(0xFFFFFFFF)
-    val Secondary = Color(0xFFC4B5FD)
-    val OnSecondary = Color(0xFF1E1338)
-    val SecondaryContainer = Color(0xFF2D254D)
-    val OnSecondaryContainer = Color(0xFFE2D9FF)
-    val Tertiary = Color(0xFFFBBF24)
-    val Error = Color(0xFFEF4444)
-    val ErrorContainer = Color(0xFF3F1317)
+    var Primary by mutableStateOf(Color(0xFFA78BFA)); private set
+    var OnPrimary by mutableStateOf(Color(0xFF180A36)); private set
+    var PrimaryContainer by mutableStateOf(Color(0xFF7C3AED)); private set
+    var OnPrimaryContainer by mutableStateOf(Color(0xFFFFFFFF)); private set
+    var Secondary by mutableStateOf(Color(0xFFC4B5FD)); private set
+    var OnSecondary by mutableStateOf(Color(0xFF1E1338)); private set
+    var SecondaryContainer by mutableStateOf(Color(0xFF2D254D)); private set
+    var OnSecondaryContainer by mutableStateOf(Color(0xFFE2D9FF)); private set
+    var Tertiary by mutableStateOf(Color(0xFFFBBF24)); private set
+    var Error by mutableStateOf(Color(0xFFEF4444)); private set
+    var ErrorContainer by mutableStateOf(Color(0xFF3F1317)); private set
 
     // Deep slate/navy surfaces
-    val RailBackground = Color(0xFF0B0D14)
-    val Background = Color(0xFF131620)
-    val Surface = Color(0xFF131620)
-    val SurfaceContainerLowest = Color(0xFF0D0F17)
-    val SurfaceContainerLow = Color(0xFF171A25)
-    val SurfaceContainer = Color(0xFF1D202C)
-    val SurfaceContainerHigh = Color(0xFF262A38)
-    val SurfaceContainerHighest = Color(0xFF313647)
+    var RailBackground by mutableStateOf(Color(0xFF0B0D14)); private set
+    var Background by mutableStateOf(Color(0xFF131620)); private set
+    var Surface by mutableStateOf(Color(0xFF131620)); private set
+    var SurfaceContainerLowest by mutableStateOf(Color(0xFF0D0F17)); private set
+    var SurfaceContainerLow by mutableStateOf(Color(0xFF171A25)); private set
+    var SurfaceContainer by mutableStateOf(Color(0xFF1D202C)); private set
+    var SurfaceContainerHigh by mutableStateOf(Color(0xFF262A38)); private set
+    var SurfaceContainerHighest by mutableStateOf(Color(0xFF313647)); private set
 
-    val OnSurface = Color(0xFFF4F6FB)
-    val OnSurfaceVariant = Color(0xFFAEB5C9)
-    val Outline = Color(0xFF7D8499)
-    val OutlineVariant = Color(0xFF34394B)
+    var OnSurface by mutableStateOf(Color(0xFFF4F6FB)); private set
+    var OnSurfaceVariant by mutableStateOf(Color(0xFFAEB5C9)); private set
+    var Outline by mutableStateOf(Color(0xFF7D8499)); private set
+    var OutlineVariant by mutableStateOf(Color(0xFF34394B)); private set
+
+    /**
+     * Connect the existing saved application theme to every TV surface.
+     * Compose snapshot state triggers recomposition only where a token is read.
+     * Focus highlights remain white with dark text for remote accessibility.
+     */
+    fun applyPalette(p: ApexThemePalette) {
+        Live = p.liveRed
+        Verified = p.successGreen
+        FocusRing = Color.White
+        Primary = p.accentBlue
+        OnPrimary = p.onPrimaryCta
+        PrimaryContainer = p.primaryCta
+        OnPrimaryContainer = p.onPrimaryCta
+        Secondary = p.accentBlue
+        OnSecondary = p.textPrimary
+        SecondaryContainer = p.secondarySurface
+        OnSecondaryContainer = p.textPrimary
+        Tertiary = p.warningAmber
+        Error = p.liveRed
+        ErrorContainer = p.liveRedSoft
+        RailBackground = p.background
+        Background = p.background
+        Surface = p.background
+        SurfaceContainerLowest = p.background
+        SurfaceContainerLow = p.cardSurface
+        SurfaceContainer = p.cardSurface
+        SurfaceContainerHigh = p.secondarySurface
+        SurfaceContainerHighest = p.tertiarySurface
+        OnSurface = p.textPrimary
+        OnSurfaceVariant = p.textSecondary
+        Outline = p.textTertiary
+        OutlineVariant = p.hairlineBorder
+    }
 
     // Corner radii
     val RadiusSm = 6.dp
