@@ -1,6 +1,6 @@
 package com.apexsports.app.ui.tv
 
-import android.os.Choreographer
+import android.view.Choreographer
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
