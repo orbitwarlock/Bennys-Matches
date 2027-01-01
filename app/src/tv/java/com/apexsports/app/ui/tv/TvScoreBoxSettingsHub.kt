@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -137,12 +139,25 @@ internal fun TvScoreBoxSettingsHub(
 
     val panes = ScoreBoxSettingsPane.entries
     val paneRequesters = remember { panes.associateWith { FocusRequester() } }
+    val rightPaneListState = rememberLazyListState()
     val rightPaneFirstFocus = remember { FocusRequester() }
+    var rightPaneFocusTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
         runCatching { paneRequesters[activePane]?.requestFocus() }
+    }
+
+    // Move focus into the right pane ONLY after Compose finishes mounting the new pane's items!
+    // (Calling requestFocus() synchronously inside onClick focused the unmounting pane and dropped the cursor.)
+    LaunchedEffect(rightPaneFocusTick) {
+        if (rightPaneFocusTick > 0) {
+            rightPaneListState.scrollToItem(0)
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { rightPaneFirstFocus.requestFocus() }
+        }
     }
 
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
@@ -200,7 +215,7 @@ internal fun TvScoreBoxSettingsHub(
                             onClick = {
                                 activePane = pane
                                 onPaneChanged(pane)
-                                runCatching { rightPaneFirstFocus.requestFocus() }
+                                rightPaneFocusTick++
                             },
                             onFocusedChange = { focused = it }
                             // Only OK changes panes; passing over an item cannot rebuild content.
@@ -226,6 +241,7 @@ internal fun TvScoreBoxSettingsHub(
         // RIGHT: Dynamic Settings Pane Content (Left returns cleanly to the active Settings category!)
         val activeLeftReq = paneRequesters.getValue(activePane)
         LazyColumn(
+            state = rightPaneListState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -421,7 +437,7 @@ internal fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.DISPLAY -> {
-                    item {
+                    item(key = "disp_themes") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Theme preview", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                             AppThemeOption.entries.chunked(3).forEachIndexed { rIdx, rowOpts ->
@@ -459,7 +475,7 @@ internal fun TvScoreBoxSettingsHub(
                             }
                         }
                     }
-                    item {
+                    item(key = "disp_appearance") {
                         SbSettingsActionRow(
                             title = "Appearance & card styles",
                             subtitle = "Diagonal split, glow frame, side bars & full theme controls",
@@ -470,13 +486,13 @@ internal fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.PLAYBACK -> {
-                    item { SbSettingsActionRow("Stream format", "Preferred live playback format", streamFormat.label, onOpenPlayerSettings, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
-                    item { SbSettingsActionRow("Auto failover", "Automatically switch backup feeds on stall", if (autoFailover) "On · ${stallTimeout}s" else "Off", onOpenPlayerSettings) }
-                    item { SbSettingsActionRow("Scores & refresh", "Auto refresh interval & grouping", "Open", onOpenScoresSettings) }
+                    item(key = "pb_format") { SbSettingsActionRow("Stream format", "Preferred live playback format", streamFormat.label, onOpenPlayerSettings, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
+                    item(key = "pb_failover") { SbSettingsActionRow("Auto failover", "Automatically switch backup feeds on stall", if (autoFailover) "On · ${stallTimeout}s" else "Off", onOpenPlayerSettings) }
+                    item(key = "pb_scores") { SbSettingsActionRow("Scores & refresh", "Auto refresh interval & grouping", "Open", onOpenScoresSettings) }
                 }
 
                 ScoreBoxSettingsPane.SYSTEM -> {
-                    item {
+                    item(key = "sys_spoilers") {
                         SbSettingsActionRow(
                             title = "Hide scores (Spoiler-free)",
                             subtitle = "Masks live and final scores across Home & Replays.",
@@ -486,14 +502,14 @@ internal fun TvScoreBoxSettingsHub(
                             onClick = onToggleSpoilers
                         )
                     }
-                    item {
+                    item(key = "sys_storage") {
                         SbSettingsActionRow("Storage & updates", "Cache sizes, EPG database & OTA updates", "Open", onOpenStorage)
                     }
-                    item {
+                    item(key = "sys_diag") {
                         SbSettingsActionRow("Errors & crash log", "Inspect diagnostics on this TV", "Open", onOpenDiagnostics)
                     }
                     // Video 1 Red-outlined Danger Zone Card!
-                    item {
+                    item(key = "sys_danger") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -517,11 +533,12 @@ internal fun TvScoreBoxSettingsHub(
                                 text = "Clear caches",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White,
+                                color = if (rf) Color(0xFF0B0D14) else Color.White,
                                 modifier = Modifier
+                                    .tvFocusScale(rf, 1.04f)
                                     .clip(RoundedCornerShape(TvTokens.RadiusMd))
-                                    .background(Color(0xFFDC2626))
-                                    .border(if (rf) 2.dp else 0.dp, Color.White, RoundedCornerShape(TvTokens.RadiusMd))
+                                    .background(if (rf) TvTokens.FocusRing else Color(0xFFDC2626))
+                                    .border(if (rf) 3.dp else 0.dp, Color.White, RoundedCornerShape(TvTokens.RadiusMd))
                                     .tvFocusableClick(onClick = onClearCaches, onFocusedChange = { rf = it })
                                     .padding(horizontal = 16.dp, vertical = 9.dp)
                             )
@@ -530,7 +547,7 @@ internal fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.PHONE_SETUP -> {
-                    item {
+                    item(key = "phone_qr") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -556,12 +573,12 @@ internal fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.APIS -> {
-                    item { SbSettingsActionRow("API Keys & Integrations", "Configure ICKX, Boxerbook & TheSportsDB keys", "Open", onOpenApis, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
+                    item(key = "apis_keys") { SbSettingsActionRow("API Keys & Integrations", "Configure ICKX, Boxerbook & TheSportsDB keys", "Open", onOpenApis, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
                 }
 
                 ScoreBoxSettingsPane.ABOUT -> {
-                    item { SbSettingsActionRow("Version", "Benny's Matches TV (Android TV)", "v${BuildConfig.VERSION_NAME}", onCheckUpdates, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
-                    item { TvCornerPill("Check for updates", Icons.Rounded.Refresh, primary = true, onClick = onCheckUpdates) }
+                    item(key = "about_ver") { SbSettingsActionRow("Version", "Benny's Matches TV (Android TV)", "v${BuildConfig.VERSION_NAME}", onCheckUpdates, modifier = Modifier.focusRequester(rightPaneFirstFocus)) }
+                    item(key = "about_upd") { TvCornerPill("Check for updates", Icons.Rounded.Refresh, primary = true, onClick = onCheckUpdates) }
                 }
             }
         }

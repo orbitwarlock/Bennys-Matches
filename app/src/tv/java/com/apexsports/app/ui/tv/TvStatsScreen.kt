@@ -27,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -99,7 +102,11 @@ fun TvStatsScreen(
         }
     }
 
+    val initialTabFocus = remember { FocusRequester() }
     LaunchedEffect(game.compositeKey) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { initialTabFocus.requestFocus() }
         loading = true
         detail = runCatching { espnRepository.fetchEventDetail(game) }.getOrNull()
         loading = false
@@ -202,8 +209,12 @@ fun TvStatsScreen(
             // Top bar: Purple active tab pill + Refresh + Clock
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScoreBoxTeamTab.entries.forEach { tab ->
-                        TvStitchFilterPill(tab.label, activeTab == tab) { activeTab = tab }
+                    ScoreBoxTeamTab.entries.forEachIndexed { idx, tab ->
+                        TvStitchFilterPill(
+                            label = tab.label,
+                            selected = activeTab == tab,
+                            modifier = if (idx == 0) Modifier.focusRequester(initialTabFocus) else Modifier
+                        ) { activeTab = tab }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

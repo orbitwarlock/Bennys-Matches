@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,12 @@ fun TvLeaguePageScreen(
     var activeTab by remember { mutableStateOf(ScoreBoxLeagueTab.SCHEDULE) }
     var clockLabel by remember {
         mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_LG_CLOCK_FMT))
+    }
+
+    LaunchedEffect(league) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { initialFocusRequester.requestFocus() }
     }
 
     LaunchedEffect(Unit) {

@@ -602,9 +602,15 @@ fun BennysTvApp(container: AppContainer) {
                     screenEnteredAtMs = System.currentTimeMillis()
                     lastDirKeyCode = -1
                 }
-                // 3-tier focus restore on drawer close: exact saved child -> visible neighbor right -> screen entry.
+                // On Home destinations, TvHomeScreen owns drawerReturnTick directly via lastFocusedCardRequester
+                // so returning from the left nav ALWAYS puts the bright white focus ring on a real game card.
+                val isHomeManagedDest = activeDestination == TvDestination.Home ||
+                    activeDestination == TvDestination.LiveNow ||
+                    activeDestination == TvDestination.Upcoming ||
+                    activeDestination == TvDestination.MyTeams
                 LaunchedEffect(drawerReturnTick) {
-                    if (drawerReturnTick > 0 && !isNavDrawerOpen && !showOnboarding) {
+                    if (drawerReturnTick > 0 && !isNavDrawerOpen && !showOnboarding && !isHomeManagedDest) {
+                        withFrameNanos { }
                         withFrameNanos { }
                         val restored = if (drawerOriginDestination == activeDestination) {
                             runCatching { contentFocusMemory.restoreFocusedChild() }.getOrDefault(false)

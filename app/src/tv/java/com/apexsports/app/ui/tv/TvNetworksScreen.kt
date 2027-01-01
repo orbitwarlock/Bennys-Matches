@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,11 +87,26 @@ fun TvNetworksScreen(
         mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_NET_CLOCK_FMT))
     }
 
+    val editDoneFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { initialFocusRequester.requestFocus() }
         while (true) {
             delay(30_000L)
             clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_NET_CLOCK_FMT)
         }
+    }
+    var seenEditToggle by remember { mutableStateOf(false) }
+    LaunchedEffect(editMode) {
+        if (!seenEditToggle) {
+            seenEditToggle = true
+            return@LaunchedEffect
+        }
+        withFrameNanos { }
+        withFrameNanos { }
+        if (editMode) runCatching { editDoneFocus.requestFocus() }
+        else runCatching { initialFocusRequester.requestFocus() }
     }
 
     // Index provider channels on a background dispatcher, and reuse across visits.
@@ -273,7 +289,11 @@ fun TvNetworksScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TvCornerPill("Refresh games", Icons.Rounded.Refresh, onClick = onRefreshGames)
                     TvStatusScrimPill(clockLabel, alpha = 1f)
-                    TvCornerPill(if (editMode) "Done" else "Edit", primary = editMode) { editMode = !editMode }
+                    TvCornerPill(
+                        label = if (editMode) "Done" else "Edit",
+                        primary = editMode,
+                        modifier = Modifier.focusRequester(editDoneFocus)
+                    ) { editMode = !editMode }
                 }
             }
 

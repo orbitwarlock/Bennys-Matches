@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +91,9 @@ fun TvGamesScheduleScreen(
     }
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { initialFocusRequester.requestFocus() }
         while (true) {
             delay(30_000L)
             clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(SB_GS_CLOCK_FMT)
@@ -206,7 +210,7 @@ fun TvGamesScheduleScreen(
                     val selected = state.selectedDateIndex == idx
                     Column(
                         modifier = Modifier
-                            .then(if (idx == 0) Modifier.focusRequester(firstGridFocus) else Modifier)
+                            .then(if (idx == state.selectedDateIndex) Modifier.focusRequester(firstGridFocus) else Modifier)
                             .tvFocusScale(focused, 1.05f)
                             .clip(RoundedCornerShape(TvTokens.RadiusMd))
                             .background(if (focused) TvTokens.FocusRing else if (selected) TvTokens.PrimaryContainer else TvTokens.SurfaceContainer)
