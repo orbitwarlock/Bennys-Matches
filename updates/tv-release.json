@@ -1,8 +1,8 @@
 {
-  "versionCode": 43,
-  "versionName": "1.9.14",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.14.apk",
-  "sha256": "1abeb78d68719b6161f9fc0eaa3c5aff91fef96d9982afc8f4cef03c4ece5c5b",
-  "releaseNotes": "v1.9.14 (TV Only): Instant first-press Left navigation rail & Hero-matching diagonal Home event cards — fixes the 1-frame Compose state lag in focusProperties.enter that cancelled the first DPAD_LEFT press into the rail (now checks FocusDirection.Left synchronously with a zero-lag trigger ref across every screen), and updates ScoreBoxGameCard to match the Hero banner's exact left-to-right diagonal split (verticalSplit=false, diagonalRatio=0.055f) with Away team on the left, score/VS in the middle, Home team on the right, and a 3.5dp white focus ring. Verified with :app:testTvDebugUnitTest (47/47) and :app:assembleTvRelease.",
+  "versionCode": 44,
+  "versionName": "1.9.15",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.15.apk",
+  "sha256": "78dc94b340d8f6e3094f8a0b4dec6b013690eb921ddbd436d35fb7d83af34a72",
+  "releaseNotes": "v1.9.15 (TV Only): Automatic live score refresh & Upcoming->Live transitions — wires lifecycle-aware score polling into BennysTvApp (respects saved RefreshInterval, default 30s, pauses during background or fullscreen playback/multiview, silent refresh with zero focus jump) and enhances ScoresViewModel.shouldPollScores() to also poll when games are within 5 min of kickoff or past scheduled start (plus a 2-min quiet-slate fallback). Verified with :app:testTvDebugUnitTest (52/52), :app:testMobileDebugUnitTest (44/44), and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }

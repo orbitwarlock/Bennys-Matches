@@ -439,12 +439,27 @@ class ScoresViewModel(
         fetchGames(forceRefresh = true, showPullIndicator = showPullIndicator)
     }
 
-    fun pollIfNeeded() {
+    fun pollIfNeeded(nowEpochMillis: Long = System.currentTimeMillis()) {
         val state = uiState.value
-        if (state.refreshInterval == RefreshInterval.MANUAL) return
-        // Only poll network during active live games on Today's slate (saves API calls & battery)
-        if (state.hasActiveGames && state.isTodaySelected) {
+        if (shouldPollScores(state, nowEpochMillis)) {
             fetchGames(forceRefresh = true, showPullIndicator = false, silent = true)
+        }
+    }
+
+    internal companion object {
+        const val KICKOFF_WINDOW_MS = 5 * 60_000L
+        const val IDLE_STALE_MS = 2 * 60_000L
+
+        fun shouldPollScores(state: ScoresUiState, nowEpochMillis: Long = System.currentTimeMillis()): Boolean {
+            if (state.refreshInterval == RefreshInterval.MANUAL) return false
+            if (!state.isTodaySelected) return false
+            if (state.hasActiveGames) return true
+            val kickoffImminentOrPassed = state.games.any { g ->
+                g.isUpcoming && g.startEpochMillis != null && g.startEpochMillis <= nowEpochMillis + KICKOFF_WINDOW_MS
+            }
+            if (kickoffImminentOrPassed) return true
+            val lastUpdated = state.lastUpdatedEpochMillis ?: return true
+            return nowEpochMillis - lastUpdated >= IDLE_STALE_MS
         }
     }
 

@@ -45,9 +45,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.apexsports.app.core.AppContainer
 import com.apexsports.app.core.TvWebServer
@@ -155,6 +158,22 @@ fun BennysTvApp(container: AppContainer) {
         }
     )
     val scoresState by scoresVm.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Keep live scores & Upcoming -> Live transitions fresh across Home, Games, Leagues, Networks & Search.
+    // Pauses automatically while backgrounded or during fullscreen video/multiview playback.
+    LaunchedEffect(lifecycleOwner, scoresState.refreshInterval, isPlayerOpen, isMultiviewOpen) {
+        if (scoresState.refreshInterval == com.apexsports.app.domain.model.RefreshInterval.MANUAL) return@LaunchedEffect
+        if (isPlayerOpen || isMultiviewOpen) return@LaunchedEffect
+        val intervalMs = scoresState.refreshInterval.seconds * 1_000L
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            scoresVm.pollIfNeeded()
+            while (true) {
+                delay(intervalMs)
+                scoresVm.pollIfNeeded()
+            }
+        }
+    }
 
     val openPlayer: (IptvChannel, List<IptvChannel>, String, Boolean) -> Unit = { ch, q, label, isReplay ->
         scope.launch {
