@@ -1,8 +1,8 @@
 {
-  "versionCode": 44,
-  "versionName": "1.9.15",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.15.apk",
-  "sha256": "78dc94b340d8f6e3094f8a0b4dec6b013690eb921ddbd436d35fb7d83af34a72",
-  "releaseNotes": "v1.9.15 (TV Only): Automatic live score refresh & Upcoming->Live transitions — wires lifecycle-aware score polling into BennysTvApp (respects saved RefreshInterval, default 30s, pauses during background or fullscreen playback/multiview, silent refresh with zero focus jump) and enhances ScoresViewModel.shouldPollScores() to also poll when games are within 5 min of kickoff or past scheduled start (plus a 2-min quiet-slate fallback). Verified with :app:testTvDebugUnitTest (52/52), :app:testMobileDebugUnitTest (44/44), and :app:assembleTvRelease.",
+  "versionCode": 45,
+  "versionName": "1.9.16",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.16.apk",
+  "sha256": "e9bc87a73fb8e80e1e79448396660dcbd60fda5a9158f9e3b5e58bbff808e42e",
+  "releaseNotes": "v1.9.16 (TV Only): Real ESPN team schedule & past results for favorite teams — adds EspnApiService.getTeamSchedule() and EspnRepository.fetchTeamSchedule() (10-min cache, merges soccer results & upcoming fixtures, handles object/string scores & logos[]), adds fetchLeagueStandings(), updates TvStatsScreen to show upcoming Schedule (date, local kickoff time, network/venue) & Recent results (date, score, W/L/D badge) plus real record, standing & last-5 form badges, and opens favorite teams from the left nav rail directly to their Team Page even on off days. Verified with :app:testTvDebugUnitTest (53/53), :app:testMobileDebugUnitTest (45/45), and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }

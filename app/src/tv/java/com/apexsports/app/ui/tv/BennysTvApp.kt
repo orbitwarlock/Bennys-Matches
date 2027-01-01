@@ -296,6 +296,49 @@ fun BennysTvApp(container: AppContainer) {
         onDispose { tvWebServer.stop() }
     }
 
+    val openFavoriteTeamPage: (com.apexsports.app.domain.model.FavoriteTeam) -> Unit = { team ->
+        selectedGame = null
+        val hit = scoresState.games.firstOrNull { g ->
+            g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
+        }
+        if (hit != null) {
+            statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
+            statsGame = hit
+        } else {
+            val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
+            if (lg != null) {
+                val placeholderTeam = com.apexsports.app.domain.model.TeamInfo(
+                    id = team.teamId,
+                    abbreviation = team.abbreviation,
+                    displayName = team.displayName,
+                    shortDisplayName = team.displayName.substringAfterLast(" ").ifBlank { team.displayName },
+                    logoUrl = team.logoUrl,
+                    colorHex = team.colorHex,
+                    alternateColorHex = null,
+                    score = "",
+                    record = null,
+                    isHome = true
+                )
+                statsFocusAway = false
+                statsGame = Game(
+                    id = "team_sched_${lg.id}_${team.teamId}",
+                    league = lg,
+                    state = com.apexsports.app.domain.model.GameState.PRE,
+                    statusDetail = "Schedule",
+                    shortDetail = "Schedule",
+                    startTimeIso = null,
+                    startEpochMillis = null,
+                    homeTeam = placeholderTeam,
+                    awayTeam = placeholderTeam.copy(isHome = false),
+                    broadcasts = emptyList(),
+                    venue = null
+                )
+            } else {
+                activeDestination = TvDestination.AllLeagues
+            }
+        }
+    }
+
     val openCurrentPlayer: (() -> Unit)? = playbackState.currentChannel?.let {
         { isPlayerOpen = true }
     }
@@ -449,9 +492,7 @@ fun BennysTvApp(container: AppContainer) {
                     },
                     onOpenTeam = { team ->
                         closeEventDrawer()
-                        selectedGame = null
-                        val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
-                        activeDestination = if (lg != null) TvDestination.LeagueView(lg) else TvDestination.AllLeagues
+                        openFavoriteTeamPage(team)
                     },
                     onOpenLeague = { lg ->
                         closeEventDrawer()
@@ -575,19 +616,7 @@ fun BennysTvApp(container: AppContainer) {
                 leagueOrderList.filter { it !in hiddenLeaguesSet && it != com.apexsports.app.domain.model.League.SOCCER_ALL && it != com.apexsports.app.domain.model.League.ALL }
             }
 
-            val openFavTeamFromRail: (com.apexsports.app.domain.model.FavoriteTeam) -> Unit = { team ->
-                selectedGame = null
-                val hit = scoresState.games.firstOrNull { g ->
-                    g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
-                }
-                if (hit != null) {
-                    statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
-                    statsGame = hit
-                } else {
-                    val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
-                    activeDestination = if (lg != null) TvDestination.LeagueView(lg) else TvDestination.AllLeagues
-                }
-            }
+            val openFavTeamFromRail: (com.apexsports.app.domain.model.FavoriteTeam) -> Unit = openFavoriteTeamPage
 
             Box(
                 modifier = Modifier

@@ -44,7 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apexsports.app.data.repository.EspnRepository
+import com.apexsports.app.data.repository.TeamScheduleResult
 import com.apexsports.app.domain.model.EventDetail
+import com.apexsports.app.domain.model.StandingRow
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
@@ -79,14 +81,18 @@ fun TvStatsScreen(
     onOpenGame: ((Game) -> Unit)? = null,
     onBack: () -> Unit
 ) {
+    val isPlaceholderGame = game.id.startsWith("team_sched_")
+    val focusTeam = if (focusAwayTeam) game.awayTeam else game.homeTeam
     var detail by remember(game.compositeKey) { mutableStateOf<EventDetail?>(null) }
-    var loading by remember(game.compositeKey) { mutableStateOf(true) }
+    var teamSchedule by remember(game.league, focusTeam.id) { mutableStateOf(TeamScheduleResult()) }
+    var fallbackStandings by remember(game.league, focusTeam.id) { mutableStateOf<List<StandingRow>>(emptyList()) }
+    var loadingDetail by remember(game.compositeKey) { mutableStateOf(true) }
+    var loadingSchedule by remember(game.league, focusTeam.id) { mutableStateOf(true) }
     var activeTab by remember { mutableStateOf(ScoreBoxTeamTab.GAMES) }
     var clockLabel by remember {
         mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_TM_CLOCK_FMT))
     }
 
-    val focusTeam = if (focusAwayTeam) game.awayTeam else game.homeTeam
     val teamBase = remember(focusTeam.colorHex) {
         vividTeamColor(parseHexColor(focusTeam.colorHex, Color(0xFF1D4E7A)), Color(0xFF1D4E7A))
     }
@@ -107,20 +113,55 @@ fun TvStatsScreen(
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialTabFocus.requestFocus() }
-        loading = true
-        detail = runCatching { espnRepository.fetchEventDetail(game) }.getOrNull()
-        loading = false
+        loadingDetail = true
+        if (!isPlaceholderGame) {
+            detail = runCatching { espnRepository.fetchEventDetail(game) }.getOrNull()
+        } else {
+            fallbackStandings = runCatching {
+                espnRepository.fetchLeagueStandings(game.league, setOf(focusTeam.id))
+            }.getOrDefault(emptyList())
+        }
+        loadingDetail = false
     }
 
-    val teamGames = remember(allGames, focusTeam.abbreviation, game.compositeKey) {
+    LaunchedEffect(game.league, focusTeam.id, focusTeam.displayName) {
+        loadingSchedule = true
+        teamSchedule = runCatching {
+            espnRepository.fetchTeamSchedule(game.league, focusTeam.id, focusTeam.displayName)
+        }.getOrDefault(TeamScheduleResult())
+        loadingSchedule = false
+    }
+
+    // Prefer full ESPN season schedule & results; fall back to today's slate if offline/empty.
+    val localMatches = remember(allGames, focusTeam.id, focusTeam.abbreviation, game.compositeKey, isPlaceholderGame) {
         val hits = allGames.filter { g ->
-            g.awayTeam.abbreviation.equals(focusTeam.abbreviation, ignoreCase = true) ||
+            (focusTeam.id.isNotBlank() && (g.awayTeam.id == focusTeam.id || g.homeTeam.id == focusTeam.id)) ||
+                g.awayTeam.abbreviation.equals(focusTeam.abbreviation, ignoreCase = true) ||
                 g.homeTeam.abbreviation.equals(focusTeam.abbreviation, ignoreCase = true)
         }
-        (if (hits.isNotEmpty()) hits else listOf(game)).distinctBy { it.compositeKey }
+        val seed = if (isPlaceholderGame) emptyList() else listOf(game)
+        (if (hits.isNotEmpty()) hits else seed).distinctBy { it.compositeKey }
     }
-    val recentGames = remember(teamGames) { teamGames.filter { it.isFinal } }
-    val currentGames = remember(teamGames) { teamGames.filter { it.isLive || it.isUpcoming } }
+    val recentGames = remember(teamSchedule.pastResults, localMatches) {
+        teamSchedule.pastResults.ifEmpty { localMatches.filter { it.isFinal }.sortedByDescending { it.startEpochMillis ?: 0L } }.take(12)
+    }
+    val upcomingGames = remember(teamSchedule.upcomingGames, localMatches) {
+        teamSchedule.upcomingGames.ifEmpty { localMatches.filter { it.isLive || it.isUpcoming }.sortedBy { it.startEpochMillis ?: Long.MAX_VALUE } }.take(15)
+    }
+    val lastFiveForm = remember(recentGames, focusTeam.id, focusTeam.abbreviation) {
+        recentGames.take(5).reversed().map { g ->
+            val isAway = (focusTeam.id.isNotBlank() && g.awayTeam.id == focusTeam.id) ||
+                g.awayTeam.abbreviation.equals(focusTeam.abbreviation, ignoreCase = true)
+            val teamScore = (if (isAway) g.awayTeam.score else g.homeTeam.score).toIntOrNull()
+            val oppScore = (if (isAway) g.homeTeam.score else g.awayTeam.score).toIntOrNull()
+            when {
+                teamScore == null || oppScore == null -> "–"
+                teamScore > oppScore -> "W"
+                teamScore < oppScore -> "L"
+                else -> "D"
+            }
+        }
+    }
 
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
         // LEFT-MIDDLE: Vivid Team Summary Panel (Video 0 0:06 exact!)
@@ -143,11 +184,35 @@ fun TvStatsScreen(
 
                 TvSmallLogo(focusTeam.logoUrl, size = 68.dp, fallbackLabel = focusTeam.abbreviation)
 
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(city, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.85f))
                     Text(nickname.uppercase(), fontSize = 26.sp, fontWeight = FontWeight.Black, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    focusTeam.record?.takeIf { it.isNotBlank() }?.let { rec ->
-                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, color = Color.White.copy(alpha = 0.85f))
+                    val recordLine = listOfNotNull(
+                        teamSchedule.recordSummary?.takeIf { it.isNotBlank() } ?: focusTeam.record?.takeIf { it.isNotBlank() },
+                        teamSchedule.standingSummary?.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    if (recordLine.isNotBlank()) {
+                        Text(recordLine, style = TabularTextStyles.record, fontSize = 12.sp, color = Color.White.copy(alpha = 0.88f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (lastFiveForm.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            lastFiveForm.forEach { res ->
+                                val badgeBg = when (res) {
+                                    "W" -> TvTokens.Verified
+                                    "L" -> TvTokens.Live
+                                    else -> Color.White.copy(alpha = 0.25f)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(badgeBg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(res, fontSize = 10.sp, fontWeight = FontWeight.Black, color = if (res == "W") Color(0xFF052E16) else Color.White)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -225,7 +290,7 @@ fun TvStatsScreen(
                 }
             }
 
-            if (loading && activeTab != ScoreBoxTeamTab.GAMES) {
+            if ((loadingDetail && activeTab != ScoreBoxTeamTab.GAMES) || (loadingSchedule && activeTab == ScoreBoxTeamTab.GAMES && recentGames.isEmpty() && upcomingGames.isEmpty())) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = TvTokens.PrimaryContainer, strokeWidth = 3.dp)
                 }
@@ -237,22 +302,28 @@ fun TvStatsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 18.dp)
                         ) {
+                            if (upcomingGames.isNotEmpty()) {
+                                item(key = "hdr_upcoming") {
+                                    Text("Schedule (${upcomingGames.size})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
+                                }
+                                items(upcomingGames, key = { "tc_${it.compositeKey}" }) { cg ->
+                                    ScoreBoxTeamScheduleRow(cg, focusTeam.id, focusTeam.abbreviation) { onOpenGame?.invoke(cg) }
+                                }
+                            }
                             if (recentGames.isNotEmpty()) {
-                                item { Text("Recent", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant) }
+                                item(key = "hdr_recent") {
+                                    Text("Recent results (${recentGames.size})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant, modifier = Modifier.padding(top = if (upcomingGames.isNotEmpty()) 8.dp else 0.dp))
+                                }
                                 items(recentGames, key = { "tr_${it.compositeKey}" }) { rg ->
-                                    ScoreBoxTeamScheduleRow(rg, focusTeam.abbreviation) { onOpenGame?.invoke(rg) }
+                                    ScoreBoxTeamScheduleRow(rg, focusTeam.id, focusTeam.abbreviation) { onOpenGame?.invoke(rg) }
                                 }
                             }
-                            if (currentGames.isNotEmpty()) {
-                                item { Text("This week", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
-                                items(currentGames, key = { "tc_${it.compositeKey}" }) { cg ->
-                                    ScoreBoxTeamScheduleRow(cg, focusTeam.abbreviation) { onOpenGame?.invoke(cg) }
-                                }
-                            }
-                            item {
-                                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Later", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
-                                    Text("Details appear closer to game day.", fontSize = 12.sp, color = TvTokens.Outline)
+                            if (upcomingGames.isEmpty() && recentGames.isEmpty()) {
+                                item(key = "empty_sched") {
+                                    Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("No schedule or results found yet for ${focusTeam.displayName}.", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
+                                        Text("Check your connection or try another team.", fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant)
+                                    }
                                 }
                             }
                         }
@@ -297,7 +368,7 @@ fun TvStatsScreen(
                     }
 
                     ScoreBoxTeamTab.STANDINGS -> {
-                        val rows = detail?.standings.orEmpty()
+                        val rows = detail?.standings.orEmpty().ifEmpty { fallbackStandings }
                         if (rows.isEmpty()) {
                             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 Text("No standings available for ${game.league.label}.", color = TvTokens.OnSurfaceVariant)
@@ -330,13 +401,30 @@ fun TvStatsScreen(
 }
 
 @Composable
-private fun ScoreBoxTeamScheduleRow(g: Game, focusAbbr: String, onClick: () -> Unit) {
+private fun ScoreBoxTeamScheduleRow(g: Game, focusTeamId: String, focusAbbr: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val isAwayFocus = g.awayTeam.abbreviation.equals(focusAbbr, ignoreCase = true)
+    val isAwayFocus = (focusTeamId.isNotBlank() && g.awayTeam.id == focusTeamId) ||
+        g.awayTeam.abbreviation.equals(focusAbbr, ignoreCase = true)
+    val focusScore = (if (isAwayFocus) g.awayTeam.score else g.homeTeam.score).toIntOrNull()
+    val oppScore = (if (isAwayFocus) g.homeTeam.score else g.awayTeam.score).toIntOrNull()
+    val outcome = when {
+        !g.isFinal || focusScore == null || oppScore == null -> null
+        focusScore > oppScore -> "W"
+        focusScore < oppScore -> "L"
+        else -> "D"
+    }
     val opp = if (isAwayFocus) g.homeTeam else g.awayTeam
     val oppColor = vividTeamColor(parseHexColor(opp.colorHex, TvTokens.SurfaceContainerHigh), TvTokens.SurfaceContainerHigh)
-    val won = g.isFinal && ((if (isAwayFocus) g.awayTeam.score.toIntOrNull() else g.homeTeam.score.toIntOrNull()) ?: 0) >
-        ((if (isAwayFocus) g.homeTeam.score.toIntOrNull() else g.awayTeam.score.toIntOrNull()) ?: 0)
+    val dateLabel = remember(g.startEpochMillis) {
+        g.startEpochMillis?.let {
+            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(SB_TM_DATE_FMT)
+        }.orEmpty()
+    }
+    val dateTimeLabel = remember(g.startEpochMillis) {
+        g.startEpochMillis?.let {
+            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(SB_TM_DATETIME_FMT)
+        } ?: g.formattedLocalStartTime()
+    }
 
     val oppBg = darkenColor(oppColor, 0.72f)
     val oppFg = contrastTextOn(oppBg)
@@ -381,12 +469,29 @@ private fun ScoreBoxTeamScheduleRow(g: Game, focusAbbr: String, onClick: () -> U
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (g.isFinal) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (won) "W" else "L", fontSize = 12.sp, fontWeight = FontWeight.Black, color = if (won) TvTokens.Verified else TvTokens.Live)
+                    if (outcome != null) {
+                        Text(
+                            text = outcome,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = when (outcome) {
+                                "W" -> TvTokens.Verified
+                                "L" -> TvTokens.Live
+                                else -> TvTokens.OnSurfaceVariant
+                            }
+                        )
+                    }
                     Text("${g.awayTeam.score}–${g.homeTeam.score}", style = TabularTextStyles.clock, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
                 }
-                Text("Final", fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
+                Text(if (dateLabel.isNotBlank()) "$dateLabel · Final" else "Final", fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
             } else {
-                Text(if (g.isLive) "● ${g.shortDetail}" else g.formattedLocalStartTime(), style = TabularTextStyles.clock, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = if (g.isLive) TvTokens.Live else TvTokens.OnSurface)
+                Text(
+                    text = if (g.isLive) "● ${g.shortDetail.ifBlank { "Live" }}" else dateTimeLabel,
+                    style = TabularTextStyles.clock,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (g.isLive) TvTokens.Live else TvTokens.OnSurface
+                )
                 Text(g.broadcasts.firstOrNull().orEmpty().ifBlank { g.venue.orEmpty() }, fontSize = 11.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1)
             }
         }
@@ -394,3 +499,5 @@ private fun ScoreBoxTeamScheduleRow(g: Game, focusAbbr: String, onClick: () -> U
 }
 
 private val SB_TM_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+private val SB_TM_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
+private val SB_TM_DATETIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d · h:mm a")

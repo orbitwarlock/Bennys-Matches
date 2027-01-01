@@ -28,4 +28,11 @@ interface EspnApiService {
         @Path("sportPath", encoded = true) sportPath: String,
         @Query("limit") limit: Int = 200
     ): JsonObject
+
+    @GET("apis/site/v2/sports/{sportPath}/teams/{teamId}/schedule")
+    suspend fun getTeamSchedule(
+        @Path("sportPath", encoded = true) sportPath: String,
+        @Path("teamId") teamId: String,
+        @Query("fixture") fixture: Boolean? = null
+    ): JsonObject
 }

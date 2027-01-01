@@ -54,6 +54,14 @@ data class ScoreboardResult(
     val fromCache: Boolean = false
 )
 
+data class TeamScheduleResult(
+    val pastResults: List<Game> = emptyList(),
+    val upcomingGames: List<Game> = emptyList(),
+    val recordSummary: String? = null,
+    val standingSummary: String? = null,
+    val fromCache: Boolean = false
+)
+
 class EspnRepository(
     private val apiService: EspnApiService,
     private val database: MatchdayDatabase,
@@ -66,6 +74,7 @@ class EspnRepository(
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val standingsCache = ConcurrentHashMap<String, Pair<Long, List<StandingRow>>>()
+    private val teamScheduleCache = ConcurrentHashMap<String, Pair<Long, TeamScheduleResult>>()
     private val detailCache = ConcurrentHashMap<String, Pair<Long, EventDetail>>()
     private val teamsCache = ConcurrentHashMap<String, List<TeamInfo>>()
     private val inFlightRequests = ConcurrentHashMap<String, Deferred<ScoreboardResult>>()
@@ -370,6 +379,121 @@ class EspnRepository(
 
     suspend fun fetchEventBackdropUrl(game: Game): String? =
         supplementary.fetchEventBackdropUrl(game)
+
+    /**
+     * Fetches league standings (cached 30 min) with optional highlighted team ID.
+     */
+    suspend fun fetchLeagueStandings(
+        league: League,
+        highlightTeamIds: Set<String> = emptySet()
+    ): List<StandingRow> = withContext(Dispatchers.IO) {
+        if (league.espnPath.isBlank() || league == League.BOXING || league == League.F1) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        val cached = standingsCache[league.id]
+        if (cached != null && now - cached.first < STANDINGS_CACHE_TTL_MILLIS) {
+            return@withContext cached.second.map { it.copy(isHighlighted = it.teamId in highlightTeamIds) }
+        }
+        val json = runCatching { apiService.getStandings(league.espnPath) }.getOrNull()
+            ?: return@withContext cached?.second.orEmpty().map { it.copy(isHighlighted = it.teamId in highlightTeamIds) }
+        parseStandings(json, highlightTeamIds).also {
+            standingsCache[league.id] = now to it
+        }
+    }
+
+    /**
+     * Fetches a team's full season schedule & past results from ESPN's team schedule endpoint.
+     * For soccer leagues, queries both past results and upcoming fixtures in parallel and merges them.
+     */
+    suspend fun fetchTeamSchedule(
+        league: League,
+        teamId: String,
+        teamNameHint: String? = null,
+        forceRefresh: Boolean = false
+    ): TeamScheduleResult = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val cleanId = teamId.trim()
+        val cacheId = "${league.id}:$cleanId:${teamNameHint.orEmpty().lowercase()}"
+        if (!forceRefresh) {
+            teamScheduleCache[cacheId]?.let { (ts, cached) ->
+                if (now - ts < TEAM_SCHEDULE_CACHE_TTL_MILLIS &&
+                    (cached.pastResults.isNotEmpty() || cached.upcomingGames.isNotEmpty())
+                ) {
+                    return@withContext cached.copy(fromCache = true)
+                }
+            }
+        }
+
+        if (cleanId.isNotBlank() && league.espnPath.isNotBlank() && !league.isCombat && league != League.F1) {
+            val fetched = runCatching {
+                coroutineScope {
+                    val primaryJob = async {
+                        runCatching { apiService.getTeamSchedule(league.espnPath, cleanId, fixture = null) }.getOrNull()
+                    }
+                    // ESPN soccer returns results on default/fixture=false and upcoming games on fixture=true.
+                    val fixtureJob = if (league.isSoccer) {
+                        async {
+                            runCatching { apiService.getTeamSchedule(league.espnPath, cleanId, fixture = true) }.getOrNull()
+                        }
+                    } else null
+                    val resultsJob = if (league.isSoccer) {
+                        async {
+                            runCatching { apiService.getTeamSchedule(league.espnPath, cleanId, fixture = false) }.getOrNull()
+                        }
+                    } else null
+
+                    val docs = listOfNotNull(primaryJob.await(), fixtureJob?.await(), resultsJob?.await())
+                    if (docs.isEmpty()) return@coroutineScope null
+
+                    var recordSummary: String? = null
+                    var standingSummary: String? = null
+                    val combined = linkedMapOf<String, Game>()
+                    docs.forEach { doc ->
+                        val parsed = parseTeamScheduleJson(doc, league)
+                        if (recordSummary.isNullOrBlank()) recordSummary = parsed.recordSummary
+                        if (standingSummary.isNullOrBlank()) standingSummary = parsed.standingSummary
+                        (parsed.pastResults + parsed.upcomingGames).forEach { g ->
+                            val enriched = backfillTeamMetadataFromCache(g)
+                            val prev = combined[enriched.id]
+                            // Prefer FINAL or LIVE snapshots if overlapping calls disagree.
+                            if (prev == null || (enriched.isFinal && !prev.isFinal) || (enriched.isLive && prev.isUpcoming)) {
+                                combined[enriched.id] = enriched
+                            }
+                        }
+                    }
+
+                    val all = combined.values.toList()
+                    TeamScheduleResult(
+                        pastResults = all.filter { it.isFinal }.sortedByDescending { it.startEpochMillis ?: 0L },
+                        upcomingGames = all.filter { it.isLive || it.isUpcoming }.sortedBy { it.startEpochMillis ?: Long.MAX_VALUE },
+                        recordSummary = recordSummary,
+                        standingSummary = standingSummary
+                    )
+                }
+            }.getOrNull()
+
+            if (fetched != null && (fetched.pastResults.isNotEmpty() || fetched.upcomingGames.isNotEmpty() || !fetched.recordSummary.isNullOrBlank())) {
+                teamScheduleCache[cacheId] = now to fetched
+                return@withContext fetched
+            }
+        }
+
+        // Offline / missing-ID fallback: scan local SQLite schedule_cache
+        val hintLower = teamNameHint?.trim()?.lowercase().orEmpty()
+        val cachedGames = loadInstantCachedGames().filter { g ->
+            g.league == league && (
+                (cleanId.isNotBlank() && (g.homeTeam.id == cleanId || g.awayTeam.id == cleanId)) ||
+                    (hintLower.isNotBlank() && (
+                        g.homeTeam.displayName.lowercase().contains(hintLower) ||
+                            g.awayTeam.displayName.lowercase().contains(hintLower)
+                        ))
+                )
+        }
+        TeamScheduleResult(
+            pastResults = cachedGames.filter { it.isFinal }.sortedByDescending { it.startEpochMillis ?: 0L },
+            upcomingGames = cachedGames.filter { it.isLive || it.isUpcoming }.sortedBy { it.startEpochMillis ?: Long.MAX_VALUE },
+            fromCache = true
+        )
+    }
 
     /**
      * Fetches rich Event Details: period scores, team stats, play-by-play, standings,
@@ -1051,5 +1175,136 @@ class EspnRepository(
         private const val LIVE_CACHE_TTL_MILLIS = 60_000L          // 60s for Today / live slates
         private const val ARCHIVE_CACHE_TTL_MILLIS = 15 * 60_000L  // 15m for past & future dates
         private const val STANDINGS_CACHE_TTL_MILLIS = 30 * 60_000L // 30m for standings
+        private const val TEAM_SCHEDULE_CACHE_TTL_MILLIS = 10 * 60_000L // 10m for team schedules
+
+        internal fun parseTeamScheduleJson(root: JsonObject, league: League): TeamScheduleResult {
+            val teamObj = root["team"] as? JsonObject
+            val recordSummary = (teamObj?.get("recordSummary") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            val standingSummary = (teamObj?.get("standingSummary") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            val events = root["events"] as? JsonArray ?: return TeamScheduleResult(
+                recordSummary = recordSummary,
+                standingSummary = standingSummary
+            )
+
+            val parsedGames = events.mapNotNull { el ->
+                val ev = el as? JsonObject ?: return@mapNotNull null
+                val comp = (ev["competitions"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return@mapNotNull null
+                val comps = comp["competitors"] as? JsonArray ?: return@mapNotNull null
+                val compObjs = comps.mapNotNull { it as? JsonObject }
+                if (compObjs.size < 2) return@mapNotNull null
+
+                val statusType = ((comp["status"] as? JsonObject) ?: (ev["status"] as? JsonObject))
+                    ?.get("type") as? JsonObject
+                val state = GameState.fromEspn((statusType?.get("state") as? JsonPrimitive)?.contentOrNull)
+                val shortDetail = (statusType?.get("shortDetail") as? JsonPrimitive)?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: (statusType?.get("detail") as? JsonPrimitive)?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }
+                    ?: (statusType?.get("description") as? JsonPrimitive)?.contentOrNull
+                    ?: ""
+                val statusDetail = (statusType?.get("detail") as? JsonPrimitive)?.contentOrNull ?: shortDetail
+
+                val homeObj = compObjs.firstOrNull {
+                    (it["homeAway"] as? JsonPrimitive)?.contentOrNull.equals("home", ignoreCase = true)
+                } ?: compObjs.first()
+                val awayObj = compObjs.firstOrNull {
+                    (it["homeAway"] as? JsonPrimitive)?.contentOrNull.equals("away", ignoreCase = true)
+                } ?: compObjs.firstOrNull { it !== homeObj } ?: compObjs.last()
+
+                val isoDate = (ev["date"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: (comp["date"] as? JsonPrimitive)?.contentOrNull
+                val epochMillis = isoDate?.let { raw ->
+                    val norm = if (raw.endsWith("Z") && raw.count { it == ':' } == 1) raw.dropLast(1) + ":00Z" else raw
+                    runCatching { Instant.parse(norm).toEpochMilli() }.getOrNull()
+                }
+
+                val broadcasts = buildList {
+                    (comp["broadcasts"] as? JsonArray)?.forEach { bEl ->
+                        val bObj = bEl as? JsonObject ?: return@forEach
+                        (bObj["names"] as? JsonArray)?.forEach { nEl ->
+                            val n = (nEl as? JsonPrimitive)?.contentOrNull?.trim()
+                            if (!n.isNullOrEmpty()) add(n)
+                        }
+                    }
+                    if (isEmpty()) {
+                        (comp["geoBroadcasts"] as? JsonArray)?.forEach { gEl ->
+                            val gObj = gEl as? JsonObject ?: return@forEach
+                            val sn = ((gObj["media"] as? JsonObject)?.get("shortName") as? JsonPrimitive)?.contentOrNull?.trim()
+                            if (!sn.isNullOrEmpty()) add(sn)
+                        }
+                    }
+                }.distinctBy { it.lowercase() }
+
+                val venue = ((comp["venue"] as? JsonObject)?.get("fullName") as? JsonPrimitive)?.contentOrNull
+                val id = (ev["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: (comp["id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                if (id.isBlank()) return@mapNotNull null
+
+                Game(
+                    id = id,
+                    league = league,
+                    state = state,
+                    statusDetail = statusDetail,
+                    shortDetail = shortDetail,
+                    startTimeIso = isoDate,
+                    startEpochMillis = epochMillis,
+                    homeTeam = parseScheduleCompetitor(homeObj, isHome = true),
+                    awayTeam = parseScheduleCompetitor(awayObj, isHome = false),
+                    broadcasts = broadcasts,
+                    venue = venue
+                )
+            }
+
+            return TeamScheduleResult(
+                pastResults = parsedGames.filter { it.isFinal }.sortedByDescending { it.startEpochMillis ?: 0L },
+                upcomingGames = parsedGames.filter { it.isLive || it.isUpcoming }.sortedBy { it.startEpochMillis ?: Long.MAX_VALUE },
+                recordSummary = recordSummary,
+                standingSummary = standingSummary
+            )
+        }
+
+        private fun parseScheduleCompetitor(obj: JsonObject, isHome: Boolean): TeamInfo {
+            val teamObj = obj["team"] as? JsonObject
+            val scoreEl = obj["score"]
+            val scoreStr = when (scoreEl) {
+                is JsonPrimitive -> scoreEl.contentOrNull?.takeIf { it.isNotBlank() } ?: ""
+                is JsonObject -> (scoreEl["displayValue"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: (scoreEl["value"] as? JsonPrimitive)?.contentOrNull?.substringBefore(".0").orEmpty()
+                else -> ""
+            }
+            val logo = (teamObj?.get("logo") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: ((teamObj?.get("logos") as? JsonArray)?.firstOrNull() as? JsonObject)
+                    ?.get("href")?.let { (it as? JsonPrimitive)?.contentOrNull }?.takeIf { it.isNotBlank() }
+            val recordsArr = obj["records"] as? JsonArray
+            val recordSummary = recordsArr?.mapNotNull { it as? JsonObject }?.let { recs ->
+                recs.firstOrNull { (it["type"] as? JsonPrimitive)?.contentOrNull.equals("total", ignoreCase = true) }
+                    ?: recs.firstOrNull()
+            }?.get("summary")?.let { (it as? JsonPrimitive)?.contentOrNull }?.takeIf { it.isNotBlank() }
+
+            val displayName = (teamObj?.get("displayName") as? JsonPrimitive)?.contentOrNull
+                ?: (teamObj?.get("name") as? JsonPrimitive)?.contentOrNull
+                ?: if (isHome) "Home" else "Away"
+            val shortName = (teamObj?.get("shortDisplayName") as? JsonPrimitive)?.contentOrNull
+                ?: (teamObj?.get("name") as? JsonPrimitive)?.contentOrNull
+                ?: (teamObj?.get("abbreviation") as? JsonPrimitive)?.contentOrNull
+                ?: displayName
+            val abbr = (teamObj?.get("abbreviation") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: shortName.take(3).uppercase().ifBlank { if (isHome) "HME" else "AWY" }
+
+            return TeamInfo(
+                id = (teamObj?.get("id") as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["id"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                abbreviation = abbr,
+                displayName = displayName,
+                shortDisplayName = shortName,
+                logoUrl = logo,
+                colorHex = (teamObj?.get("color") as? JsonPrimitive)?.contentOrNull,
+                alternateColorHex = (teamObj?.get("alternateColor") as? JsonPrimitive)?.contentOrNull,
+                score = scoreStr,
+                record = recordSummary,
+                isHome = isHome,
+                isWinner = (obj["winner"] as? JsonPrimitive)?.contentOrNull.equals("true", ignoreCase = true)
+            )
+        }
     }
 }
