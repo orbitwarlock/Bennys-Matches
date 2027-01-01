@@ -33,8 +33,8 @@ android {
         create("tv") {
             dimension = "device"
             applicationId = "com.apexsports.app.tv"
-            versionCode = 42
-            versionName = "1.9.13"
+            versionCode = 43
+            versionName = "1.9.14"
             buildConfigField("boolean", "IS_TV", "true")
             resValue("string", "app_name", "Benny\\'s Matches TV")
         }

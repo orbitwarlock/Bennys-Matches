@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -103,14 +104,12 @@ private val RailItemCornerRadius = 10.dp
 @Composable
 fun TvScoreBoxUnifiedRail(
     expanded: Boolean,
-    allowEnterFromContent: Boolean,
     active: TvDestination,
     resumeChannelName: String?,
     favoriteTeams: List<FavoriteTeam>,
     followedLeagues: List<League>,
     totalChannelsCount: Int,
     onOpenDrawer: () -> Unit,
-    onAutoExpandOnLeft: () -> Unit = onOpenDrawer,
     onClose: () -> Unit,
     onExitRight: () -> Unit,
     onResume: () -> Unit,
@@ -122,6 +121,8 @@ fun TvScoreBoxUnifiedRail(
     // Pure Draw/Layer animation state: never read in composition or layout!
     val expandAnim = remember { Animatable(if (expanded) 1f else 0f) }
     val progressProvider: () -> Float = remember(expandAnim) { { expandAnim.value } }
+    // Synchronous ref (zero Compose frame lag!) flipped inside focusProperties.enter when DPAD_LEFT crosses into the rail.
+    val pendingLeftOpen = remember { booleanArrayOf(false) }
 
     val listState = rememberLazyListState()
     val activeItemFocus = remember { FocusRequester() }
@@ -166,11 +167,14 @@ fun TvScoreBoxUnifiedRail(
         )
     }
 
-    val handleItemFocus: (Int, Boolean) -> Unit = remember(expanded, onAutoExpandOnLeft) {
+    val handleItemFocus: (Int, Boolean) -> Unit = remember(expanded, onOpenDrawer) {
         { idx, isFocused ->
             if (isFocused) {
                 focusedItemIndex = idx
-                if (!expanded) onAutoExpandOnLeft()
+                if (!expanded && pendingLeftOpen[0]) {
+                    pendingLeftOpen[0] = false
+                    onOpenDrawer()
+                }
             } else if (focusedItemIndex == idx) {
                 focusedItemIndex = -1
             }
@@ -236,9 +240,16 @@ fun TvScoreBoxUnifiedRail(
                     }
                     .background(TvTokens.RailBackground)
                     .focusProperties {
-                        enter = {
-                            if (expanded || allowEnterFromContent) FocusRequester.Default
-                            else FocusRequester.Cancel
+                        enter = { direction ->
+                            if (expanded) {
+                                FocusRequester.Default
+                            } else if (direction == FocusDirection.Left) {
+                                // Synchronous same-frame check: FIRST Left press always enters & opens the rail immediately!
+                                pendingLeftOpen[0] = true
+                                FocusRequester.Default
+                            } else {
+                                FocusRequester.Cancel
+                            }
                         }
                         exit = {
                             if (expanded) FocusRequester.Cancel else FocusRequester.Default
@@ -246,8 +257,9 @@ fun TvScoreBoxUnifiedRail(
                     }
                     .focusGroup()
                     .onFocusChanged { state ->
-                        if (state.hasFocus && !expanded) {
-                            onAutoExpandOnLeft()
+                        if (state.hasFocus && !expanded && pendingLeftOpen[0]) {
+                            pendingLeftOpen[0] = false
+                            onOpenDrawer()
                         }
                     }
                     .onPreviewKeyEvent { ev ->

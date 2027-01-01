@@ -394,7 +394,6 @@ fun BennysTvApp(container: AppContainer) {
                 BackHandler(enabled = isNavDrawerOpen) { closeEventDrawer() }
                 TvScoreBoxUnifiedRail(
                     expanded = isNavDrawerOpen,
-                    allowEnterFromContent = eventRailDirection == android.view.KeyEvent.KEYCODE_DPAD_LEFT,
                     active = activeDestination,
                     resumeChannelName = playbackState.currentChannel?.name,
                     favoriteTeams = favoriteTeamsList,
@@ -403,13 +402,9 @@ fun BennysTvApp(container: AppContainer) {
                     onOpenDrawer = {
                         if (!isNavDrawerOpen) {
                             eventDrawerOriginGameId = game.id
-                            runCatching { eventContentFocus.saveFocusedChild() }
-                            isNavDrawerOpen = true
-                        }
-                    },
-                    onAutoExpandOnLeft = {
-                        if (!isNavDrawerOpen && eventRailDirection == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                            eventDrawerOriginGameId = game.id
+                            if (eventHasFocus) {
+                                runCatching { eventContentFocus.saveFocusedChild() }
+                            }
                             isNavDrawerOpen = true
                         }
                     },
@@ -760,7 +755,6 @@ fun BennysTvApp(container: AppContainer) {
                 if (!showOnboarding) {
                     TvScoreBoxUnifiedRail(
                         expanded = isNavDrawerOpen,
-                        allowEnterFromContent = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT,
                         active = activeDestination,
                         resumeChannelName = playbackState.currentChannel?.name,
                         favoriteTeams = favoriteTeamsList,
@@ -769,15 +763,9 @@ fun BennysTvApp(container: AppContainer) {
                         onOpenDrawer = {
                             if (!isNavDrawerOpen) {
                                 drawerOriginDestination = activeDestination
-                                runCatching { contentFocusMemory.saveFocusedChild() }
-                                isNavDrawerOpen = true
-                            }
-                        },
-                        onAutoExpandOnLeft = {
-                            val intentionalLeft = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                            if (!isNavDrawerOpen && intentionalLeft) {
-                                drawerOriginDestination = activeDestination
-                                lastDirKeyCode = -1
+                                if (contentHasFocus) {
+                                    runCatching { contentFocusMemory.saveFocusedChild() }
+                                }
                                 isNavDrawerOpen = true
                             }
                         },

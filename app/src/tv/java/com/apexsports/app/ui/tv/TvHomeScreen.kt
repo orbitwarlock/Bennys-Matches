@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -950,28 +951,30 @@ private fun ScoreBoxGameCard(
     var focused by remember { mutableStateOf(false) }
     val statusText = remember(game.compositeKey, game.isLive, game.isFinal, game.shortDetail, game.startTimeIso) {
         when {
-            game.isLive -> "● ${game.shortDetail.ifBlank { "Live" }}"
+            game.isLive -> game.shortDetail.ifBlank { "Live" }
             game.isFinal -> "Final"
             else -> game.formattedLocalStartTime()
         }
     }
+    // Match the Hero banner's exact vivid left-to-right diagonal split style!
     val awayColor = remember(game.awayTeam.colorHex) {
-        darkenColor(vividTeamColor(parseHexColor(game.awayTeam.colorHex, Color(0xFF0E63BE)), Color(0xFF0E63BE)), 0.72f)
+        vividTeamColor(parseHexColor(game.awayTeam.colorHex, Color(0xFF0E63BE)), Color(0xFF0E63BE))
     }
     val homeColor = remember(game.homeTeam.colorHex) {
-        darkenColor(vividTeamColor(parseHexColor(game.homeTeam.colorHex, Color(0xFFD91E26)), Color(0xFFD91E26)), 0.72f)
+        vividTeamColor(parseHexColor(game.homeTeam.colorHex, Color(0xFFD91E26)), Color(0xFFD91E26))
     }
     val awayFg = contrastTextOn(awayColor)
     val homeFg = contrastTextOn(homeColor)
 
     Box(
         modifier = modifier
-            .width(204.dp)
+            .width(228.dp)
+            .height(104.dp)
             .tvFocusScale(focused, 1.05f)
             .clip(RoundedCornerShape(TvTokens.RadiusMd))
             .border(
                 width = if (focused) 3.5.dp else 1.dp,
-                color = if (focused) TvTokens.FocusRing else Color.White.copy(alpha = 0.20f),
+                color = if (focused) TvTokens.FocusRing else Color.White.copy(alpha = 0.22f),
                 shape = RoundedCornerShape(TvTokens.RadiusMd)
             )
             .tvFocusableClick(
@@ -982,65 +985,148 @@ private fun ScoreBoxGameCard(
                 }
             )
     ) {
+        // Exact same left-to-right diagonal split as ScoreBoxGameHero!
         TvDiagonalSplitBackground(
             awayColor = awayColor,
             homeColor = homeColor,
-            diagonalRatio = 0.06f,
-            verticalSplit = true,
+            diagonalRatio = 0.055f,
+            verticalSplit = false,
             modifier = Modifier.matchParentSize()
         )
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .background(Color.Black.copy(alpha = if (focused) 0.14f else 0.28f))
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = if (focused) 0.14f else 0.24f),
+                        0.5f to Color.Black.copy(alpha = if (focused) 0.04f else 0.10f),
+                        1.0f to Color.Black.copy(alpha = if (focused) 0.22f else 0.34f)
+                    )
+                )
         )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = statusText,
-                    style = TabularTextStyles.clock,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (game.isLive) Color(0xFFFF6B6B) else awayFg.copy(alpha = 0.90f),
-                    maxLines = 1
-                )
+            // Top bar: status chip on left, favorite heart on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    if (game.isLive) TvLiveDot(size = 5.dp)
+                    Text(
+                        text = statusText,
+                        style = TabularTextStyles.clock,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
                 if (isFav) {
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = null,
                         tint = Color(0xFFFF6B81),
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TvSmallLogo(game.awayTeam.logoUrl, size = 19.dp, fallbackLabel = game.awayTeam.abbreviation)
-                Spacer(Modifier.width(7.dp))
-                Text(game.awayTeam.shortDisplayName, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = awayFg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (!game.isUpcoming) {
-                    Text(if (hideScores) "••" else game.awayTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 14.5.sp, fontWeight = FontWeight.Black, color = awayFg)
+
+            // Center row: Away team (LEFT) | Score / VS (MIDDLE on diagonal seam) | Home team (RIGHT)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Away side
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TvSmallLogo(game.awayTeam.logoUrl, size = 24.dp, fallbackLabel = game.awayTeam.abbreviation)
+                    Text(
+                        text = game.awayTeam.abbreviation.ifBlank { game.awayTeam.shortDisplayName },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = awayFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Center Score / VS straddling the diagonal seam
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                ) {
+                    if (game.isUpcoming) {
+                        Text(
+                            text = "VS",
+                            style = TabularTextStyles.scoreLarge,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                    } else {
+                        Text(
+                            text = if (hideScores) "••" else game.awayTeam.score,
+                            style = TabularTextStyles.scoreLarge,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            color = awayFg
+                        )
+                        Text(
+                            text = if (hideScores) "••" else game.homeTeam.score,
+                            style = TabularTextStyles.scoreLarge,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            color = homeFg
+                        )
+                    }
+                }
+
+                // Home side
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TvSmallLogo(game.homeTeam.logoUrl, size = 24.dp, fallbackLabel = game.homeTeam.abbreviation)
+                    Text(
+                        text = game.homeTeam.abbreviation.ifBlank { game.homeTeam.shortDisplayName },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Black,
+                        color = homeFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End
+                    )
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TvSmallLogo(game.homeTeam.logoUrl, size = 19.dp, fallbackLabel = game.homeTeam.abbreviation)
-                Spacer(Modifier.width(7.dp))
-                Text(game.homeTeam.shortDisplayName, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = homeFg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (!game.isUpcoming) {
-                    Text(if (hideScores) "••" else game.homeTeam.score, style = TabularTextStyles.scoreLarge, fontSize = 14.5.sp, fontWeight = FontWeight.Black, color = homeFg)
-                }
-            }
+
+            // Bottom subtle broadcast/league label
             Text(
                 text = game.broadcasts.firstOrNull().orEmpty().ifBlank { game.league.label },
-                fontSize = 10.5.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = homeFg.copy(alpha = 0.85f),
+                color = Color.White.copy(alpha = 0.88f),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
             )
         }
     }
