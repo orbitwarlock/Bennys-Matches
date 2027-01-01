@@ -29,10 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
@@ -88,14 +91,17 @@ fun BennysTvApp(container: AppContainer) {
     var isNavDrawerOpen by remember { mutableStateOf(false) }
     var lastDrawerCloseMs by remember { mutableStateOf(0L) }
     var lastDirKeyCode by remember { mutableStateOf(-1) }
+    val focusManager = LocalFocusManager.current
     var screenEnteredAtMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var drawerReturnTick by remember { mutableStateOf(0) }
     val screenEntryFocus = remember { FocusRequester() }
     val contentFocusMemory = remember { FocusRequester() }
+    var contentHasFocus by remember { mutableStateOf(false) }
     var drawerOriginDestination by remember { mutableStateOf<TvDestination?>(null) }
     // Matchup is a distinct surface; its rail must share the same drawer owner.
     val eventContentFocus = remember { FocusRequester() }
     val eventEntryFocus = remember { FocusRequester() }
+    var eventHasFocus by remember { mutableStateOf(false) }
     var eventDrawerReturnTick by remember { mutableStateOf(0) }
     var eventDrawerOriginGameId by remember { mutableStateOf<String?>(null) }
     var eventRailDirection by remember { mutableStateOf(-1) }
@@ -294,8 +300,11 @@ fun BennysTvApp(container: AppContainer) {
                     .background(TvTokens.Background)
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                            // Preserve the focused event control before focus enters the rail.
-                            runCatching { eventContentFocus.saveFocusedChild() }
+                            // Only snapshot event focus while the drawer is closed; pressing Left
+                            // again inside the open drawer must never overwrite the saved button.
+                            if (!isNavDrawerOpen && eventHasFocus) {
+                                runCatching { eventContentFocus.saveFocusedChild() }
+                            }
                             eventRailDirection = android.view.KeyEvent.KEYCODE_DPAD_LEFT
                         } else if (ev.type == KeyEventType.KeyDown) {
                             eventRailDirection = ev.key.nativeKeyCode
@@ -306,9 +315,12 @@ fun BennysTvApp(container: AppContainer) {
                 LaunchedEffect(eventDrawerReturnTick) {
                     if (eventDrawerReturnTick > 0 && !isNavDrawerOpen && selectedGame?.id == eventDrawerOriginGameId) {
                         withFrameNanos { }
-                        withFrameNanos { }
-                        if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
-                            runCatching { eventEntryFocus.requestFocus() }
+                        val restored = runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)
+                        if (!restored) {
+                            val movedRight = runCatching { focusManager.moveFocus(FocusDirection.Right) }.getOrDefault(false)
+                            if (!movedRight) {
+                                runCatching { eventEntryFocus.requestFocus() }
+                            }
                         }
                     }
                 }
@@ -319,6 +331,7 @@ fun BennysTvApp(container: AppContainer) {
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
+                            .onFocusChanged { eventHasFocus = it.hasFocus }
                             .focusProperties {
                                 enter = { if (isNavDrawerOpen) FocusRequester.Cancel else FocusRequester.Default }
                             }
@@ -381,6 +394,7 @@ fun BennysTvApp(container: AppContainer) {
                 BackHandler(enabled = isNavDrawerOpen) { closeEventDrawer() }
                 TvScoreBoxUnifiedRail(
                     expanded = isNavDrawerOpen,
+                    allowEnterFromContent = eventRailDirection == android.view.KeyEvent.KEYCODE_DPAD_LEFT,
                     active = activeDestination,
                     resumeChannelName = playbackState.currentChannel?.name,
                     favoriteTeams = favoriteTeamsList,
@@ -569,9 +583,11 @@ fun BennysTvApp(container: AppContainer) {
                         if (ev.type == KeyEventType.KeyDown) {
                             when (val c = ev.key.nativeKeyCode) {
                                 android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                    // Capture the focused content descendant before the D-pad
-                                    // moves into the sidebar; restore it after drawer dismissal.
-                                    runCatching { contentFocusMemory.saveFocusedChild() }
+                                    // Only snapshot content focus while the drawer is closed AND content
+                                    // actually owns focus — pressing Left inside the rail must never clobber it.
+                                    if (!isNavDrawerOpen && contentHasFocus) {
+                                        runCatching { contentFocusMemory.saveFocusedChild() }
+                                    }
                                     lastDirKeyCode = c
                                 }
                                 android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -586,16 +602,21 @@ fun BennysTvApp(container: AppContainer) {
                     screenEnteredAtMs = System.currentTimeMillis()
                     lastDirKeyCode = -1
                 }
-                // Single focus ownership on drawer close (destination entry focus is owned by each screen,
-                // preventing double-focus races between BennysTvApp and TvHomeScreen/TvSettingsScreen).
+                // 3-tier focus restore on drawer close: exact saved child -> visible neighbor right -> screen entry.
                 LaunchedEffect(drawerReturnTick) {
                     if (drawerReturnTick > 0 && !isNavDrawerOpen && !showOnboarding) {
-                        withFrameNanos { }
                         withFrameNanos { }
                         val restored = if (drawerOriginDestination == activeDestination) {
                             runCatching { contentFocusMemory.restoreFocusedChild() }.getOrDefault(false)
                         } else false
-                        if (!restored) runCatching { screenEntryFocus.requestFocus() }
+                        if (!restored) {
+                            val movedRight = if (drawerOriginDestination == activeDestination) {
+                                runCatching { focusManager.moveFocus(FocusDirection.Right) }.getOrDefault(false)
+                            } else false
+                            if (!movedRight) {
+                                runCatching { screenEntryFocus.requestFocus() }
+                            }
+                        }
                     }
                 }
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -608,6 +629,7 @@ fun BennysTvApp(container: AppContainer) {
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
+                            .onFocusChanged { contentHasFocus = it.hasFocus }
                             .focusProperties {
                                 enter = { if (isNavDrawerOpen) FocusRequester.Cancel else FocusRequester.Default }
                             }
@@ -732,6 +754,7 @@ fun BennysTvApp(container: AppContainer) {
                 if (!showOnboarding) {
                     TvScoreBoxUnifiedRail(
                         expanded = isNavDrawerOpen,
+                        allowEnterFromContent = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT,
                         active = activeDestination,
                         resumeChannelName = playbackState.currentChannel?.name,
                         favoriteTeams = favoriteTeamsList,
