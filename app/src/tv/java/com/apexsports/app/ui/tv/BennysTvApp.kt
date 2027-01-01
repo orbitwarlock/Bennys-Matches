@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -310,47 +313,18 @@ fun BennysTvApp(container: AppContainer) {
                     }
                 }
                 Row(modifier = Modifier.fillMaxSize()) {
-                TvScoreBoxSlimRail(
-                    active = TvDestination.Home,
-                    hasResume = playbackState.currentChannel != null,
-                    favoriteTeams = favoriteTeamsList,
-                    followedLeagues = hubFollowedLeagues,
-                    onOpenDrawer = {
-                        if (!isNavDrawerOpen) {
-                            eventDrawerOriginGameId = game.id
-                            runCatching { eventContentFocus.saveFocusedChild() }
-                            isNavDrawerOpen = true
-                        }
-                    },
-                    onAutoExpandOnLeft = {
-                        if (!isNavDrawerOpen && eventRailDirection == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                            eventDrawerOriginGameId = game.id
-                            isNavDrawerOpen = true
-                        }
-                    },
-                    onExitRight = {
-                        eventRailDirection = -1
-                        if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
-                            runCatching { eventEntryFocus.requestFocus() }
-                        }
-                    },
-                    onResume = {
-                        selectedGame = null
-                        openCurrentPlayer?.invoke()
-                    },
-                    onSelect = { dest ->
-                        selectedGame = null
-                        if (dest == TvDestination.Multiview) {
-                            multiviewPrimaryChannel = playbackState.currentChannel
-                            multiviewSecondaryChannel = null
-                            container.playbackManager.stop()
-                            isMultiviewOpen = true
-                        } else {
-                            activeDestination = dest
-                        }
-                    }
-                )
-                Box(modifier = Modifier.weight(1f).fillMaxSize().focusRequester(eventContentFocus).focusGroup()) {
+                    // Reserved fixed 48dp gutter so expanding the single unified rail never reflows the Event Page.
+                    Spacer(Modifier.width(TvTokens.SlimRailWidth))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .focusProperties {
+                                enter = { if (isNavDrawerOpen) FocusRequester.Cancel else FocusRequester.Default }
+                            }
+                            .focusRequester(eventContentFocus)
+                            .focusGroup()
+                    ) {
                     TvGameHubScreen(
                         game = game,
                         matchedChannels = matches,
@@ -396,7 +370,7 @@ fun BennysTvApp(container: AppContainer) {
                         onBack = { selectedGame = null },
                         initialFocusRequester = eventEntryFocus
                     )
-                }
+                    }
                 }
                 val closeEventDrawer: () -> Unit = {
                     eventRailDirection = -1
@@ -405,14 +379,33 @@ fun BennysTvApp(container: AppContainer) {
                     eventDrawerReturnTick++
                 }
                 BackHandler(enabled = isNavDrawerOpen) { closeEventDrawer() }
-                TvScoreBoxExpandedDrawerOverlay(
-                    visible = isNavDrawerOpen,
+                TvScoreBoxUnifiedRail(
+                    expanded = isNavDrawerOpen,
                     active = activeDestination,
                     resumeChannelName = playbackState.currentChannel?.name,
                     favoriteTeams = favoriteTeamsList,
                     followedLeagues = hubFollowedLeagues,
                     totalChannelsCount = allChannels.size,
+                    onOpenDrawer = {
+                        if (!isNavDrawerOpen) {
+                            eventDrawerOriginGameId = game.id
+                            runCatching { eventContentFocus.saveFocusedChild() }
+                            isNavDrawerOpen = true
+                        }
+                    },
+                    onAutoExpandOnLeft = {
+                        if (!isNavDrawerOpen && eventRailDirection == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                            eventDrawerOriginGameId = game.id
+                            isNavDrawerOpen = true
+                        }
+                    },
                     onClose = closeEventDrawer,
+                    onExitRight = {
+                        eventRailDirection = -1
+                        if (!runCatching { eventContentFocus.restoreFocusedChild() }.getOrDefault(false)) {
+                            runCatching { eventEntryFocus.requestFocus() }
+                        }
+                    },
                     onResume = { closeEventDrawer(); selectedGame = null; openCurrentPlayer?.invoke() },
                     onSelect = { dest ->
                         closeEventDrawer()
@@ -606,44 +599,21 @@ fun BennysTvApp(container: AppContainer) {
                     }
                 }
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // Persistent ScoreBox slim left icon+logo rail across ALL non-player screens!
+                    // Reserved fixed 48dp gutter so expanding the single unified rail never reflows screen content.
                     if (!showOnboarding) {
-                        TvScoreBoxSlimRail(
-                            active = activeDestination,
-                            hasResume = playbackState.currentChannel != null,
-                            favoriteTeams = favoriteTeamsList,
-                            followedLeagues = followedLeagues,
-                            onOpenDrawer = {
-                                if (!isNavDrawerOpen) {
-                                    drawerOriginDestination = activeDestination
-                                    runCatching { contentFocusMemory.saveFocusedChild() }
-                                    isNavDrawerOpen = true
-                                }
-                            },
-                            onAutoExpandOnLeft = {
-                                val intentionalLeft = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                                // The previous 320/380ms cooldowns could strand D-pad focus
-                                // on the collapsed rail when the user navigated quickly.
-                                // Open only when an actual Left press moved focus into the rail.
-                                if (!isNavDrawerOpen && intentionalLeft) {
-                                    drawerOriginDestination = activeDestination
-                                    lastDirKeyCode = -1
-                                    isNavDrawerOpen = true
-                                }
-                            },
-                            onExitRight = {
-                                lastDirKeyCode = -1
-                                val restored = runCatching { contentFocusMemory.restoreFocusedChild() }.getOrDefault(false)
-                                if (!restored) runCatching { screenEntryFocus.requestFocus() }
-                            },
-                            onResume = { openCurrentPlayer?.invoke() },
-                            onSelect = goToDest,
-                            onOpenTeam = openFavTeamFromRail,
-                            onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) }
-                        )
+                        Spacer(Modifier.width(TvTokens.SlimRailWidth))
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxSize().focusRequester(contentFocusMemory).focusGroup()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .focusProperties {
+                                enter = { if (isNavDrawerOpen) FocusRequester.Cancel else FocusRequester.Default }
+                            }
+                            .focusRequester(contentFocusMemory)
+                            .focusGroup()
+                    ) {
                         when {
                             showOnboarding -> TvQrOnboardingScreen(
                                 setupUrl = tvWebServer.setupUrl,
@@ -751,7 +721,7 @@ fun BennysTvApp(container: AppContainer) {
                     }
                 }
 
-                // Animated slide-over ScoreBox drawer (auto-opens reliably on Left D-pad press, closes smoothly on Right/Back)
+                // Single unified ScoreBox left navigation rail (expands smoothly in place, traps focus while open).
                 val closeDrawer: () -> Unit = {
                     lastDirKeyCode = -1
                     lastDrawerCloseMs = System.currentTimeMillis()
@@ -759,31 +729,47 @@ fun BennysTvApp(container: AppContainer) {
                     drawerReturnTick++
                 }
                 BackHandler(enabled = isNavDrawerOpen) { closeDrawer() }
-                TvScoreBoxExpandedDrawerOverlay(
-                    visible = isNavDrawerOpen,
-                    active = activeDestination,
-                    resumeChannelName = playbackState.currentChannel?.name,
-                    favoriteTeams = favoriteTeamsList,
-                    followedLeagues = followedLeagues,
-                    totalChannelsCount = allChannels.size,
-                    onClose = closeDrawer,
-                    onResume = { closeDrawer(); openCurrentPlayer?.invoke() },
-                    onSelect = { dest -> closeDrawer(); goToDest(dest) },
-                    onOpenTeam = { team ->
-                        val hit = scoresState.games.firstOrNull { g ->
-                            g.awayTeam.favoriteKey(g.league) == team.key || g.homeTeam.favoriteKey(g.league) == team.key
+                if (!showOnboarding) {
+                    TvScoreBoxUnifiedRail(
+                        expanded = isNavDrawerOpen,
+                        active = activeDestination,
+                        resumeChannelName = playbackState.currentChannel?.name,
+                        favoriteTeams = favoriteTeamsList,
+                        followedLeagues = followedLeagues,
+                        totalChannelsCount = allChannels.size,
+                        onOpenDrawer = {
+                            if (!isNavDrawerOpen) {
+                                drawerOriginDestination = activeDestination
+                                runCatching { contentFocusMemory.saveFocusedChild() }
+                                isNavDrawerOpen = true
+                            }
+                        },
+                        onAutoExpandOnLeft = {
+                            val intentionalLeft = lastDirKeyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                            if (!isNavDrawerOpen && intentionalLeft) {
+                                drawerOriginDestination = activeDestination
+                                lastDirKeyCode = -1
+                                isNavDrawerOpen = true
+                            }
+                        },
+                        onClose = closeDrawer,
+                        onExitRight = {
+                            lastDirKeyCode = -1
+                            val restored = runCatching { contentFocusMemory.restoreFocusedChild() }.getOrDefault(false)
+                            if (!restored) runCatching { screenEntryFocus.requestFocus() }
+                        },
+                        onResume = { closeDrawer(); openCurrentPlayer?.invoke() },
+                        onSelect = { dest -> closeDrawer(); goToDest(dest) },
+                        onOpenTeam = { team ->
+                            closeDrawer()
+                            openFavTeamFromRail(team)
+                        },
+                        onOpenLeague = { lg ->
+                            closeDrawer()
+                            activeDestination = TvDestination.LeagueView(lg)
                         }
-                        if (hit != null) {
-                            statsFocusAway = hit.awayTeam.favoriteKey(hit.league) == team.key
-                            statsGame = hit
-                        } else {
-                            val lg = com.apexsports.app.domain.model.League.concreteLeagues.firstOrNull { it.id == team.leagueId }
-                            if (lg != null) activeDestination = TvDestination.LeagueView(lg)
-                            else activeDestination = TvDestination.AllLeagues
-                        }
-                    },
-                    onOpenLeague = { lg -> activeDestination = TvDestination.LeagueView(lg) }
-                )
+                    )
+                }
 
                 // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV
                 tvToastMessage?.let { toast ->

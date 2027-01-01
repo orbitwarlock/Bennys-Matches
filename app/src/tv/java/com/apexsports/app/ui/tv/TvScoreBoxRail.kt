@@ -1,30 +1,13 @@
 package com.apexsports.app.ui.tv
 
 import android.view.KeyEvent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.nativeKeyCode
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,9 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -48,7 +30,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -57,15 +38,31 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,145 +72,462 @@ import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.components.BennysBrandIcon
 import com.apexsports.app.ui.theme.TabularTextStyles
 
+private val DrawerEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 /**
- * Exact ScoreBoxTV persistent slim left icon rail (`48dp` wide) matching Videos 0, 1 & 2.
- * Pressing OK on the menu button (or navigating to the rail header) opens the full slide-over drawer
- * with Resume, Search, Home, Games, Networks, Channels, Replays, Multiview, Settings, Your teams,
- * Your leagues & channel count footer!
+ * Single unified ScoreBox-style left navigation rail/drawer.
+ *
+ * Collapsed (`48dp`) and expanded (`236dp`) share the EXACT same composable,
+ * themed background (`TvTokens.RailBackground`), `LazyColumn`, scroll position,
+ * item ordering, and icon geometry (every icon center stays anchored at `x = 24dp`).
+ *
+ * Focus safety:
+ * - While `expanded == true`, `focusProperties { exit = { FocusRequester.Cancel } }`
+ *   prevents Compose 2D search from escaping behind the drawer.
+ * - `DPAD_UP` at the first item (`Resume` or `Search`) and `DPAD_DOWN` at the
+ *   last focusable item are explicitly consumed so focus never jumps out of the rail.
+ * - `DPAD_RIGHT` collapses the drawer and hands focus back to the underlying screen.
+ * - The brand header is pointer-only so `Search` (or `Resume`) is always the true top D-pad item.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun TvScoreBoxSlimRail(
+fun TvScoreBoxUnifiedRail(
+    expanded: Boolean,
     active: TvDestination,
-    hasResume: Boolean,
-    favoriteTeams: List<FavoriteTeam> = emptyList(),
-    followedLeagues: List<League> = emptyList(),
+    resumeChannelName: String?,
+    favoriteTeams: List<FavoriteTeam>,
+    followedLeagues: List<League>,
+    totalChannelsCount: Int,
     onOpenDrawer: () -> Unit,
     onAutoExpandOnLeft: () -> Unit = onOpenDrawer,
-    onExitRight: () -> Unit = {},
+    onClose: () -> Unit,
+    onExitRight: () -> Unit,
     onResume: () -> Unit,
     onSelect: (TvDestination) -> Unit,
-    onOpenTeam: (FavoriteTeam) -> Unit = {},
-    onOpenLeague: (League) -> Unit = {},
+    onOpenTeam: (FavoriteTeam) -> Unit,
+    onOpenLeague: (League) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .width(TvTokens.SlimRailWidth)
-            .fillMaxHeight()
-            .background(TvTokens.RailBackground)
-            .onFocusChanged { if (it.hasFocus) onAutoExpandOnLeft() }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) {
-                    false
-                } else when (ev.key.nativeKeyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        // If the slim rail already owns focus, Left should always
-                        // expand navigation rather than leave the remote stranded.
-                        onOpenDrawer()
-                        true
-                    }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        // Right is explicitly routed back to the owning screen.
-                        onExitRight()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        // Clean brand icon at top (click opens drawer; focusing opens ONLY on intentional Left press!)
-        var brandFocused by remember { mutableStateOf(false) }
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .tvFocusScale(brandFocused, 1.08f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (brandFocused) TvTokens.FocusRing else Color.Transparent)
-                .border(if (brandFocused) 2.dp else 0.dp, TvTokens.FocusRing, RoundedCornerShape(10.dp))
-                .tvFocusableClick(
-                    onClick = onOpenDrawer,
-                    onFocusedChange = {
-                        brandFocused = it
-                        if (it) onAutoExpandOnLeft()
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            BennysBrandIcon(size = 26.dp)
-        }
-        if (hasResume) {
-            TvSlimIconBtn(Icons.Rounded.PlayArrow, "Resume", false, tintOverride = TvTokens.Primary, onFocused = onAutoExpandOnLeft, onClick = onResume)
-        }
-        Spacer(Modifier.height(2.dp))
-        TvSlimIconBtn(Icons.Rounded.Search, "Search", active == TvDestination.Search, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Search) }
-        TvSlimIconBtn(Icons.Rounded.Home, "Home", active == TvDestination.Home, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Home) }
-        TvSlimIconBtn(Icons.Rounded.CalendarMonth, "Games", active == TvDestination.AllLeagues || active is TvDestination.LeagueView || active == TvDestination.LiveNow || active == TvDestination.Upcoming, onFocused = onAutoExpandOnLeft) {
-            onSelect(TvDestination.AllLeagues)
-        }
-        TvSlimIconBtn(Icons.Rounded.Tv, "Networks", active == TvDestination.Networks, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Networks) }
-        TvSlimIconBtn(Icons.Rounded.LiveTv, "Channels", active == TvDestination.LiveTv, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.LiveTv) }
-        TvSlimIconBtn(Icons.Rounded.History, "Replays", active == TvDestination.Replays, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Replays) }
-        TvSlimIconBtn(Icons.Rounded.GridView, "Multiview", active == TvDestination.Multiview, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Multiview) }
-        TvSlimIconBtn(Icons.Rounded.Settings, "Settings", active == TvDestination.Settings, onFocused = onAutoExpandOnLeft) { onSelect(TvDestination.Settings) }
+    val expandProgress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (expanded) 210 else 160,
+            easing = DrawerEaseOut
+        ),
+        label = "tv_rail_expand"
+    )
+    val labelAlpha = ((expandProgress - 0.12f) / 0.88f).coerceIn(0f, 1f)
+    val showExpandedChrome = expanded || expandProgress > 0.02f
+    val railWidth = TvTokens.SlimRailWidth +
+        (TvTokens.ExpandedRailWidth - TvTokens.SlimRailWidth) * expandProgress
 
-        if (favoriteTeams.isNotEmpty() || followedLeagues.isNotEmpty()) {
-            HorizontalDivider(
-                thickness = 0.75.dp,
-                color = TvTokens.OutlineVariant.copy(alpha = 0.4f),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+    val listState = rememberLazyListState()
+    val activeItemFocus = remember { FocusRequester() }
+    var focusedItemIndex by remember { mutableIntStateOf(-1) }
+
+    val hasResume = !resumeChannelName.isNullOrBlank()
+    val shownTeams = remember(favoriteTeams) { favoriteTeams.take(8) }
+    val shownLeagues = remember(followedLeagues) { followedLeagues.take(8) }
+
+    val navBase = if (hasResume) 1 else 0
+    val teamsBase = navBase + 8
+    val leaguesBase = teamsBase + shownTeams.size
+    val lastFocusableIndex = (leaguesBase + shownLeagues.size - 1).coerceAtLeast(navBase + 7)
+
+    // Scroll index inside LazyColumn (accounts for non-focusable section headers).
+    val selectedLazyIndex = when (active) {
+        TvDestination.Search -> navBase + 0
+        TvDestination.Home, TvDestination.LiveNow, TvDestination.Upcoming, TvDestination.MyTeams -> navBase + 1
+        TvDestination.AllLeagues, is TvDestination.LeagueView -> navBase + 2
+        TvDestination.Networks -> navBase + 3
+        TvDestination.LiveTv -> navBase + 4
+        TvDestination.Replays -> navBase + 5
+        TvDestination.Multiview -> navBase + 6
+        TvDestination.Settings -> navBase + 7
+        else -> navBase + 1
+    }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == selectedLazyIndex }
+            if (!isVisible) {
+                listState.scrollToItem(selectedLazyIndex)
+            }
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { activeItemFocus.requestFocus() }
+        }
+    }
+
+    val handleItemFocus: (Int, Boolean) -> Unit = { idx, isFocused ->
+        if (isFocused) {
+            focusedItemIndex = idx
+            if (!expanded) onAutoExpandOnLeft()
+        } else if (focusedItemIndex == idx) {
+            focusedItemIndex = -1
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Pointer-only scrim that fades in as the single rail widens (never a D-pad focus stop).
+        if (showExpandedChrome) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.50f * expandProgress))
+                    .pointerInput(onClose) {
+                        detectTapGestures(onTap = { if (expanded) onClose() })
+                    }
             )
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                items(favoriteTeams.take(6), key = { "slmt_${it.key}" }, contentType = { "slim_team" }) { team ->
-                    var focused by remember { mutableStateOf(false) }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .tvFocusScale(focused, 1.08f)
-                            .clip(CircleShape)
-                            .background(if (focused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh.copy(alpha = 0.65f))
-                            .border(if (focused) 2.dp else 0.dp, TvTokens.FocusRing, CircleShape)
-                            .tvFocusableClick(onClick = { onOpenTeam(team) }, onFocusedChange = { focused = it }),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        TvSmallLogo(team.logoUrl, size = 20.dp, fallbackLabel = team.abbreviation)
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(railWidth)
+                .fillMaxHeight()
+                .background(
+                    TvTokens.RailBackground.copy(
+                        alpha = 1f - (0.03f * expandProgress)
+                    )
+                )
+                .border(
+                    width = if (expandProgress > 0.02f) 1.dp else 0.dp,
+                    color = TvTokens.OutlineVariant.copy(alpha = 0.45f * expandProgress),
+                    shape = RoundedCornerShape(0.dp)
+                )
+                .clipToBounds()
+                .focusProperties {
+                    exit = {
+                        if (expanded) FocusRequester.Cancel else FocusRequester.Default
                     }
                 }
-                items(followedLeagues.take(4), key = { "slml_${it.id}" }, contentType = { "slim_lg" }) { lg ->
-                    var focused by remember { mutableStateOf(false) }
-                    Box(
+                .focusGroup()
+                .onFocusChanged { state ->
+                    if (state.hasFocus && !expanded) {
+                        onAutoExpandOnLeft()
+                    }
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) {
+                        false
+                    } else when (ev.key.nativeKeyCode) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (expanded) onClose() else onExitRight()
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (!expanded) {
+                                onOpenDrawer()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (focusedItemIndex <= 0) {
+                                if (expanded && focusedItemIndex < 0) {
+                                    runCatching { activeItemFocus.requestFocus() }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (focusedItemIndex >= lastFocusableIndex) {
+                                true
+                            } else if (expanded && focusedItemIndex < 0) {
+                                runCatching { activeItemFocus.requestFocus() }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                }
+                .padding(horizontal = 7.dp, vertical = 12.dp)
+        ) {
+            // Brand header (pointer-only toggle so Search/Resume is always the top D-pad stop).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .pointerInput(expanded, onOpenDrawer, onClose) {
+                        detectTapGestures(onTap = { if (expanded) onClose() else onOpenDrawer() })
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (showExpandedChrome) TvTokens.PrimaryContainer.copy(alpha = expandProgress) else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BennysBrandIcon(size = 24.dp)
+                }
+                if (showExpandedChrome) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
-                            .size(30.dp)
-                            .tvFocusScale(focused, 1.08f)
-                            .clip(CircleShape)
-                            .background(if (focused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh.copy(alpha = 0.65f))
-                            .border(if (focused) 2.dp else 0.dp, TvTokens.FocusRing, CircleShape)
-                            .tvFocusableClick(onClick = { onOpenLeague(lg) }, onFocusedChange = { focused = it }),
-                        contentAlignment = Alignment.Center
+                            .padding(start = 10.dp)
+                            .graphicsLayer { alpha = labelAlpha }
                     ) {
-                        TvSmallLogo(lg.cdnLogoUrl, size = 20.dp, fallbackLabel = lg.label)
+                        Text(
+                            text = "Benny's",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TvTokens.OnSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "Matches",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFF11131B),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFFFACC15))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                     }
                 }
             }
-        } else {
-            Spacer(Modifier.weight(1f))
+
+            Spacer(Modifier.height(10.dp))
+
+            // Single shared LazyColumn for BOTH collapsed and expanded states.
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (hasResume) {
+                    item(key = "nav_resume") {
+                        TvUnifiedNavItem(
+                            label = "Resume",
+                            subtitle = resumeChannelName,
+                            icon = Icons.Rounded.PlayArrow,
+                            selected = false,
+                            tintOverride = TvTokens.Primary,
+                            labelAlpha = labelAlpha,
+                            showLabel = showExpandedChrome,
+                            onFocusedChange = { handleItemFocus(0, it) },
+                            onClick = { onClose(); onResume() }
+                        )
+                    }
+                }
+                item(key = "nav_search") {
+                    TvUnifiedNavItem(
+                        label = "Search",
+                        icon = Icons.Rounded.Search,
+                        selected = active == TvDestination.Search,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (active == TvDestination.Search) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 0, it) },
+                        onClick = { onClose(); onSelect(TvDestination.Search) }
+                    )
+                }
+                item(key = "nav_home") {
+                    val isHomeGroup = active == TvDestination.Home ||
+                        active == TvDestination.LiveNow ||
+                        active == TvDestination.Upcoming ||
+                        active == TvDestination.MyTeams
+                    TvUnifiedNavItem(
+                        label = "Home",
+                        icon = Icons.Rounded.Home,
+                        selected = active == TvDestination.Home,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (isHomeGroup) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 1, it) },
+                        onClick = { onClose(); onSelect(TvDestination.Home) }
+                    )
+                }
+                item(key = "nav_games") {
+                    val isGamesGroup = active == TvDestination.AllLeagues || active is TvDestination.LeagueView
+                    TvUnifiedNavItem(
+                        label = "Games",
+                        icon = Icons.Rounded.CalendarMonth,
+                        selected = isGamesGroup,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (isGamesGroup) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 2, it) },
+                        onClick = { onClose(); onSelect(TvDestination.AllLeagues) }
+                    )
+                }
+                item(key = "nav_networks") {
+                    TvUnifiedNavItem(
+                        label = "Networks",
+                        icon = Icons.Rounded.Tv,
+                        selected = active == TvDestination.Networks,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (active == TvDestination.Networks) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 3, it) },
+                        onClick = { onClose(); onSelect(TvDestination.Networks) }
+                    )
+                }
+                item(key = "nav_channels") {
+                    TvUnifiedNavItem(
+                        label = "Channels",
+                        icon = Icons.Rounded.LiveTv,
+                        selected = active == TvDestination.LiveTv,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (active == TvDestination.LiveTv) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 4, it) },
+                        onClick = { onClose(); onSelect(TvDestination.LiveTv) }
+                    )
+                }
+                item(key = "nav_replays") {
+                    TvUnifiedNavItem(
+                        label = "Replays",
+                        icon = Icons.Rounded.History,
+                        selected = active == TvDestination.Replays,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (active == TvDestination.Replays) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 5, it) },
+                        onClick = { onClose(); onSelect(TvDestination.Replays) }
+                    )
+                }
+                item(key = "nav_multi") {
+                    TvUnifiedNavItem(
+                        label = "Multiview",
+                        icon = Icons.Rounded.GridView,
+                        selected = active == TvDestination.Multiview,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (active == TvDestination.Multiview) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 6, it) },
+                        onClick = { onClose(); onSelect(TvDestination.Multiview) }
+                    )
+                }
+                item(key = "nav_settings") {
+                    TvUnifiedNavItem(
+                        label = "Settings",
+                        icon = Icons.Rounded.Settings,
+                        selected = active == TvDestination.Settings,
+                        labelAlpha = labelAlpha,
+                        showLabel = showExpandedChrome,
+                        modifier = if (active == TvDestination.Settings) Modifier.focusRequester(activeItemFocus) else Modifier,
+                        onFocusedChange = { handleItemFocus(navBase + 7, it) },
+                        onClick = { onClose(); onSelect(TvDestination.Settings) }
+                    )
+                }
+
+                if (shownTeams.isNotEmpty()) {
+                    item(key = "nav_teams_hdr") {
+                        Column(modifier = Modifier.padding(top = 8.dp, bottom = 3.dp)) {
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = TvTokens.OutlineVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            if (showExpandedChrome) {
+                                Text(
+                                    text = "Your teams",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TvTokens.OnSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .padding(start = 8.dp, top = 7.dp, bottom = 2.dp)
+                                        .graphicsLayer { alpha = labelAlpha }
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(shownTeams, key = { _, team -> "navt_${team.key}" }, contentType = { _, _ -> "nav_team" }) { i, team ->
+                        TvUnifiedLogoItem(
+                            label = team.displayName.substringAfterLast(" ").ifBlank { team.displayName },
+                            logoUrl = team.logoUrl,
+                            fallbackLabel = team.abbreviation,
+                            labelAlpha = labelAlpha,
+                            showLabel = showExpandedChrome,
+                            onFocusedChange = { handleItemFocus(teamsBase + i, it) },
+                            onClick = { onClose(); onOpenTeam(team) }
+                        )
+                    }
+                }
+
+                if (shownLeagues.isNotEmpty()) {
+                    item(key = "nav_lg_hdr") {
+                        Column(modifier = Modifier.padding(top = 8.dp, bottom = 3.dp)) {
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = TvTokens.OutlineVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            if (showExpandedChrome) {
+                                Text(
+                                    text = "Your leagues",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TvTokens.OnSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .padding(start = 8.dp, top = 7.dp, bottom = 2.dp)
+                                        .graphicsLayer { alpha = labelAlpha }
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(shownLeagues, key = { _, lg -> "navl_${lg.id}" }, contentType = { _, _ -> "nav_lg" }) { i, lg ->
+                        TvUnifiedLogoItem(
+                            label = lg.label,
+                            logoUrl = lg.cdnLogoUrl,
+                            fallbackLabel = lg.label,
+                            labelAlpha = labelAlpha,
+                            showLabel = showExpandedChrome,
+                            onFocusedChange = { handleItemFocus(leaguesBase + i, it) },
+                            onClick = { onClose(); onOpenLeague(lg) }
+                        )
+                    }
+                }
+            }
+
+            if (showExpandedChrome) {
+                HorizontalDivider(
+                    thickness = 0.75.dp,
+                    color = TvTokens.OutlineVariant.copy(alpha = 0.45f * expandProgress)
+                )
+                Text(
+                    text = "%,d channels".format(totalChannelsCount),
+                    style = TabularTextStyles.clock,
+                    fontSize = 11.5.sp,
+                    color = TvTokens.OnSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .graphicsLayer { alpha = labelAlpha }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun TvSlimIconBtn(
+private fun TvUnifiedNavItem(
+    label: String,
+    subtitle: String? = null,
     icon: ImageVector,
-    desc: String,
     selected: Boolean,
     tintOverride: Color? = null,
-    onFocused: () -> Unit = {},
+    labelAlpha: Float,
+    showLabel: Boolean,
+    modifier: Modifier = Modifier,
+    onFocusedChange: (Boolean) -> Unit,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -226,379 +540,12 @@ private fun TvSlimIconBtn(
         focused -> Color(0xFF0B0D14)
         tintOverride != null -> tintOverride
         selected -> TvTokens.OnSurface
-        else -> TvTokens.OnSurfaceVariant.copy(alpha = 0.85f)
+        else -> TvTokens.OnSurfaceVariant.copy(alpha = 0.88f)
     }
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .tvFocusScale(focused, 1.08f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .tvFocusableClick(
-                onClick = onClick,
-                onFocusedChange = {
-                    focused = it
-                    if (it) onFocused()
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, desc, tint = fg, modifier = Modifier.size(19.dp))
-    }
-}
-
-private val DrawerEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
-/**
- * Animated ScoreBoxTV expanded slide-over sidebar drawer:
- * - Smooth GPU slide + alpha fade on open (220ms) and close (160ms)
- * - Scrim cross-fades cleanly without touching layout
- * - Auto-focuses the active nav item immediately on open so Up/Down ALWAYS work, and Right/Back closes cleanly!
- */
-@Composable
-fun TvScoreBoxExpandedDrawerOverlay(
-    visible: Boolean,
-    active: TvDestination,
-    resumeChannelName: String?,
-    favoriteTeams: List<FavoriteTeam>,
-    followedLeagues: List<League>,
-    totalChannelsCount: Int,
-    onClose: () -> Unit,
-    onResume: () -> Unit,
-    onSelect: (TvDestination) -> Unit,
-    onOpenTeam: (FavoriteTeam) -> Unit,
-    onOpenLeague: (League) -> Unit
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Scrim fade (click-only, never traps D-pad focus)
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(tween(180, easing = DrawerEaseOut)),
-            exit = fadeOut(tween(150, easing = FastOutLinearInEasing))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    // Pointer-only dismissal: a clickable scrim becomes a D-pad focus stop
-                    // and can steal focus from the drawer or underlying screen.
-                    .pointerInput(onClose) {
-                        detectTapGestures(onTap = { onClose() })
-                    }
-            )
-        }
-
-        // Drawer panel slide + fade
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally(
-                initialOffsetX = { -it },
-                animationSpec = tween(durationMillis = 220, easing = DrawerEaseOut)
-            ) + fadeIn(tween(170, easing = DrawerEaseOut)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { -it },
-                animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
-            ) + fadeOut(tween(140, easing = FastOutLinearInEasing))
-        ) {
-            TvScoreBoxExpandedDrawer(
-                active = active,
-                resumeChannelName = resumeChannelName,
-                favoriteTeams = favoriteTeams,
-                followedLeagues = followedLeagues,
-                totalChannelsCount = totalChannelsCount,
-                onClose = onClose,
-                onResume = onResume,
-                onSelect = onSelect,
-                onOpenTeam = onOpenTeam,
-                onOpenLeague = onOpenLeague
-            )
-        }
-    }
-}
-
-@Composable
-fun TvScoreBoxExpandedDrawer(
-    active: TvDestination,
-    resumeChannelName: String?,
-    favoriteTeams: List<FavoriteTeam>,
-    followedLeagues: List<League>,
-    totalChannelsCount: Int,
-    onClose: () -> Unit,
-    onResume: () -> Unit,
-    onSelect: (TvDestination) -> Unit,
-    onOpenTeam: (FavoriteTeam) -> Unit,
-    onOpenLeague: (League) -> Unit
-) {
-    val initialFocus = remember { FocusRequester() }
-    val drawerListState = rememberLazyListState()
-    // A LazyColumn may not have composed the selected entry yet; scroll it into
-    // view before requesting focus instead of silently losing the D-pad target.
-    val selectedNavIndex = when (active) {
-        TvDestination.Search -> 0
-        TvDestination.Home, TvDestination.LiveNow, TvDestination.Upcoming, TvDestination.MyTeams -> 1
-        TvDestination.AllLeagues, is TvDestination.LeagueView -> 2
-        TvDestination.Networks -> 3
-        TvDestination.LiveTv -> 4
-        TvDestination.Replays -> 5
-        TvDestination.Multiview -> 6
-        TvDestination.Settings -> 7
-        else -> 1
-    } + if (resumeChannelName.isNullOrBlank()) 0 else 1
-    LaunchedEffect(selectedNavIndex) {
-        // Scroll only when the destination is not already visible, avoiding the
-        // jump-to-top animation caused by unconditional scrollToItem on drawer open.
-        val visible = drawerListState.layoutInfo.visibleItemsInfo.any { it.index == selectedNavIndex }
-        if (!visible) drawerListState.scrollToItem(selectedNavIndex)
-        withFrameNanos { }
-        withFrameNanos { }
-        runCatching { initialFocus.requestFocus() }
-    }
-
-    Column(
-        modifier = Modifier
-            .width(TvTokens.ExpandedRailWidth)
-            .fillMaxHeight()
-            .background(Color(0xFA0E1018))
-            .border(1.dp, TvTokens.OutlineVariant.copy(alpha = 0.45f))
-            .focusGroup()
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown && ev.key.nativeKeyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    onClose()
-                    true
-                } else false
-            }
-            .padding(horizontal = 14.dp, vertical = 16.dp)
-    ) {
-            // Brand header: "Benny's" + yellow "Matches" pill
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(TvTokens.PrimaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BennysBrandIcon(size = 24.dp)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("Benny's", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.OnSurface)
-                    Text(
-                        text = "Matches",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFF11131B),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFFFACC15))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            LazyColumn(
-                state = drawerListState,
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                if (!resumeChannelName.isNullOrBlank()) {
-                    item(key = "dr_resume") {
-                        TvDrawerNavItem(
-                            label = "Resume",
-                            subtitle = resumeChannelName,
-                            icon = Icons.Rounded.PlayArrow,
-                            selected = false,
-                            onClick = { onClose(); onResume() }
-                        )
-                    }
-                }
-                item(key = "dr_search") {
-                    TvDrawerNavItem(
-                        "Search",
-                        icon = Icons.Rounded.Search,
-                        selected = active == TvDestination.Search,
-                        modifier = if (active == TvDestination.Search) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.Search) }
-                }
-                item(key = "dr_home") {
-                    TvDrawerNavItem(
-                        "Home",
-                        icon = Icons.Rounded.Home,
-                        selected = active == TvDestination.Home,
-                        modifier = if (active == TvDestination.Home || active == TvDestination.LiveNow || active == TvDestination.Upcoming || active == TvDestination.MyTeams) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.Home) }
-                }
-                item(key = "dr_games") {
-                    TvDrawerNavItem(
-                        "Games",
-                        icon = Icons.Rounded.CalendarMonth,
-                        selected = active == TvDestination.AllLeagues || active is TvDestination.LeagueView,
-                        modifier = if (active == TvDestination.AllLeagues || active is TvDestination.LeagueView) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.AllLeagues) }
-                }
-                item(key = "dr_networks") {
-                    TvDrawerNavItem(
-                        "Networks",
-                        icon = Icons.Rounded.Tv,
-                        selected = active == TvDestination.Networks,
-                        modifier = if (active == TvDestination.Networks) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.Networks) }
-                }
-                item(key = "dr_channels") {
-                    TvDrawerNavItem(
-                        "Channels",
-                        icon = Icons.Rounded.LiveTv,
-                        selected = active == TvDestination.LiveTv,
-                        modifier = if (active == TvDestination.LiveTv) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.LiveTv) }
-                }
-                item(key = "dr_replays") {
-                    TvDrawerNavItem(
-                        "Replays",
-                        icon = Icons.Rounded.History,
-                        selected = active == TvDestination.Replays,
-                        modifier = if (active == TvDestination.Replays) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.Replays) }
-                }
-                item(key = "dr_multi") {
-                    TvDrawerNavItem(
-                        "Multiview",
-                        icon = Icons.Rounded.GridView,
-                        selected = active == TvDestination.Multiview,
-                        modifier = if (active == TvDestination.Multiview) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.Multiview) }
-                }
-                item(key = "dr_settings") {
-                    TvDrawerNavItem(
-                        "Settings",
-                        icon = Icons.Rounded.Settings,
-                        selected = active == TvDestination.Settings,
-                        modifier = if (active == TvDestination.Settings) Modifier.focusRequester(initialFocus) else Modifier
-                    ) { onClose(); onSelect(TvDestination.Settings) }
-                }
-
-                if (favoriteTeams.isNotEmpty()) {
-                    item(key = "dr_teams_hdr") {
-                        Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
-                            HorizontalDivider(thickness = 0.75.dp, color = TvTokens.OutlineVariant.copy(alpha = 0.5f))
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "Your teams",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TvTokens.OnSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                        }
-                    }
-                    items(favoriteTeams.take(8), key = { "drt_${it.key}" }) { team ->
-                        var focused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (focused) TvTokens.FocusRing else Color.Transparent)
-                                .tvFocusableClick(
-                                    onClick = { onClose(); onOpenTeam(team) },
-                                    onFocusedChange = { focused = it }
-                                )
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            TvSmallLogo(team.logoUrl, size = 20.dp, fallbackLabel = team.abbreviation)
-                            Text(
-                                text = team.displayName.substringAfterLast(" ").ifBlank { team.displayName },
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                if (followedLeagues.isNotEmpty()) {
-                    item(key = "dr_lg_hdr") {
-                        Column(Modifier.padding(top = 12.dp, bottom = 4.dp)) {
-                            HorizontalDivider(thickness = 0.75.dp, color = TvTokens.OutlineVariant.copy(alpha = 0.5f))
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "Your leagues",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TvTokens.OnSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                        }
-                    }
-                    items(followedLeagues.take(8), key = { "drl_${it.id}" }) { lg ->
-                        var focused by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (focused) TvTokens.FocusRing else Color.Transparent)
-                                .tvFocusableClick(
-                                    onClick = { onClose(); onOpenLeague(lg) },
-                                    onFocusedChange = { focused = it }
-                                )
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            TvSmallLogo(lg.cdnLogoUrl, size = 20.dp, fallbackLabel = lg.label)
-                            Text(
-                                text = lg.label,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(thickness = 0.75.dp, color = TvTokens.OutlineVariant.copy(alpha = 0.5f))
-            Text(
-                text = "%,d channels".format(totalChannelsCount),
-                style = TabularTextStyles.clock,
-                fontSize = 11.5.sp,
-                color = TvTokens.OnSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-            )
-    }
-}
-
-@Composable
-private fun TvDrawerNavItem(
-    label: String,
-    subtitle: String? = null,
-    icon: ImageVector,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        focused -> TvTokens.FocusRing
-        selected -> TvTokens.SurfaceContainerHighest
-        else -> Color.Transparent
-    }
-    val fg = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .height(if (!subtitle.isNullOrBlank() && showLabel) 44.dp else 36.dp)
             .tvFocusScale(focused, 1.02f)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
@@ -607,29 +554,104 @@ private fun TvDrawerNavItem(
                 color = if (focused) TvTokens.FocusRing else Color.Transparent,
                 shape = RoundedCornerShape(10.dp)
             )
-            .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .tvFocusableClick(
+                onClick = onClick,
+                onFocusedChange = {
+                    focused = it
+                    onFocusedChange(it)
+                }
+            ),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, label, tint = fg, modifier = Modifier.size(18.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                fontSize = 14.sp,
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
-                color = fg,
-                maxLines = 1
-            )
-            if (!subtitle.isNullOrBlank()) {
+        // Fixed 34dp leading slot keeps every icon center locked at x = 24dp collapsed & expanded.
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, tint = fg, modifier = Modifier.size(19.dp))
+        }
+        if (showLabel) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 6.dp, end = 10.dp)
+                    .graphicsLayer { alpha = labelAlpha }
+            ) {
                 Text(
-                    text = subtitle,
-                    fontSize = 10.5.sp,
-                    color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.65f) else TvTokens.OnSurfaceVariant,
+                    text = label,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
+                    color = fg,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 10.5.sp,
+                        color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.65f) else TvTokens.OnSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun TvUnifiedLogoItem(
+    label: String,
+    logoUrl: String?,
+    fallbackLabel: String,
+    labelAlpha: Float,
+    showLabel: Boolean,
+    onFocusedChange: (Boolean) -> Unit,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) TvTokens.FocusRing else Color.Transparent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .tvFocusableClick(
+                onClick = onClick,
+                onFocusedChange = {
+                    focused = it
+                    onFocusedChange(it)
+                }
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center
+        ) {
+            TvSmallLogo(logoUrl, size = 20.dp, fallbackLabel = fallbackLabel)
+        }
+        if (showLabel) {
+            Text(
+                text = label,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 6.dp, end = 10.dp)
+                    .graphicsLayer { alpha = labelAlpha }
+            )
         }
     }
 }
