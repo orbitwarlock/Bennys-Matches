@@ -122,12 +122,17 @@ fun TvLiveTvScreen(
         } else state.visibleChannels
     }
 
-    val previewChannel = focusedChannel ?: displayChannels.firstOrNull() ?: state.visibleChannels.firstOrNull()
+    // Don't keep the previous category's channel highlighted after a filter switch.
+    val previewChannel = focusedChannel?.takeIf { focused ->
+        displayChannels.any { it.id == focused.id && it.playlistId == focused.playlistId }
+    } ?: displayChannels.firstOrNull()
     val previewNetDef = remember(previewChannel?.id) {
         previewChannel?.let { TvNetworkCatalog.inferNetworkForChannel(it) }
     }
 
-    LaunchedEffect(previewChannel?.id, previewChannel?.tvgId) {
+    LaunchedEffect(previewChannel?.id, previewChannel?.tvgId, previewChannel?.playlistId) {
+        schedulePrograms = emptyList()
+        delay(175L) // One EPG lookup after focus settles, not for every row during scrolling.
         val tvg = previewChannel?.tvgId?.lowercase()?.takeIf { it.isNotBlank() }
         if (tvg == null || database == null) {
             schedulePrograms = emptyList()
@@ -252,7 +257,7 @@ fun TvLiveTvScreen(
                                 viewModel.selectCategory(ChannelsUiState.CATEGORY_FAVORITES)
                             }
                         }
-                        itemsIndexed(filteredCategories, key = { i, c -> "sc_${c.id}_$i" }) { _, cat ->
+                        itemsIndexed(filteredCategories, key = { _, c -> "sc_${c.id}_${c.name}" }) { _, cat ->
                             TvStitchCatItem(
                                 label = cat.name,
                                 count = cat.channelCount,
@@ -310,7 +315,7 @@ fun TvLiveTvScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
-                            itemsIndexed(displayChannels, key = { i, ch -> "sl_${ch.id}_$i" }) { idx, ch ->
+                            itemsIndexed(displayChannels, key = { _, ch -> "sl_${ch.playlistId}_${ch.id}" }) { idx, ch ->
                                 val nowProg = ch.tvgId?.lowercase()?.let { state.currentProgramsByTvgId[it] }
                                 TvStitchChannelRow(
                                     channel = ch,

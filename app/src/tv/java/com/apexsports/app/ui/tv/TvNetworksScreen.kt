@@ -93,8 +93,20 @@ fun TvNetworksScreen(
         }
     }
 
-    val allGroups = remember(allChannels, games, followedIds) {
-        TvNetworkCatalog.buildGroups(allChannels, games, followedIds)
+    // Index provider channels on a background dispatcher, and reuse across visits.
+    // Changes to scores now rebuild only the small game-to-broadcast mapping.
+    var indexedChannels by remember {
+        mutableStateOf<Pair<List<IptvChannel>, Map<String, List<IptvChannel>>>?>(null)
+    }
+    LaunchedEffect(allChannels) {
+        val snapshot = withContext(Dispatchers.Default) {
+            TvPerf.measure("networks.channel_index") { TvNetworkCatalog.indexChannels(allChannels) }
+        }
+        indexedChannels = allChannels to snapshot
+    }
+    val channelBuckets = if (indexedChannels?.first === allChannels) indexedChannels?.second.orEmpty() else emptyMap()
+    val allGroups = remember(channelBuckets, games, followedIds) {
+        TvNetworkCatalog.buildGroupsFromIndex(channelBuckets, games, followedIds)
     }
     val followedGroups = remember(allGroups, followedIds, countryFilter) {
         allGroups.filter { grp ->
@@ -124,6 +136,8 @@ fun TvNetworksScreen(
 
     var previewEpg by remember { mutableStateOf<List<EpgProgram>>(emptyList()) }
     LaunchedEffect(selectedGroup?.def?.id) {
+        previewEpg = emptyList()
+        delay(150L) // Ignore network tiles passed over during rapid remote navigation.
         val chs = selectedGroup?.channels.orEmpty()
         val tvgIds = chs.mapNotNull { it.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }.take(12).toSet()
         if (tvgIds.isEmpty()) {

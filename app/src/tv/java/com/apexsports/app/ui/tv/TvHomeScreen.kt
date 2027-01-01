@@ -54,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -215,7 +216,26 @@ fun TvHomeScreen(
             // Default Hero target = first followed/live game, else first followed/upcoming, else first finished
             val defaultGame = liveShelfGames.firstOrNull() ?: upcomingShelfGames.firstOrNull() ?: finishedGames.firstOrNull()
             var heroTarget by remember { mutableStateOf<ScoreBoxHeroTarget?>(null) }
-            val activeHero = heroTarget ?: defaultGame?.let { ScoreBoxHeroTarget.GameHero(it) }
+            var pendingHero by remember { mutableStateOf<ScoreBoxHeroTarget?>(null) }
+            LaunchedEffect(pendingHero) {
+                val next = pendingHero ?: return@LaunchedEffect
+                delay(110L) // Don't redraw the entire featured panel on every held D-pad tick.
+                heroTarget = next
+            }
+            // Use the freshest score object even if a previously selected hero is remembered.
+            val currentHero = when (val selected = heroTarget) {
+                is ScoreBoxHeroTarget.GameHero -> {
+                    val updated = gamesToShow.firstOrNull { it.compositeKey == selected.game.compositeKey }
+                    updated?.let { ScoreBoxHeroTarget.GameHero(it) }
+                }
+                else -> selected
+            }
+            val activeHero = currentHero ?: defaultGame?.let { ScoreBoxHeroTarget.GameHero(it) }
+            val heroAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (pendingHero != null && pendingHero != heroTarget) 0.88f else 1f,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 125),
+                label = "tv_hero_focus_settle"
+            )
 
             // Request initial focus ONCE per destination entry (never steals focus back to card #0 on background score refreshes!)
             val hasAnyGame = defaultGame != null
@@ -277,6 +297,7 @@ fun TvHomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(308.dp)
+                        .graphicsLayer { alpha = heroAlpha }
                 ) {
                     when (activeHero) {
                         is ScoreBoxHeroTarget.GameHero -> {
@@ -392,7 +413,7 @@ fun TvHomeScreen(
                                         isFav = isFav,
                                         hideScores = hide,
                                         modifier = if (idx == 0) Modifier.focusRequester(initialFocusRequester) else Modifier,
-                                        onFocused = { heroTarget = ScoreBoxHeroTarget.GameHero(g) },
+                                        onFocused = { pendingHero = ScoreBoxHeroTarget.GameHero(g) },
                                         onClick = { onOpenGame(g) }
                                     )
                                 }
@@ -429,7 +450,7 @@ fun TvHomeScreen(
                                         isFav = isFav,
                                         hideScores = false,
                                         modifier = if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier,
-                                        onFocused = { heroTarget = ScoreBoxHeroTarget.GameHero(g) },
+                                        onFocused = { pendingHero = ScoreBoxHeroTarget.GameHero(g) },
                                         onClick = { onOpenGame(g) }
                                     )
                                 }
@@ -465,7 +486,7 @@ fun TvHomeScreen(
                                         isFav = g.hasFavoriteTeam(state.favoriteTeamKeys),
                                         hideScores = spoilers.hideCompletedScores,
                                         modifier = if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier,
-                                        onFocused = { heroTarget = ScoreBoxHeroTarget.GameHero(g) },
+                                        onFocused = { pendingHero = ScoreBoxHeroTarget.GameHero(g) },
                                         onClick = { onOpenGame(g) }
                                     )
                                 }

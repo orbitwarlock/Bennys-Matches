@@ -74,16 +74,37 @@ object TvNetworkCatalog {
         }
     }
 
+    // Shared, reference-keyed snapshot. New playlist emissions invalidate it. The
+    // expensive 10k-50k channel classification is performed on Dispatchers.Default.
+    private val channelCacheLock = Any()
+    private var cachedChannelSource: List<IptvChannel>? = null
+    private var cachedChannelBuckets: Map<String, List<IptvChannel>> = emptyMap()
+
+    fun indexChannels(channels: List<IptvChannel>): Map<String, List<IptvChannel>> =
+        synchronized(channelCacheLock) {
+            if (cachedChannelSource === channels) return@synchronized cachedChannelBuckets
+            val buckets = mutableMapOf<String, MutableList<IptvChannel>>()
+            for (ch in channels) {
+                val net = inferNetworkForChannel(ch) ?: continue
+                buckets.getOrPut(net.id) { ArrayList() }.add(ch)
+            }
+            val result = buckets.mapValues { it.value.toList() }
+            cachedChannelSource = channels
+            cachedChannelBuckets = result
+            result
+        }
+
     fun buildGroups(
         channels: List<IptvChannel>,
         games: List<Game>,
         followedIds: Set<String>
+    ): List<TvNetworkGroup> = buildGroupsFromIndex(indexChannels(channels), games, followedIds)
+
+    fun buildGroupsFromIndex(
+        chMap: Map<String, List<IptvChannel>>,
+        games: List<Game>,
+        followedIds: Set<String>
     ): List<TvNetworkGroup> {
-        val chMap = mutableMapOf<String, MutableList<IptvChannel>>()
-        for (ch in channels) {
-            val net = inferNetworkForChannel(ch) ?: continue
-            chMap.getOrPut(net.id) { mutableListOf() }.add(ch)
-        }
         val liveByNet = mutableMapOf<String, MutableList<Game>>()
         val upByNet = mutableMapOf<String, MutableList<Game>>()
         for (g in games) {
