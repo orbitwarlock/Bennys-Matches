@@ -46,39 +46,65 @@ import androidx.compose.ui.unit.sp
  */
 object TvTokens {
     // Semantic
-    var Live by mutableStateOf(Color(0xFFF04B4B)); private set
+    var Live by mutableStateOf(Color(0xFFF04B4B))
+        private set
     val OnLive = Color(0xFF1C1C1C)
-    var Verified by mutableStateOf(Color(0xFF22C55E)); private set
+    var Verified by mutableStateOf(Color(0xFF22C55E))
+        private set
     val OnVerified = Color(0xFF052E16)
-    var FocusRing by mutableStateOf(Color(0xFFFFFFFF)); private set
+    var FocusRing by mutableStateOf(Color(0xFFFFFFFF))
+        private set
 
     // ScoreBox Purple primary accent
-    var Primary by mutableStateOf(Color(0xFFA78BFA)); private set
-    var OnPrimary by mutableStateOf(Color(0xFF180A36)); private set
-    var PrimaryContainer by mutableStateOf(Color(0xFF7C3AED)); private set
-    var OnPrimaryContainer by mutableStateOf(Color(0xFFFFFFFF)); private set
-    var Secondary by mutableStateOf(Color(0xFFC4B5FD)); private set
-    var OnSecondary by mutableStateOf(Color(0xFF1E1338)); private set
-    var SecondaryContainer by mutableStateOf(Color(0xFF2D254D)); private set
-    var OnSecondaryContainer by mutableStateOf(Color(0xFFE2D9FF)); private set
-    var Tertiary by mutableStateOf(Color(0xFFFBBF24)); private set
-    var Error by mutableStateOf(Color(0xFFEF4444)); private set
-    var ErrorContainer by mutableStateOf(Color(0xFF3F1317)); private set
+    var Primary by mutableStateOf(Color(0xFFA78BFA))
+        private set
+    var OnPrimary by mutableStateOf(Color(0xFF180A36))
+        private set
+    var PrimaryContainer by mutableStateOf(Color(0xFF7C3AED))
+        private set
+    var OnPrimaryContainer by mutableStateOf(Color(0xFFFFFFFF))
+        private set
+    var Secondary by mutableStateOf(Color(0xFFC4B5FD))
+        private set
+    var OnSecondary by mutableStateOf(Color(0xFF1E1338))
+        private set
+    var SecondaryContainer by mutableStateOf(Color(0xFF2D254D))
+        private set
+    var OnSecondaryContainer by mutableStateOf(Color(0xFFE2D9FF))
+        private set
+    var Tertiary by mutableStateOf(Color(0xFFFBBF24))
+        private set
+    var Error by mutableStateOf(Color(0xFFEF4444))
+        private set
+    var ErrorContainer by mutableStateOf(Color(0xFF3F1317))
+        private set
 
     // Deep slate/navy surfaces
-    var RailBackground by mutableStateOf(Color(0xFF0B0D14)); private set
-    var Background by mutableStateOf(Color(0xFF131620)); private set
-    var Surface by mutableStateOf(Color(0xFF131620)); private set
-    var SurfaceContainerLowest by mutableStateOf(Color(0xFF0D0F17)); private set
-    var SurfaceContainerLow by mutableStateOf(Color(0xFF171A25)); private set
-    var SurfaceContainer by mutableStateOf(Color(0xFF1D202C)); private set
-    var SurfaceContainerHigh by mutableStateOf(Color(0xFF262A38)); private set
-    var SurfaceContainerHighest by mutableStateOf(Color(0xFF313647)); private set
+    var RailBackground by mutableStateOf(Color(0xFF0B0D14))
+        private set
+    var Background by mutableStateOf(Color(0xFF131620))
+        private set
+    var Surface by mutableStateOf(Color(0xFF131620))
+        private set
+    var SurfaceContainerLowest by mutableStateOf(Color(0xFF0D0F17))
+        private set
+    var SurfaceContainerLow by mutableStateOf(Color(0xFF171A25))
+        private set
+    var SurfaceContainer by mutableStateOf(Color(0xFF1D202C))
+        private set
+    var SurfaceContainerHigh by mutableStateOf(Color(0xFF262A38))
+        private set
+    var SurfaceContainerHighest by mutableStateOf(Color(0xFF313647))
+        private set
 
-    var OnSurface by mutableStateOf(Color(0xFFF4F6FB)); private set
-    var OnSurfaceVariant by mutableStateOf(Color(0xFFAEB5C9)); private set
-    var Outline by mutableStateOf(Color(0xFF7D8499)); private set
-    var OutlineVariant by mutableStateOf(Color(0xFF34394B)); private set
+    var OnSurface by mutableStateOf(Color(0xFFF4F6FB))
+        private set
+    var OnSurfaceVariant by mutableStateOf(Color(0xFFAEB5C9))
+        private set
+    var Outline by mutableStateOf(Color(0xFF7D8499))
+        private set
+    var OutlineVariant by mutableStateOf(Color(0xFF34394B))
+        private set
 
     /**
      * Connect the existing saved application theme to every TV surface.
