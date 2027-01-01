@@ -306,12 +306,44 @@ fun TvHomeScreen(
             val yestIdx = (todayIdx - 1).coerceAtLeast(0)
             val tmrwIdx = (todayIdx + 1).coerceAtMost(state.dateOptions.lastIndex)
 
+            // Concept A: Inline Home filter bar (All · Live · Following · active leagues · Final)
+            var activeHomeFilter by remember(destination) { mutableStateOf("All") }
+            val homeFilterLeagues = remember(gamesToShow, state.visibleLeagues) {
+                val present = gamesToShow.map { it.league }.toSet()
+                state.visibleLeagues.filter { it in present && it != League.ALL && it != League.SOCCER_ALL }
+            }
+            val effectiveFilter = remember(activeHomeFilter, homeFilterLeagues) {
+                if (activeHomeFilter in listOf("All", "Live", "Following", "Final") ||
+                    homeFilterLeagues.any { it.label == activeHomeFilter }
+                ) activeHomeFilter else "All"
+            }
+            val (filteredLive, filteredUpcoming, filteredFinal) = remember(
+                liveShelfGames, upcomingShelfGames, finishedGames, effectiveFilter, state.favoriteTeamKeys
+            ) {
+                val matchFn: (Game) -> Boolean = when (effectiveFilter) {
+                    "All" -> { _ -> true }
+                    "Live" -> { g -> g.isLive }
+                    "Following" -> { g -> g.hasFavoriteTeam(state.favoriteTeamKeys) }
+                    "Final" -> { g -> g.isFinal }
+                    else -> { g -> g.league.label == effectiveFilter }
+                }
+                Triple(
+                    liveShelfGames.filter(matchFn),
+                    upcomingShelfGames.filter(matchFn),
+                    finishedGames.filter(matchFn)
+                )
+            }
+            val filteredTotal = filteredLive.size + filteredUpcoming.size + filteredFinal.size
+            val favTotal = remember(liveShelfGames, upcomingShelfGames, finishedGames, state.favoriteTeamKeys) {
+                (liveShelfGames + upcomingShelfGames + finishedGames).count { it.hasFavoriteTeam(state.favoriteTeamKeys) }
+            }
+
             Column(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
-                // PINNED TOP HERO (~47% of screen height — NEVER scrolls off screen, matches Videos 0, 1 & 2!)
+                // SLIM PINNED DIAGONAL HERO (~36% height — frees room for 8–12 diagonal game cards below!)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(308.dp)
+                        .height(206.dp)
                         .graphicsLayer { alpha = heroAlpha }
                 ) {
                     when (activeHero) {
@@ -377,151 +409,226 @@ fun TvHomeScreen(
                     }
                 }
 
-                // SCROLLING HORIZONTAL RAILS DIRECTLY BELOW PINNED HERO
+                // INLINE FILTER STRIP (1 click to filter Live, Following, any active league, or Final!)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0F121B))
+                        .padding(horizontal = TvTokens.PageMargin, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isSubView) {
+                            item(key = "hf_back_home") {
+                                TvCornerPill("Home", Icons.Rounded.ChevronLeft) { onSelectDestination(TvDestination.Home) }
+                            }
+                            item(key = "hf_yest") {
+                                TvStitchFilterPill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
+                            }
+                            item(key = "hf_today") {
+                                TvStitchFilterPill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
+                            }
+                            item(key = "hf_tmrw") {
+                                TvStitchFilterPill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
+                            }
+                        }
+                        item(key = "hf_all") {
+                            TvStitchFilterPill("All", effectiveFilter == "All") { activeHomeFilter = "All" }
+                        }
+                        if (liveShelfGames.isNotEmpty()) {
+                            item(key = "hf_live") {
+                                TvStitchFilterPill("● Live (${liveShelfGames.size})", effectiveFilter == "Live") { activeHomeFilter = "Live" }
+                            }
+                        }
+                        if (favTotal > 0) {
+                            item(key = "hf_fav") {
+                                TvStitchFilterPill("★ Following ($favTotal)", effectiveFilter == "Following") { activeHomeFilter = "Following" }
+                            }
+                        }
+                        itemsIndexed(homeFilterLeagues, key = { _, lg -> "hfl_${lg.id}" }) { _, lg ->
+                            TvStitchFilterPill(lg.label, effectiveFilter == lg.label) { activeHomeFilter = lg.label }
+                        }
+                        if (finishedGames.isNotEmpty()) {
+                            item(key = "hf_final") {
+                                TvStitchFilterPill("Final (${finishedGames.size})", effectiveFilter == "Final") { activeHomeFilter = "Final" }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "$filteredTotal shown",
+                        style = TabularTextStyles.clock,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TvTokens.OnSurfaceVariant
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(TvTokens.OutlineVariant.copy(alpha = 0.45f)))
+
+                // 4-COLUMN RESPONSIVE DIAGONAL GAME GRID (Live -> Upcoming -> Final, followed teams first!)
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth().background(TvTokens.Background),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 26.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    contentPadding = PaddingValues(horizontal = TvTokens.PageMargin, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (isSubView) {
-                        item(key = "sb_sub_pills") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = TvTokens.PageMargin),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    if (filteredTotal == 0) {
+                        item(key = "sb_grid_empty") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                TvCornerPill("Home", Icons.Rounded.ChevronLeft) { onSelectDestination(TvDestination.Home) }
-                                TvStitchFilterPill("Yesterday", state.selectedDateIndex == yestIdx) { scoresViewModel.selectDate(yestIdx) }
-                                TvStitchFilterPill("Today", state.selectedDateIndex == todayIdx) { scoresViewModel.selectDate(todayIdx) }
-                                TvStitchFilterPill("Upcoming", state.selectedDateIndex == tmrwIdx) { scoresViewModel.selectDate(tmrwIdx) }
+                                Text(
+                                    text = if (state.isLoading) "Loading games…" else "No games match \"$effectiveFilter\" right now.",
+                                    color = TvTokens.OnSurfaceVariant,
+                                    fontSize = 14.sp
+                                )
                             }
                         }
                     }
 
-                    // 1. LIVE GAMES (followed teams first!)
-                    if (liveShelfGames.isNotEmpty()) {
+                    // 1. LIVE GAMES GRID
+                    if (filteredLive.isNotEmpty()) {
                         item(key = "sb_live_hdr") {
                             Row(
-                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 TvLiveDot(size = 8.dp)
-                                Text("Live games", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
-                                Text("${liveShelfGames.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.Live)
+                                Text("Live games", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("${filteredLive.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.Live)
                             }
                         }
-                        item(key = "sb_live_row") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        itemsIndexed(
+                            items = filteredLive.chunked(4),
+                            key = { rIdx, row -> "sbl_r_${rIdx}_${row.first().compositeKey}" }
+                        ) { rIdx, rowGames ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                itemsIndexed(
-                                    items = liveShelfGames,
-                                    key = { _, it -> "sbl_${it.compositeKey}" },
-                                    contentType = { _, _ -> "sb_game_card" }
-                                ) { idx, g ->
-                                    val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
-                                    val hide = spoilers.hideAllLiveScores || (isFav && spoilers.hideFavoriteLiveScores)
-                                    val isLastCard = lastFocusedGameKey == g.compositeKey
-                                    ScoreBoxGameCard(
-                                        game = g,
-                                        isFav = isFav,
-                                        hideScores = hide,
-                                        modifier = Modifier
-                                            .then(if (idx == 0) Modifier.focusRequester(initialFocusRequester) else Modifier)
-                                            .then(if (isLastCard) Modifier.focusRequester(lastFocusedCardRequester) else Modifier),
-                                        onFocused = {
-                                            lastFocusedGameKey = g.compositeKey
-                                            pendingHero = ScoreBoxHeroTarget.GameHero(g)
-                                        },
-                                        onClick = { onOpenGame(g) }
-                                    )
+                                for (cIdx in 0 until 4) {
+                                    val g = rowGames.getOrNull(cIdx)
+                                    if (g != null) {
+                                        val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
+                                        val hide = spoilers.hideAllLiveScores || (isFav && spoilers.hideFavoriteLiveScores)
+                                        val isVeryFirst = rIdx == 0 && cIdx == 0
+                                        val isLastCard = lastFocusedGameKey == g.compositeKey
+                                        ScoreBoxGameCard(
+                                            game = g,
+                                            isFav = isFav,
+                                            hideScores = hide,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .then(if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                                .then(if (isLastCard) Modifier.focusRequester(lastFocusedCardRequester) else Modifier),
+                                            onFocused = {
+                                                lastFocusedGameKey = g.compositeKey
+                                                pendingHero = ScoreBoxHeroTarget.GameHero(g)
+                                            },
+                                            onClick = { onOpenGame(g) }
+                                        )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // 2. UPCOMING GAMES (followed teams first!)
-                    if (upcomingShelfGames.isNotEmpty()) {
+                    // 2. UPCOMING GAMES GRID
+                    if (filteredUpcoming.isNotEmpty()) {
                         item(key = "sb_up_hdr") {
                             Row(
-                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = if (filteredLive.isNotEmpty()) 6.dp else 0.dp)
                             ) {
-                                Text("Upcoming games", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
-                                Text("${upcomingShelfGames.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
+                                Text("Upcoming games", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("${filteredUpcoming.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
                             }
                         }
-                        item(key = "sb_up_row") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        itemsIndexed(
+                            items = filteredUpcoming.take(40).chunked(4),
+                            key = { rIdx, row -> "sbu_r_${rIdx}_${row.first().compositeKey}" }
+                        ) { rIdx, rowGames ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                itemsIndexed(
-                                    items = upcomingShelfGames.take(30),
-                                    key = { _, it -> "sbu_${it.compositeKey}" },
-                                    contentType = { _, _ -> "sb_game_card" }
-                                ) { idx, g ->
-                                    val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
-                                    val isVeryFirst = liveShelfGames.isEmpty() && idx == 0
-                                    val isLastCard = lastFocusedGameKey == g.compositeKey
-                                    ScoreBoxGameCard(
-                                        game = g,
-                                        isFav = isFav,
-                                        hideScores = false,
-                                        modifier = Modifier
-                                            .then(if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier)
-                                            .then(if (isLastCard) Modifier.focusRequester(lastFocusedCardRequester) else Modifier),
-                                        onFocused = {
-                                            lastFocusedGameKey = g.compositeKey
-                                            pendingHero = ScoreBoxHeroTarget.GameHero(g)
-                                        },
-                                        onClick = { onOpenGame(g) }
-                                    )
+                                for (cIdx in 0 until 4) {
+                                    val g = rowGames.getOrNull(cIdx)
+                                    if (g != null) {
+                                        val isFav = g.hasFavoriteTeam(state.favoriteTeamKeys)
+                                        val isVeryFirst = filteredLive.isEmpty() && rIdx == 0 && cIdx == 0
+                                        val isLastCard = lastFocusedGameKey == g.compositeKey
+                                        ScoreBoxGameCard(
+                                            game = g,
+                                            isFav = isFav,
+                                            hideScores = false,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .then(if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                                .then(if (isLastCard) Modifier.focusRequester(lastFocusedCardRequester) else Modifier),
+                                            onFocused = {
+                                                lastFocusedGameKey = g.compositeKey
+                                                pendingHero = ScoreBoxHeroTarget.GameHero(g)
+                                            },
+                                            onClick = { onOpenGame(g) }
+                                        )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // 3. FINISHED GAMES (followed teams first!)
-                    if (finishedGames.isNotEmpty()) {
+                    // 3. FINISHED GAMES GRID
+                    if (filteredFinal.isNotEmpty()) {
                         item(key = "sb_fin_hdr") {
                             Row(
-                                modifier = Modifier.padding(horizontal = TvTokens.PageMargin),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(top = if (filteredLive.isNotEmpty() || filteredUpcoming.isNotEmpty()) 6.dp else 0.dp)
                             ) {
-                                Text("Finished games", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
-                                Text("${finishedGames.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
+                                Text("Finished games", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
+                                Text("${filteredFinal.size}", style = TabularTextStyles.clock, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
                             }
                         }
-                        item(key = "sb_fin_row") {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = TvTokens.PageMargin),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        itemsIndexed(
+                            items = filteredFinal.take(40).chunked(4),
+                            key = { rIdx, row -> "sbf_r_${rIdx}_${row.first().compositeKey}" }
+                        ) { rIdx, rowGames ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                itemsIndexed(
-                                    items = finishedGames.take(30),
-                                    key = { _, it -> "sbf_${it.compositeKey}" },
-                                    contentType = { _, _ -> "sb_game_card" }
-                                ) { idx, g ->
-                                    val isVeryFirst = liveShelfGames.isEmpty() && upcomingShelfGames.isEmpty() && idx == 0
-                                    val isLastCard = lastFocusedGameKey == g.compositeKey
-                                    ScoreBoxGameCard(
-                                        game = g,
-                                        isFav = g.hasFavoriteTeam(state.favoriteTeamKeys),
-                                        hideScores = spoilers.hideCompletedScores,
-                                        modifier = Modifier
-                                            .then(if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier)
-                                            .then(if (isLastCard) Modifier.focusRequester(lastFocusedCardRequester) else Modifier),
-                                        onFocused = {
-                                            lastFocusedGameKey = g.compositeKey
-                                            pendingHero = ScoreBoxHeroTarget.GameHero(g)
-                                        },
-                                        onClick = { onOpenGame(g) }
-                                    )
+                                for (cIdx in 0 until 4) {
+                                    val g = rowGames.getOrNull(cIdx)
+                                    if (g != null) {
+                                        val isVeryFirst = filteredLive.isEmpty() && filteredUpcoming.isEmpty() && rIdx == 0 && cIdx == 0
+                                        val isLastCard = lastFocusedGameKey == g.compositeKey
+                                        ScoreBoxGameCard(
+                                            game = g,
+                                            isFav = g.hasFavoriteTeam(state.favoriteTeamKeys),
+                                            hideScores = spoilers.hideCompletedScores,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .then(if (isVeryFirst) Modifier.focusRequester(initialFocusRequester) else Modifier)
+                                                .then(if (isLastCard) Modifier.focusRequester(lastFocusedCardRequester) else Modifier),
+                                            onFocused = {
+                                                lastFocusedGameKey = g.compositeKey
+                                                pendingHero = ScoreBoxHeroTarget.GameHero(g)
+                                            },
+                                            onClick = { onOpenGame(g) }
+                                        )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -642,13 +749,14 @@ private fun ScoreBoxGameHero(
                 // Left Team
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     game.awayTeam.record?.takeIf { it.isNotBlank() }?.let { rec ->
-                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = awayFg.copy(alpha = 0.85f))
+                        Text(rec, style = TabularTextStyles.record, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = awayFg.copy(alpha = 0.85f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TvSmallLogo(game.awayTeam.logoUrl, size = 46.dp, fallbackLabel = game.awayTeam.abbreviation)
                         Text(
                             text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
-                            fontSize = 38.sp,
-                            lineHeight = 42.sp,
+                            fontSize = 30.sp,
+                            lineHeight = 34.sp,
                             fontWeight = FontWeight.Black,
                             color = if (awayNameFocused) Color(0xFF0B0D14) else awayFg,
                             maxLines = 1,
@@ -662,7 +770,7 @@ private fun ScoreBoxGameHero(
                         )
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(if (awayFavFocused) TvTokens.FocusRing else Color.Transparent)
                                 .tvFocusableClick(onClick = onToggleAwayFav, onFocusedChange = { awayFavFocused = it }),
@@ -676,24 +784,23 @@ private fun ScoreBoxGameHero(
                                     awayFav -> Color(0xFFFF4D6D)
                                     else -> awayFg.copy(alpha = 0.72f)
                                 },
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                    TvSmallLogo(game.awayTeam.logoUrl, size = 76.dp, fallbackLabel = game.awayTeam.abbreviation)
                 }
 
                 // Giant Centered Scores
                 Row(
-                    modifier = Modifier.padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(56.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(38.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (game.isUpcoming) {
                         Text(
                             text = "VS",
                             style = TabularTextStyles.scoreSheet,
-                            fontSize = 52.sp,
+                            fontSize = 42.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )
@@ -701,14 +808,14 @@ private fun ScoreBoxGameHero(
                         Text(
                             text = if (hideScores) "••" else game.awayTeam.score,
                             style = TabularTextStyles.scoreSheet,
-                            fontSize = 72.sp,
+                            fontSize = 54.sp,
                             fontWeight = FontWeight.Bold,
                             color = awayFg
                         )
                         Text(
                             text = if (hideScores) "••" else game.homeTeam.score,
                             style = TabularTextStyles.scoreSheet,
-                            fontSize = 72.sp,
+                            fontSize = 54.sp,
                             fontWeight = FontWeight.Bold,
                             color = homeFg
                         )
@@ -722,12 +829,12 @@ private fun ScoreBoxGameHero(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     game.homeTeam.record?.takeIf { it.isNotBlank() }?.let { rec ->
-                        Text(rec, style = TabularTextStyles.record, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = homeFg.copy(alpha = 0.85f))
+                        Text(rec, style = TabularTextStyles.record, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = homeFg.copy(alpha = 0.85f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(if (homeFavFocused) TvTokens.FocusRing else Color.Transparent)
                                 .tvFocusableClick(onClick = onToggleHomeFav, onFocusedChange = { homeFavFocused = it }),
@@ -741,25 +848,26 @@ private fun ScoreBoxGameHero(
                                     homeFav -> Color(0xFFFF4D6D)
                                     else -> homeFg.copy(alpha = 0.72f)
                                 },
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Text(
                             text = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
-                            fontSize = 38.sp,
-                            lineHeight = 42.sp,
+                            fontSize = 30.sp,
+                            lineHeight = 34.sp,
                             fontWeight = FontWeight.Black,
                             color = if (homeNameFocused) Color(0xFF0B0D14) else homeFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
+                                .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (homeNameFocused) TvTokens.FocusRing else Color.Transparent)
                                 .tvFocusableClick(onClick = { onOpenStats(false) }, onFocusedChange = { homeNameFocused = it })
                                 .padding(horizontal = if (homeNameFocused) 8.dp else 0.dp)
                         )
+                        TvSmallLogo(game.homeTeam.logoUrl, size = 46.dp, fallbackLabel = game.homeTeam.abbreviation)
                     }
-                    TvSmallLogo(game.homeTeam.logoUrl, size = 76.dp, fallbackLabel = game.homeTeam.abbreviation)
                 }
             }
 
@@ -968,9 +1076,8 @@ private fun ScoreBoxGameCard(
 
     Box(
         modifier = modifier
-            .width(228.dp)
-            .height(104.dp)
-            .tvFocusScale(focused, 1.05f)
+            .height(98.dp)
+            .tvFocusScale(focused, 1.04f)
             .clip(RoundedCornerShape(TvTokens.RadiusMd))
             .border(
                 width = if (focused) 3.5.dp else 1.dp,
@@ -1035,11 +1142,34 @@ private fun ScoreBoxGameCard(
                     )
                 }
                 if (isFav) {
-                    Icon(
-                        imageVector = Icons.Rounded.Favorite,
-                        contentDescription = null,
-                        tint = Color(0xFFFF6B81),
-                        modifier = Modifier.size(13.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = Color(0xFFFF6B81),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = game.league.label,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = game.league.label,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
             }
