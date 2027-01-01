@@ -1,0 +1,10 @@
+<resources>
+    <string name="shortcut_scores_short">Scores</string>
+    <string name="shortcut_scores_long">Live Scores</string>
+    <string name="shortcut_replays_short">Replays</string>
+    <string name="shortcut_replays_long">Sports Replays</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search Sports</string>
+    <string name="shortcut_multiview_short">Multiview</string>
+    <string name="shortcut_multiview_long">Open Multiview</string>
+</resources>

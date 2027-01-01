@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle inner ring -->
+    <path
+        android:fillColor="#1C1C1E"
+        android:pathData="M54,22a32,32 0,1 0,0.01 0z" />
+    <!-- Stylized A / pulse apex mark -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,31L71,72H62.5L59,63H49L45.5,72H37L54,31ZM54,44.5L51.3,56H56.7L54,44.5Z" />
+    <!-- Live red indicator dot -->
+    <path
+        android:fillColor="#FF3B30"
+        android:pathData="M71,36a5,5 0,1 0,0.01 0z" />
+</vector>
