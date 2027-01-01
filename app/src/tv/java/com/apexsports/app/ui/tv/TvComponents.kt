@@ -1165,10 +1165,11 @@ fun TvSmallLogo(
         val density = LocalDensity.current
         val targetPx = with(density) { size.roundToPx() }
         val bucketPx = when {
-            targetPx <= 48 -> 96
-            targetPx <= 96 -> 160
-            targetPx <= 160 -> 256
-            else -> 384
+            targetPx <= 32 -> 48
+            targetPx <= 64 -> 96
+            targetPx <= 128 -> 192
+            targetPx <= 256 -> 320
+            else -> 512
         }
         val request = remember(logoUrl, context, bucketPx) {
             ImageRequest.Builder(context)
@@ -1188,7 +1189,7 @@ fun TvSmallLogo(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Fit,
-            filterQuality = FilterQuality.High,
+            filterQuality = if (bucketPx <= 96) FilterQuality.Medium else FilterQuality.High,
             onError = { failed = true },
             modifier = Modifier.size(size)
         )
