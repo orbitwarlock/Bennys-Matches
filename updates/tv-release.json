@@ -1,8 +1,8 @@
 {
-  "versionCode": 38,
-  "versionName": "1.9.9",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.9.apk",
-  "sha256": "704a9d58181fce3c55c557caadfafb96ddbfeca53b63acdbb9fc95639276e28a",
-  "releaseNotes": "v1.9.9 (TV Only): Built from upstream commits a011a25 & d6a426f — preserves Xtream timeshift replay URLs (scheme, port, credentials, query tokens, across midnight) on seek, retains replay failover, adds buffer diagnostics, prevents drawer scroll jumps, fixes CI workflow to use the hosted Android SDK, and restores the full repository tree that d6a426f inadvertently truncated. Verified with :app:testTvDebugUnitTest (47/47), :app:testMobileDebugUnitTest (39/39), and :app:assembleTvRelease.",
+  "versionCode": 39,
+  "versionName": "1.9.10",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.10.apk",
+  "sha256": "b399e2f46950db6a848cfe58b3b7efd639621666b22d8e97c216f23de7f1ebfc",
+  "releaseNotes": "v1.9.10 (TV Only): Built from upstream main commits through 8a7a1be — cached network channel classification, debounced EPG previews and featured hero, stabilized list focus IDs, selected app theme connected across all TV design tokens and screens, debug-only frame/heap performance monitor (TvPerf), reduced logo bitmap allocations while keeping HD detail on large tiles, and immediate Up press opening live scores in the TV player without double-press delay. Verified with :app:testTvDebugUnitTest (47/47) and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }
