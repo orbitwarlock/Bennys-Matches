@@ -129,7 +129,7 @@ private data class AudioTrackOption(
  * Full-featured 10-foot Android TV player modeled after the user's 7 reference screenshots:
  * - High-contrast solid-white D-pad focus highlight on EVERY button & drawer row
  * - Reliable replay seeking (-30s / -10s / +10s / +30s + timeline bar + Xtream timeshift URL jump fallback!)
- * - Double-Up (↑↑) Live Score Ticker across the top of the screen
+ * - Up opens Live Scores; Score Ticker is accessible from the More menu
  * - Bottom OSD with metadata pills (1080p, codec, audio), timeline bar, action pills & full shortcut legend
  * - Right-side translucent drawers: Channels, Live Scores (with OK action menu), Recent, Audio, Game Stats, Video Stats, Web Remote QR
  */
@@ -158,7 +158,6 @@ fun TvPlayerScreen(
     var activeDrawer by remember { mutableStateOf(TvPlayerDrawer.NONE) }
     var showTicker by remember { mutableStateOf(false) }
     var showFilmstrip by remember { mutableStateOf(false) }
-    var pendingUpJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var lastChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var currentChannelTrack by remember { mutableStateOf<IptvChannel?>(null) }
     var actionMenuGame by remember { mutableStateOf<Game?>(null) }
@@ -412,22 +411,10 @@ fun TvPlayerScreen(
                 interactionTick++
                 val code = ev.key.nativeKeyCode
 
-                // Distinguish double-Up (↑↑ -> Ticker ONLY) from single-Up (↑ -> Live Scores) with a 320ms window!
+                // Up opens Live Scores immediately instead of delaying 320ms to
+                // distinguish double-presses (unreliable with some TV remotes).
                 if (code == KeyEvent.KEYCODE_DPAD_UP && !showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                    if (pendingUpJob?.isActive == true) {
-                        pendingUpJob?.cancel()
-                        pendingUpJob = null
-                        showTicker = !showTicker
-                        seekToast = if (showTicker) "Score Ticker ON (↑↑ to hide)" else "Score Ticker OFF"
-                        return@onPreviewKeyEvent true
-                    }
-                    pendingUpJob = scope.launch {
-                        delay(320L)
-                        pendingUpJob = null
-                        if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            activeDrawer = TvPlayerDrawer.LIVE_SCORES
-                        }
-                    }
+                    activeDrawer = TvPlayerDrawer.LIVE_SCORES
                     return@onPreviewKeyEvent true
                 }
 
@@ -1196,7 +1183,7 @@ fun TvPlayerScreen(
                             item {
                                 TvSettingsRow(
                                     title = "Score Ticker",
-                                    subtitle = "Live scoreboard strip along top edge (↑↑)",
+                                    subtitle = "Show or hide the scoreboard at the top",
                                     trailing = if (showTicker) "On" else "Off",
                                     icon = Icons.Rounded.LiveTv
                                 ) {
