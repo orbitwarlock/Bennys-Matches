@@ -289,10 +289,25 @@ fun TvSearchScreen(
                 }.chunked(2)
             }
             LazyColumn(
-                modifier = Modifier.weight(7f).fillMaxHeight().focusGroup(),
+                modifier = Modifier
+                    .weight(7f)
+                    .fillMaxHeight()
+                    .tvScreenReveal(key = scope, shiftDp = 6.dp)
+                    .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
+                if (!indexReady || totalCount == 0) {
+                    item(key = "sr_state", contentType = "state_panel") {
+                        TvStatePanel(
+                            message = if (!indexReady) "Indexing channels…"
+                            else if (query.isBlank()) "Type a team, league, network, or channel."
+                            else "No results match \"${query.trim()}\".",
+                            isLoading = !indexReady,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp)
+                        )
+                    }
+                }
                 val gamesOrReplaysVisible = (scope == TvSearchScope.ALL || scope == TvSearchScope.GAMES || scope == TvSearchScope.REPLAYS) && combinedRows.isNotEmpty()
                 val networksOnlyFirst = !gamesOrReplaysVisible && (scope == TvSearchScope.ALL || scope == TvSearchScope.NETWORKS) && networkHits.isNotEmpty()
                 val channelsOnlyFirst = !gamesOrReplaysVisible && !networksOnlyFirst && (scope == TvSearchScope.ALL || scope == TvSearchScope.CHANNELS) && channelHits.isNotEmpty()

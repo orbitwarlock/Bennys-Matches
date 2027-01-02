@@ -321,15 +321,13 @@ fun TvLiveTvScreen(
                     }
 
                     if (displayChannels.isEmpty()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (state.allChannelsCount == 0) "No playlist connected. Open Settings → Playlists & EPG."
-                                else if (useYourNetworks) "No followed network channels found in this playlist. Tap Edit or browse All Channels."
-                                else "No channels match this filter.",
-                                color = TvTokens.OnSurfaceVariant,
-                                fontSize = 14.sp
-                            )
-                        }
+                        TvStatePanel(
+                            message = if (state.allChannelsCount == 0) "No playlist connected. Open Settings → Playlists & EPG."
+                            else if (useYourNetworks) "No followed network channels found in this playlist. Tap Edit or browse All Channels."
+                            else "No channels match this filter.",
+                            isLoading = false,
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        )
                     } else {
                         LazyColumn(
                             state = channelsListState,

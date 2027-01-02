@@ -519,7 +519,9 @@ fun TvSettingsScreen(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .tvScreenReveal(key = section, shiftDp = 8.dp),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {

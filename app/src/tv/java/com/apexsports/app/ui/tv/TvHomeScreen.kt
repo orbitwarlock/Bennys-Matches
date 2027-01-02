@@ -383,16 +383,11 @@ fun TvHomeScreen(
                 ) {
                     if (filteredTotal == 0) {
                         item(key = "sb_grid_empty", contentType = "empty") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (state.isLoading) "Loading games…" else "No games match \"$effectiveFilter\" right now.",
-                                    color = TvTokens.OnSurfaceVariant,
-                                    fontSize = 14.sp
-                                )
-                            }
+                            TvStatePanel(
+                                message = if (state.isLoading) "Loading games…" else "No games match \"$effectiveFilter\" right now.",
+                                isLoading = state.isLoading,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp)
+                            )
                         }
                     }
 
@@ -1495,14 +1490,12 @@ private fun TvReplaysScreen(
             }
         }
 
-        if (loading) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = TvTokens.PrimaryContainer, strokeWidth = 3.dp)
-            }
-        } else if (visibleGroups.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No replays found yet. Sync a catch-up playlist & XMLTV guide.", color = TvTokens.OnSurfaceVariant, fontSize = 15.sp)
-            }
+        if (loading || visibleGroups.isEmpty()) {
+            TvStatePanel(
+                message = if (loading) "Loading replays…" else "No replays found yet. Sync a catch-up playlist & XMLTV guide.",
+                isLoading = loading,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
         } else {
             val replayRows = remember(visibleGroups) { visibleGroups.chunked(3) }
             val replaysListState = rememberLazyListState()
@@ -1611,7 +1604,7 @@ private fun ScoreBoxHeroHost(
     val activeHero = currentHero ?: defaultGame?.let { ScoreBoxHeroTarget.GameHero(it) }
     val heroAlpha = androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (pendingHero != null && pendingHero != heroTarget) 0.88f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 125),
+        animationSpec = TvMotion.contentSwapSpec(),
         label = "tv_hero_focus_settle"
     )
 
@@ -1698,16 +1691,11 @@ private fun ScoreBoxHeroHost(
                 )
             }
             null -> {
-                Box(
-                    modifier = Modifier.fillMaxSize().background(TvTokens.SurfaceContainerLow),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(color = TvTokens.PrimaryContainer, strokeWidth = 3.dp)
-                    } else {
-                        Text("No games available for this date.", color = TvTokens.OnSurfaceVariant)
-                    }
-                }
+                TvStatePanel(
+                    message = if (isLoading) "Loading games…" else "No games available for this date.",
+                    isLoading = isLoading,
+                    modifier = Modifier.fillMaxSize().background(TvTokens.SurfaceContainerLow)
+                )
             }
         }
     }

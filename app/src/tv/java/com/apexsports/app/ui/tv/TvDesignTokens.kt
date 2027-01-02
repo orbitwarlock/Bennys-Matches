@@ -1,6 +1,9 @@
 package com.apexsports.app.ui.tv
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -17,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -247,12 +252,73 @@ fun contrastTextOn(bg: Color): Color {
     return if (lum > 0.58f) Color(0xFF11131B) else Color.White
 }
 
+/**
+ * Shared Android TV motion tokens calibrated for responsive 60 Hz Onn 4K hardware:
+ * GPU-only alpha/scale/translation, fast snappy exits, and interruptible transitions
+ * that never queue behind rapid D-pad input.
+ */
+object TvMotion {
+    const val FOCUS_SCALE_MS = 110
+    const val FOCUS_COLOR_MS = 110
+    const val CONTENT_SWAP_MS = 150
+    const val DRAWER_OPEN_MS = 195
+    const val DRAWER_CLOSE_MS = 150
+    const val MODAL_ENTER_MS = 200
+    const val MODAL_EXIT_MS = 140
+    const val TOAST_ENTER_MS = 165
+    const val TOAST_EXIT_MS = 140
+
+    val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val EaseIn = FastOutLinearInEasing
+
+    fun <T> focusScaleSpec(): TweenSpec<T> = tween(durationMillis = FOCUS_SCALE_MS, easing = EaseOut)
+    fun <T> contentSwapSpec(): TweenSpec<T> = tween(durationMillis = CONTENT_SWAP_MS, easing = EaseOut)
+    fun <T> drawerOpenSpec(): TweenSpec<T> = tween(durationMillis = DRAWER_OPEN_MS, easing = EaseOut)
+    fun <T> drawerCloseSpec(): TweenSpec<T> = tween(durationMillis = DRAWER_CLOSE_MS, easing = EaseOut)
+    fun <T> modalEnterSpec(): TweenSpec<T> = tween(durationMillis = MODAL_ENTER_MS, easing = EaseOut)
+    fun <T> modalExitSpec(): TweenSpec<T> = tween(durationMillis = MODAL_EXIT_MS, easing = EaseIn)
+    fun <T> toastEnterSpec(): TweenSpec<T> = tween(durationMillis = TOAST_ENTER_MS, easing = EaseOut)
+    fun <T> toastExitSpec(): TweenSpec<T> = tween(durationMillis = TOAST_EXIT_MS, easing = EaseIn)
+}
+
+/**
+ * Single-tree GPU-only reveal (`alpha` + subtle horizontal nudge) whenever [key] changes.
+ * Keeps only ONE screen or category in composition (zero double memory/layout cost on 2 GB TVs)
+ * and cancels any prior in-flight transition immediately on rapid D-pad switches.
+ */
+@Composable
+fun Modifier.tvScreenReveal(
+    key: Any?,
+    shiftDp: Dp = 10.dp,
+    durationMs: Int = TvMotion.CONTENT_SWAP_MS
+): Modifier {
+    val progress = remember { Animatable(1f) }
+    val shiftPx = with(LocalDensity.current) { shiftDp.toPx() }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        if (!initialized) {
+            initialized = true
+            return@LaunchedEffect
+        }
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = durationMs, easing = TvMotion.EaseOut)
+        )
+    }
+    return this.graphicsLayer {
+        val p = progress.value
+        alpha = 0.82f + 0.18f * p
+        translationX = shiftPx * (1f - p)
+    }
+}
+
 /** GPU-only focus zoom: reads animation value strictly inside graphicsLayer so callers never recompose per frame. */
 @Composable
 fun Modifier.tvFocusScale(focused: Boolean, scale: Float = 1.035f): Modifier {
     val animScale = animateFloatAsState(
         targetValue = if (focused) scale else 1f,
-        animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
+        animationSpec = TvMotion.focusScaleSpec(),
         label = "tvFocusScale"
     )
     return this.graphicsLayer {

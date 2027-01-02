@@ -1,6 +1,11 @@
 package com.apexsports.app.ui.tv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -694,6 +699,10 @@ fun BennysTvApp(container: AppContainer) {
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
+                            .tvScreenReveal(
+                                key = if (showOnboarding) "onboarding" else activeDestination::class.simpleName,
+                                shiftDp = 12.dp
+                            )
                             .onFocusChanged { contentHasFocus = it.hasFocus }
                             .focusProperties {
                                 enter = { if (isNavDrawerOpen) FocusRequester.Cancel else FocusRequester.Default }
@@ -858,11 +867,18 @@ fun BennysTvApp(container: AppContainer) {
                 }
 
                 // Global floating confirmation toast visible on EVERY TV screen for QR setup & Send to TV
-                tvToastMessage?.let { toast ->
+                var lastToastText by remember { mutableStateOf("") }
+                if (tvToastMessage != null) lastToastText = tvToastMessage.orEmpty()
+                AnimatedVisibility(
+                    visible = tvToastMessage != null,
+                    enter = fadeIn(TvMotion.toastEnterSpec()) + slideInVertically(TvMotion.toastEnterSpec()) { -it / 3 },
+                    exit = fadeOut(TvMotion.toastExitSpec()) + slideOutVertically(TvMotion.toastExitSpec()) { -it / 4 },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 68.dp, start = 24.dp, end = 24.dp)
+                ) {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 68.dp, start = 24.dp, end = 24.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(TvTokens.SurfaceContainerHigh)
                             .border(1.5.dp, TvTokens.Verified, RoundedCornerShape(14.dp))
@@ -877,7 +893,7 @@ fun BennysTvApp(container: AppContainer) {
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = toast,
+                            text = lastToastText,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = TvTokens.OnSurface

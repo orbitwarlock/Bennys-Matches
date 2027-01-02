@@ -79,7 +79,6 @@ import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.components.BennysBrandIcon
 import com.apexsports.app.ui.theme.TabularTextStyles
 
-private val DrawerEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private val RailItemLeadingWidth = 34.dp
 private val RailItemCornerRadius = 10.dp
 
@@ -160,10 +159,7 @@ fun TvScoreBoxUnifiedRail(
         }
         expandAnim.animateTo(
             targetValue = if (expanded) 1f else 0f,
-            animationSpec = tween(
-                durationMillis = if (expanded) 170 else 130,
-                easing = DrawerEaseOut
-            )
+            animationSpec = if (expanded) TvMotion.drawerOpenSpec() else TvMotion.drawerCloseSpec()
         )
     }
 

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1407,6 +1408,39 @@ fun TvClockText(
         maxLines = 1,
         modifier = modifier
     )
+}
+
+/**
+ * Consistent, calm loading/empty state panel used across Home, Replays, Search, and Live TV.
+ * Avoids heavy shimmer loops across cards so low-RAM TV GPUs stay idle when nothing is animating.
+ */
+@Composable
+fun TvStatePanel(
+    message: String,
+    isLoading: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 24.dp)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = TvTokens.PrimaryContainer,
+                    strokeWidth = 3.dp,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = message,
+                color = TvTokens.OnSurfaceVariant,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
 }
 
 @Composable

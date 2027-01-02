@@ -574,8 +574,8 @@ fun TvPlayerScreen(
         // Clean ScoreBox Top Row: ONLY shows floating score ticker when ↑↑ toggled ON (full unobstructed video!)
         AnimatedVisibility(
             visible = showTicker && liveGames.isNotEmpty(),
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
+            enter = fadeIn(TvMotion.toastEnterSpec()),
+            exit = fadeOut(TvMotion.toastExitSpec()),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -640,8 +640,8 @@ fun TvPlayerScreen(
 
         AnimatedVisibility(
             visible = (showOsd || showFilmstrip) && activeDrawer == TvPlayerDrawer.NONE,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(130)),
+            enter = fadeIn(TvMotion.modalEnterSpec()),
+            exit = fadeOut(TvMotion.modalExitSpec()),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -889,8 +889,8 @@ fun TvPlayerScreen(
         // Stitch Quick Switch Slide-Over Drawer (left-docked over live video peek!)
         AnimatedVisibility(
             visible = activeDrawer != TvPlayerDrawer.NONE,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(140)),
+            enter = fadeIn(TvMotion.drawerOpenSpec()),
+            exit = fadeOut(TvMotion.drawerCloseSpec()),
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
