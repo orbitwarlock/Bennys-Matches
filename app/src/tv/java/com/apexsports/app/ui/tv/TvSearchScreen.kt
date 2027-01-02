@@ -346,6 +346,7 @@ fun TvSearchScreen(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .then(if (attachFirst) Modifier.focusRequester(resultsFirstFocus) else Modifier)
                                                 .clip(RoundedCornerShape(TvTokens.RadiusLg))
                                                 .background(TvTokens.SurfaceContainer)
                                                 .border(
@@ -401,8 +402,10 @@ fun TvSearchScreen(
                     }
                     itemsIndexed(channelHits, key = { _, ch -> "sch_${ch.id}" }) { idx, ch ->
                         var f by remember { mutableStateOf(false) }
-                        val callsign = ch.name.replace(Regex("[^A-Za-z0-9 ]"), " ").trim()
-                            .split(Regex("\\s+")).firstOrNull()?.take(4)?.uppercase() ?: "TV"
+                        val callsign = remember(ch.id, ch.name) {
+                            ch.name.replace(TV_SRCH_NON_ALNUM_RX, " ").trim()
+                                .split(TV_SRCH_WS_RX).firstOrNull()?.take(4)?.uppercase() ?: "TV"
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -485,6 +488,8 @@ private fun TvKeyButton(
 }
 
 private val TV_SRCH_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+private val TV_SRCH_NON_ALNUM_RX = Regex("[^A-Za-z0-9 ]")
+private val TV_SRCH_WS_RX = Regex("\\s+")
 
 /**
  * Pure Kotlin search engine & pre-normalized channel index used by TvSearchScreen.

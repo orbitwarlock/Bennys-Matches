@@ -22,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -35,6 +36,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -79,6 +81,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun BennysTvApp(container: AppContainer) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeDestination by remember { mutableStateOf<TvDestination>(TvDestination.Home) }
     var isPlayerOpen by remember { mutableStateOf(false) }
@@ -284,16 +287,25 @@ fun BennysTvApp(container: AppContainer) {
             },
             onGetLiveGames = { scoresState.games },
             onConfigChanged = { msg ->
-                lastWebEvent = msg
-                tvToastMessage = msg
-                if (playlists.isNotEmpty()) dismissedOnboarding = true
+                scope.launch(Dispatchers.Main.immediate) {
+                    lastWebEvent = msg
+                    tvToastMessage = msg
+                    if (container.iptvRepository.playlists.value.isNotEmpty()) {
+                        dismissedOnboarding = true
+                    }
+                }
             }
         )
     }
 
     DisposableEffect(tvWebServer) {
         tvWebServer.start()
-        onDispose { tvWebServer.stop() }
+        val app = context.applicationContext as? com.apexsports.app.ApexSportsApp
+        app?.onTvMemoryTrim = { TvNetworkCatalog.clearCache() }
+        onDispose {
+            app?.onTvMemoryTrim = null
+            tvWebServer.stop()
+        }
     }
 
     val openFavoriteTeamPage: (com.apexsports.app.domain.model.FavoriteTeam) -> Unit = { team ->
@@ -738,20 +750,25 @@ fun BennysTvApp(container: AppContainer) {
                                 onBack = { activeDestination = TvDestination.Home }
                             )
 
-                            activeDestination == TvDestination.Search -> TvSearchScreen(
-                                games = scoresState.games,
-                                allChannels = allChannels,
-                                cachedReplays = container.replayRepository.getCachedReplays(),
-                                favoriteTeamKeys = scoresState.favoriteTeamKeys,
-                                initialFocusRequester = screenEntryFocus,
-                                onOpenGame = { selectedGame = it },
-                                onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
-                                onOpenNetwork = { netId ->
-                                    selectedNetworkId = netId
-                                    activeDestination = TvDestination.Networks
-                                },
-                                onBack = { activeDestination = TvDestination.Home }
-                            )
+                            activeDestination == TvDestination.Search -> {
+                                val searchReplays by produceState(initialValue = emptyList<com.apexsports.app.domain.model.ReplayEventGroup>()) {
+                                    value = container.replayRepository.getCachedReplaysAsync()
+                                }
+                                TvSearchScreen(
+                                    games = scoresState.games,
+                                    allChannels = allChannels,
+                                    cachedReplays = searchReplays,
+                                    favoriteTeamKeys = scoresState.favoriteTeamKeys,
+                                    initialFocusRequester = screenEntryFocus,
+                                    onOpenGame = { selectedGame = it },
+                                    onWatchChannel = { ch, q, label -> openPlayer(ch, q, label, false) },
+                                    onOpenNetwork = { netId ->
+                                        selectedNetworkId = netId
+                                        activeDestination = TvDestination.Networks
+                                    },
+                                    onBack = { activeDestination = TvDestination.Home }
+                                )
+                            }
 
                             activeDestination == TvDestination.Settings -> TvSettingsScreen(
                                 container = container,

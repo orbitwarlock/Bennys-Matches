@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
@@ -124,7 +125,13 @@ fun TvGamesScheduleScreen(
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
         // Left Sport Filter Rail
         val railRequesters = remember { SportFilterBucket.entries.associateWith { FocusRequester() } }
+        val dateListState = rememberLazyListState()
         val firstGridFocus = remember { FocusRequester() }
+        LaunchedEffect(state.selectedDateIndex) {
+            if (state.selectedDateIndex in state.dateOptions.indices) {
+                runCatching { dateListState.scrollToItem(state.selectedDateIndex) }
+            }
+        }
         Column(
             modifier = Modifier
                 .width(142.dp)
@@ -169,7 +176,8 @@ fun TvGamesScheduleScreen(
                         .focusProperties {
                             up = prevReq ?: FocusRequester.Cancel
                             down = nextReq ?: FocusRequester.Cancel
-                            right = firstGridFocus
+                            val selectedVisible = dateListState.layoutInfo.visibleItemsInfo.any { it.index == state.selectedDateIndex }
+                            if (selectedVisible) right = firstGridFocus
                         }
                         .tvFocusableClick(onClick = { sportFilter = bucket }, onFocusedChange = { focused = it })
                         .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -204,7 +212,7 @@ fun TvGamesScheduleScreen(
             }
 
             // Horizontal Date Selector Strip (purple active date tile!)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(state = dateListState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(state.dateOptions, key = { i, _ -> "gsd_$i" }) { idx, opt ->
                     var focused by remember { mutableStateOf(false) }
                     val selected = state.selectedDateIndex == idx

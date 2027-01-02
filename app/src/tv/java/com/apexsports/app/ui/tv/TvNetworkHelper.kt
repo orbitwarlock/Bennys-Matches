@@ -4,6 +4,7 @@ import android.content.Context
 import com.apexsports.app.domain.model.ChannelMatch
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
+import java.lang.ref.WeakReference
 
 /**
  * Lightweight network catalog & SharedPreferences helper for followed networks + recent searches
@@ -15,7 +16,11 @@ data class TvNetworkDef(
     val callsign: String,
     val country: String,
     val tokens: List<String>
-)
+) {
+    val nameLower: String = name.lowercase()
+    val tokensLower: List<String> = tokens.map { it.lowercase() }
+    val trimmedTokensLower: List<String> = tokens.map { it.trim().lowercase() }
+}
 
 data class TvNetworkGroup(
     val def: TvNetworkDef,
@@ -64,32 +69,39 @@ object TvNetworkCatalog {
 
     fun inferNetworkForChannel(channel: IptvChannel): TvNetworkDef? {
         val hay = "${channel.name} ${channel.groupTitle}".lowercase()
-        return ALL.firstOrNull { def -> def.tokens.any { hay.contains(it) } }
+        return ALL.firstOrNull { def -> def.tokensLower.any { hay.contains(it) } }
     }
 
     fun inferNetworkForBroadcast(name: String): TvNetworkDef? {
         val hay = name.lowercase()
         return ALL.firstOrNull { def ->
-            hay.contains(def.name.lowercase()) || def.tokens.any { hay.contains(it.trim()) }
+            hay.contains(def.nameLower) || def.trimmedTokensLower.any { hay.contains(it) }
         }
     }
 
-    // Shared, reference-keyed snapshot. New playlist emissions invalidate it. The
-    // expensive 10k-50k channel classification is performed on Dispatchers.Default.
+    // Weak-referenced snapshot so stale 10k-50k channel lists are never pinned in memory after updates
+    // and can be dropped immediately under memory pressure via clearCache().
     private val channelCacheLock = Any()
-    private var cachedChannelSource: List<IptvChannel>? = null
+    private var cachedChannelSourceRef: WeakReference<List<IptvChannel>>? = null
     private var cachedChannelBuckets: Map<String, List<IptvChannel>> = emptyMap()
+
+    fun clearCache() {
+        synchronized(channelCacheLock) {
+            cachedChannelSourceRef = null
+            cachedChannelBuckets = emptyMap()
+        }
+    }
 
     fun indexChannels(channels: List<IptvChannel>): Map<String, List<IptvChannel>> =
         synchronized(channelCacheLock) {
-            if (cachedChannelSource === channels) return@synchronized cachedChannelBuckets
+            if (cachedChannelSourceRef?.get() === channels) return@synchronized cachedChannelBuckets
             val buckets = mutableMapOf<String, MutableList<IptvChannel>>()
             for (ch in channels) {
                 val net = inferNetworkForChannel(ch) ?: continue
                 buckets.getOrPut(net.id) { ArrayList() }.add(ch)
             }
             val result = buckets.mapValues { it.value.toList() }
-            cachedChannelSource = channels
+            cachedChannelSourceRef = WeakReference(channels)
             cachedChannelBuckets = result
             result
         }
@@ -124,7 +136,9 @@ object TvNetworkCatalog {
         }
     }
 
-    fun countries(): List<String> = listOf("All") + ALL.map { it.country }.distinct()
+    private val cachedCountries: List<String> = listOf("All") + ALL.map { it.country }.distinct()
+
+    fun countries(): List<String> = cachedCountries
 
     /**
      * Classifies matched channels into Home / Away / National / By-name market buckets
@@ -189,13 +203,20 @@ object TvPrefs {
     private const val KEY_FOLLOWED_NETS = "followed_networks"
     private const val KEY_RECENT_SEARCHES = "recent_searches"
 
+    @Volatile private var cachedFollowedNetworks: Set<String>? = null
+    @Volatile private var cachedRecentSearches: List<String>? = null
+
     fun getFollowedNetworks(context: Context): Set<String> {
+        cachedFollowedNetworks?.let { return it }
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val raw = sp.getStringSet(KEY_FOLLOWED_NETS, null)
-        return raw?.toSet() ?: TvNetworkCatalog.DEFAULT_FOLLOWED
+        return (raw?.toSet() ?: TvNetworkCatalog.DEFAULT_FOLLOWED).also {
+            cachedFollowedNetworks = it
+        }
     }
 
     fun setFollowedNetworks(context: Context, ids: Set<String>) {
+        cachedFollowedNetworks = ids.toSet()
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putStringSet(KEY_FOLLOWED_NETS, ids)
@@ -203,11 +224,12 @@ object TvPrefs {
     }
 
     fun getRecentSearches(context: Context): List<String> {
+        cachedRecentSearches?.let { return it }
         val sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val raw = sp.getString(KEY_RECENT_SEARCHES, "") ?: ""
         return raw.split("||").filter { it.isNotBlank() }.ifEmpty {
             listOf("Lakers", "ESPN", "NFL", "4K UHD")
-        }
+        }.also { cachedRecentSearches = it }
     }
 
     fun pushRecentSearch(context: Context, query: String) {
@@ -215,6 +237,7 @@ object TvPrefs {
         if (q.length < 2) return
         val cur = getRecentSearches(context).filterNot { it.equals(q, ignoreCase = true) }
         val next = (listOf(q) + cur).take(8)
+        cachedRecentSearches = next
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_RECENT_SEARCHES, next.joinToString("||"))

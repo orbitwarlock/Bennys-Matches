@@ -1515,8 +1515,9 @@ private fun TvReplaysScreen(
     onWatchReplay: (IptvChannel, List<IptvChannel>, String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var groups by remember { mutableStateOf(container.replayRepository.getCachedReplays()) }
-    var loading by remember { mutableStateOf(groups.isEmpty()) }
+    var groups by remember { mutableStateOf<List<com.apexsports.app.domain.model.ReplayEventGroup>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var isRescanning by remember { mutableStateOf(false) }
     var spoilerFree by remember { mutableStateOf(hideScoresDefault) }
     var selectedLeague by remember { mutableStateOf("All Leagues") }
 
@@ -1525,14 +1526,19 @@ private fun TvReplaysScreen(
         withFrameNanos { }
         runCatching { initialFocusRequester.requestFocus() }
         runCatching {
+            val cached = container.replayRepository.getCachedReplaysAsync()
+            if (cached.isNotEmpty()) {
+                groups = cached
+                loading = false
+            }
             val order = container.settingsRepository.leagueOrder.first()
             val hidden = container.settingsRepository.hiddenLeagues.first()
             val visible = order.filter { it !in hidden && it != League.ALL }
-            if (!container.replayRepository.hasValidCache(visible)) {
-                loading = true
+            if (!container.replayRepository.hasValidCacheAsync(visible)) {
+                if (cached.isEmpty()) loading = true
                 groups = container.replayRepository.getReplays(visible, forceRefresh = false)
             } else {
-                groups = container.replayRepository.getCachedReplays()
+                groups = container.replayRepository.getCachedReplaysAsync()
             }
         }
         loading = false
@@ -1562,14 +1568,22 @@ private fun TvReplaysScreen(
                 Text("Replays", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvCornerPill("Rescan", Icons.Rounded.Refresh) {
+                TvCornerPill(if (isRescanning) "Scanning…" else "Rescan", Icons.Rounded.Refresh) {
+                    if (isRescanning) return@TvCornerPill
+                    isRescanning = true
+                    loading = true
                     scope.launch {
-                        loading = true
-                        val order = container.settingsRepository.leagueOrder.first()
-                        val hidden = container.settingsRepository.hiddenLeagues.first()
-                        val visible = order.filter { it !in hidden && it != League.ALL }
-                        groups = container.replayRepository.getReplays(visible, forceRefresh = true)
-                        loading = false
+                        try {
+                            runCatching {
+                                val order = container.settingsRepository.leagueOrder.first()
+                                val hidden = container.settingsRepository.hiddenLeagues.first()
+                                val visible = order.filter { it !in hidden && it != League.ALL }
+                                groups = container.replayRepository.getReplays(visible, forceRefresh = true)
+                            }
+                        } finally {
+                            isRescanning = false
+                            loading = false
+                        }
                     }
                 }
                 TvCornerPill(

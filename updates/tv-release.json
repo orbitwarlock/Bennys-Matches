@@ -1,8 +1,8 @@
 {
-  "versionCode": 49,
-  "versionName": "1.9.20",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.20.apk",
-  "sha256": "3056a30d1dff6ec7c1cfa49660e92b199642a3494a74582cf481c716946f9018",
-  "releaseNotes": "v1.9.20 (TV Only): Redesigns TV Replays cards to fix invisible white-on-white team text and match the Home diagonal layout — puts Away/Home teams on opposite sides with prominent 54dp Dark Glass TvTeamLogoBadge crests and team names underneath using automatic contrastTextOn() ink, centers scores/spoiler-free dots in a frosted dark pill straddling the seam, adds subtle top/bottom vignette and 3dp focus zoom, and displays league logos + names on both card badges and the top filter pills. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
+  "versionCode": 50,
+  "versionName": "1.9.21",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.21.apk",
+  "sha256": "d4bbe5df304b1d015d33e6ea0bfb48aae67652c1f86a69d17ac6710277d7ebf2",
+  "releaseNotes": "v1.9.21 (TV Only — Release A: P0 Correctness, Memory & Main-Thread Fixes): Proportional TV onTrimMemory handling + WeakReference network cache; removes 7 duplicate eventCardStyle collectors inside LazyColumn; moves replay cache disk/JSON reads off the UI thread (with Rescan busy guard); caches TvWebServer LAN IP off-main & hops config callbacks to Main; encodes QR codes off-main into a cached crisp ImageBitmap; fixes the 250-channel Your Networks limit by filtering full playlists off-main and decoupling Load More pagination from recomputation; hoists Regex compilations & caches API-key presence flags; fixes detached date focus, Search replay focus target & League reorder boundary focus loss. Verified with TV (53/53) + Mobile (45/45) unit tests, assembleTvRelease & assembleMobileDebug.",
   "minAndroidSdk": 26
 }

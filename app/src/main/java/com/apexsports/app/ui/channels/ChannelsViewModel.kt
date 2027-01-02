@@ -66,6 +66,7 @@ class ChannelsViewModel(
     private val _selectedCategory = MutableStateFlow(ChannelsUiState.CATEGORY_ALL)
     private val _displayLimit = MutableStateFlow(250)
     private val _currentEpg = MutableStateFlow<Map<String, EpgProgram>>(emptyMap())
+    private val _customPredicate = MutableStateFlow<Pair<String, (IptvChannel) -> Boolean>?>(null)
 
     init {
         if (database != null) {
@@ -83,17 +84,17 @@ class ChannelsViewModel(
         val query: String,
         val playlistId: String,
         val category: String,
-        val limit: Int,
-        val sortMode: CategorySortMode
+        val sortMode: CategorySortMode,
+        val predicate: Pair<String, (IptvChannel) -> Boolean>?
     )
 
     private val filterFlow = combine(
         _debouncedQuery,
         _selectedPlaylistId,
         _selectedCategory,
-        _displayLimit,
-        settingsRepository.categorySortMode
-    ) { q, plId, cat, lim, sortMode -> FilterState(q, plId, cat, lim, sortMode) }
+        settingsRepository.categorySortMode,
+        _customPredicate
+    ) { q, plId, cat, sortMode, predicate -> FilterState(q, plId, cat, sortMode, predicate) }
 
     private val computedFlow = combine(
         iptvRepository.channels,
@@ -164,7 +165,9 @@ class ChannelsViewModel(
         } else filter.category
 
         val q = filter.query.trim().lowercase()
+        val extraPredicate = filter.predicate?.second
         val filtered = playlistScoped.filter { ch ->
+            if (extraPredicate != null && !extraPredicate(ch)) return@filter false
             val catOk = when (effectiveCategory) {
                 ChannelsUiState.CATEGORY_ALL -> true
                 ChannelsUiState.CATEGORY_FAVORITES -> ch.id in favIds
@@ -189,13 +192,17 @@ class ChannelsViewModel(
             favoriteIds = favIds,
             ppvCount = ppvTotal,
             ppvDiscoveryEnabled = ppvEnabled,
-            filteredChannels = filtered,
-            displayLimit = filter.limit
+            filteredChannels = filtered
         )
     }.flowOn(Dispatchers.Default)
 
-    val uiState: StateFlow<ChannelsUiState> = combine(computedFlow, _searchQuery, _currentEpg) { state, liveQuery, epg ->
-        state.copy(searchQuery = liveQuery, currentProgramsByTvgId = epg)
+    val uiState: StateFlow<ChannelsUiState> = combine(
+        computedFlow,
+        _searchQuery,
+        _currentEpg,
+        _displayLimit
+    ) { state, liveQuery, epg, limit ->
+        state.copy(searchQuery = liveQuery, currentProgramsByTvgId = epg, displayLimit = limit)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -220,6 +227,12 @@ class ChannelsViewModel(
 
     fun loadMore() {
         _displayLimit.value += 250
+    }
+
+    /** Optional off-main full-playlist filter (e.g., TV "Your networks") applied before pagination. */
+    fun setChannelPredicate(id: String?, predicate: ((IptvChannel) -> Boolean)?) {
+        _customPredicate.value = if (id != null && predicate != null) id to predicate else null
+        _displayLimit.value = 250
     }
 
     fun setCategorySortMode(mode: CategorySortMode) {

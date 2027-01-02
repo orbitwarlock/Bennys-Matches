@@ -54,15 +54,39 @@ class TvWebServer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var running = false
+    @Volatile private var cachedLanIp: String = "127.0.0.1"
+    @Volatile private var lastIpRefreshMs: Long = 0L
+    @Volatile private var ipRefreshInFlight: Boolean = false
     @Volatile var pairingCode: String = generateCode()
         private set
 
     fun rotatePairingCode() {
         pairingCode = generateCode()
+        refreshLanIp()
+    }
+
+    /** Refreshes the cached LAN IPv4 address asynchronously on Dispatchers.IO. */
+    fun refreshLanIp() {
+        if (ipRefreshInFlight) return
+        ipRefreshInFlight = true
+        scope.launch {
+            try {
+                cachedLanIp = getLocalIpAddress()
+                lastIpRefreshMs = System.currentTimeMillis()
+            } finally {
+                ipRefreshInFlight = false
+            }
+        }
     }
 
     val baseUrl: String
-        get() = "http://${getLocalIpAddress()}:$port"
+        get() {
+            val now = System.currentTimeMillis()
+            if (cachedLanIp == "127.0.0.1" || now - lastIpRefreshMs > 15_000L) {
+                refreshLanIp()
+            }
+            return "http://$cachedLanIp:$port"
+        }
 
     val setupUrl: String get() = "$baseUrl/setup"
     val watchUrl: String get() = "$baseUrl/watch"
@@ -70,6 +94,7 @@ class TvWebServer(
     fun start() {
         if (running) return
         running = true
+        refreshLanIp()
         scope.launch {
             runCatching {
                 val server = ServerSocket(port)
@@ -92,6 +117,9 @@ class TvWebServer(
     }
 
     private suspend fun handleSocket(socket: Socket) {
+        if (System.currentTimeMillis() - lastIpRefreshMs > 15_000L) {
+            refreshLanIp()
+        }
         socket.soTimeout = 30_000
         val input = BufferedInputStream(socket.getInputStream())
         val requestLine = readAsciiLine(input) ?: return

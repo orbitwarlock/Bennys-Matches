@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
@@ -101,6 +102,21 @@ fun TvLiveTvScreen(
 
     val followedNetIds = remember { TvPrefs.getFollowedNetworks(context) }
 
+    // Apply "Your networks" across the ENTIRE playlist off-main inside ChannelsViewModel (never capped at 250!)
+    LaunchedEffect(useYourNetworks, followedNetIds) {
+        if (useYourNetworks) {
+            viewModel.setChannelPredicate("your_nets_${followedNetIds.hashCode()}") { ch ->
+                val net = TvNetworkCatalog.inferNetworkForChannel(ch)
+                net != null && net.id in followedNetIds
+            }
+        } else {
+            viewModel.setChannelPredicate(null, null)
+        }
+    }
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.setChannelPredicate(null, null) }
+    }
+
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
@@ -117,18 +133,14 @@ fun TvLiveTvScreen(
 
     BackHandler(onBack = onBack)
 
-    val displayChannels = remember(useYourNetworks, state.visibleChannels, followedNetIds) {
-        if (useYourNetworks) {
-            state.visibleChannels.filter { ch ->
-                val net = TvNetworkCatalog.inferNetworkForChannel(ch)
-                net != null && net.id in followedNetIds
-            }
-        } else state.visibleChannels
+    val displayChannels = state.visibleChannels
+    val displayChannelKeys = remember(displayChannels) {
+        displayChannels.mapTo(HashSet(displayChannels.size * 2)) { "${it.playlistId}_${it.id}" }
     }
 
     // Don't keep the previous category's channel highlighted after a filter switch.
     val previewChannel = focusedChannel?.takeIf { focused ->
-        displayChannels.any { it.id == focused.id && it.playlistId == focused.playlistId }
+        "${focused.playlistId}_${focused.id}" in displayChannelKeys
     } ?: displayChannels.firstOrNull()
     val previewNetDef = remember(previewChannel?.id) {
         previewChannel?.let { TvNetworkCatalog.inferNetworkForChannel(it) }
@@ -329,7 +341,7 @@ fun TvLiveTvScreen(
                                     onClick = { onWatchChannel(ch, displayChannels, ch.groupTitle) }
                                 )
                             }
-                            if (!useYourNetworks && state.hasMore) {
+                            if (state.hasMore) {
                                 item(key = "stitch_load_more") {
                                     var f by remember { mutableStateOf(false) }
                                     Box(
@@ -379,8 +391,8 @@ fun TvLiveTvScreen(
                 // Rounded network callsign banner (`bg-dark-secondary-container`)
                 val bannerText = remember(previewChannel?.id, previewNetDef) {
                     previewNetDef?.callsign
-                        ?: previewChannel?.name?.replace(Regex("[^A-Za-z0-9 ]"), " ")?.trim()
-                            ?.split(Regex("\\s+"))?.firstOrNull()?.take(5)?.uppercase()
+                        ?: previewChannel?.name?.replace(TV_CH_NON_ALNUM_RX, " ")?.trim()
+                            ?.split(TV_CH_WS_RX)?.firstOrNull()?.take(5)?.uppercase()
                         ?: "TV"
                 }
                 Box(
@@ -550,6 +562,9 @@ private fun TvStitchCatItem(
     }
 }
 
+private val TV_CH_NON_ALNUM_RX = Regex("[^A-Za-z0-9 ]")
+private val TV_CH_WS_RX = Regex("\\s+")
+
 @Composable
 private fun TvStitchChannelRow(
     channel: IptvChannel,
@@ -560,8 +575,8 @@ private fun TvStitchChannelRow(
 ) {
     var focused by remember { mutableStateOf(false) }
     val badge = remember(channel.name) {
-        channel.name.replace(Regex("[^A-Za-z0-9 ]"), " ").trim()
-            .split(Regex("\\s+")).firstOrNull()?.take(4)?.uppercase() ?: "TV"
+        channel.name.replace(TV_CH_NON_ALNUM_RX, " ").trim()
+            .split(TV_CH_WS_RX).firstOrNull()?.take(4)?.uppercase() ?: "TV"
     }
     Row(
         modifier = Modifier

@@ -21,6 +21,9 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
+    /** Optional TV-only hook to release cached channel/network indexes under memory pressure. */
+    @Volatile var onTvMemoryTrim: ((level: Int) -> Unit)? = null
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -55,7 +58,7 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
 
     /**
      * Global Coil cache tuned per device flavor:
-     * - TV (`BuildConfig.IS_TV`): 10% RAM, RGB_565 (50% less bitmap memory), 30 MB disk cache for Onn 4K / 2 GB boxes.
+     * - TV (`BuildConfig.IS_TV`): 16% RAM, ARGB_8888 logos (sharp crests), 64 MB disk cache.
      * - Mobile: 20% RAM, 80 MB disk cache for fast logo scrolling.
      */
     override fun newImageLoader(): ImageLoader {
@@ -81,23 +84,35 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
     }
 
     /**
-     * Aggressively trims Coil RAM cache when Android TV signals memory pressure
-     * so low-RAM boxes (Onn 4K / 2 GB) don't kill the app mid-game.
+     * Responds proportionally to memory pressure:
+     * - TV: releases transient cached indexes on RUNNING_LOW, and clears Coil RAM cache on
+     *   RUNNING_CRITICAL or background pressure so 2 GB boxes stay alive mid-game without
+     *   wiping visible logos on minor pressure.
+     * - Mobile: preserves existing RUNNING_CRITICAL threshold.
      */
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val threshold = if (BuildConfig.IS_TV) {
-            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (BuildConfig.IS_TV) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                runCatching { onTvMemoryTrim?.invoke(level) }
+            }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+            ) {
+                runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            }
         } else {
-            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
-        }
-        if (level >= threshold) {
-            runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            }
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
+        runCatching { onTvMemoryTrim?.invoke(ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
         runCatching { Coil.imageLoader(this).memoryCache?.clear() }
     }
 }

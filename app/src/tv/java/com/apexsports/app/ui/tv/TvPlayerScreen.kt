@@ -1740,13 +1740,14 @@ private fun shortAudioCodec(mime: String?): String = when (mime?.lowercase()) {
  * host, port and any query parameters. Returning only the matched /timeshift path
  * (the previous behavior) resulted in an invalid relative URL and broken replay seeking.
  */
+private val XTREAM_TIMESHIFT_REGEX = Regex("""(/timeshift/[^/?#]+/[^/?#]+/\d+/)(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/[^/?#]+)""")
+private val XTREAM_TIMESHIFT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm")
+
 internal fun shiftXtreamTimeshiftUrl(url: String, deltaSeconds: Long): String? {
-    val regex = Regex("""(/timeshift/[^/?#]+/[^/?#]+/\d+/)(\d{4}-\d{2}-\d{2}:\d{2}-\d{2})(/[^/?#]+)""")
-    val match = regex.find(url) ?: return null
-    val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm")
-    val dt = runCatching { LocalDateTime.parse(match.groupValues[2], fmt) }.getOrNull() ?: return null
+    val match = XTREAM_TIMESHIFT_REGEX.find(url) ?: return null
+    val dt = runCatching { LocalDateTime.parse(match.groupValues[2], XTREAM_TIMESHIFT_FMT) }.getOrNull() ?: return null
     val shifted = dt.plusSeconds(deltaSeconds)
-    return url.replaceRange(match.range, match.groupValues[1] + shifted.format(fmt) + match.groupValues[3])
+    return url.replaceRange(match.range, match.groupValues[1] + shifted.format(XTREAM_TIMESHIFT_FMT) + match.groupValues[3])
 }
 
 /**

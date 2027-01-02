@@ -156,6 +156,9 @@ fun TvSettingsScreen(
     val favorites by container.settingsRepository.favoriteTeams.collectAsStateWithLifecycle(emptyList())
     val favKeys = remember(favorites) { favorites.map { it.key }.toSet() }
     val theme by container.settingsRepository.appTheme.collectAsStateWithLifecycle(AppThemeOption.MIDNIGHT)
+    val activeEventCardStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
+        initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
+    )
     val hiddenLeagues by container.settingsRepository.hiddenLeagues.collectAsStateWithLifecycle(emptySet())
     val leagueOrder by container.settingsRepository.leagueOrder.collectAsStateWithLifecycle(League.concreteLeagues)
     val refreshInterval by container.settingsRepository.refreshInterval.collectAsStateWithLifecycle(RefreshInterval.SECONDS_30)
@@ -175,6 +178,15 @@ fun TvSettingsScreen(
     var lastHubSection by remember { mutableStateOf(TvSettingsSection.ACCOUNT) }
     var returningFromSubpage by remember { mutableStateOf(false) }
     val subPageBackFocus = remember { FocusRequester() }
+    var pendingReorderFocus by remember { mutableStateOf<Pair<League, Boolean>?>(null) }
+    val reorderRequesters = remember { mutableMapOf<Pair<League, Boolean>, FocusRequester>() }
+    LaunchedEffect(pendingReorderFocus, leagueOrder, hiddenLeagues) {
+        val reqKey = pendingReorderFocus ?: return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { reorderRequesters[reqKey]?.requestFocus() }
+        pendingReorderFocus = null
+    }
     val hubOrder = remember {
         listOf(
             TvSettingsSection.ACCOUNT,
@@ -1074,10 +1086,7 @@ fun TvSettingsScreen(
                         )
                     }
                     items(com.apexsports.app.domain.model.EventCardStyle.entries, key = { "tv_cs_${it.id}" }) { style ->
-                        val activeStyle by container.settingsRepository.eventCardStyle.collectAsStateWithLifecycle(
-                            initialValue = com.apexsports.app.domain.model.EventCardStyle.DIAGONAL
-                        )
-                        val isSel = style == activeStyle
+                        val isSel = style == activeEventCardStyle
                         var focused by remember { mutableStateOf(false) }
                         val previewAway = Color(0xFF552583)
                         val previewHome = Color(0xFF007A33)
@@ -1244,6 +1253,8 @@ fun TvSettingsScreen(
                             )
                         }
                         itemsIndexed(enabledInOrder, key = { _, lg -> "tvlg_ord_${lg.id}" }) { idx, lg ->
+                            val upReq = reorderRequesters.getOrPut(lg to true) { FocusRequester() }
+                            val dnReq = reorderRequesters.getOrPut(lg to false) { FocusRequester() }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1274,6 +1285,7 @@ fun TvSettingsScreen(
                                     var upFocused by remember { mutableStateOf(false) }
                                     Row(
                                         modifier = Modifier
+                                            .focusRequester(upReq)
                                             .tvFocusScale(upFocused, 1.05f)
                                             .clip(RoundedCornerShape(TvTokens.RadiusFull))
                                             .background(if (upFocused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh)
@@ -1284,7 +1296,9 @@ fun TvSettingsScreen(
                                                     val curPos = next.indexOf(lg)
                                                     val prevPos = next.indexOf(enabledInOrder[idx - 1])
                                                     if (curPos >= 0 && prevPos >= 0) {
+                                                        val willHitTop = idx == 1
                                                         java.util.Collections.swap(next, curPos, prevPos)
+                                                        pendingReorderFocus = lg to !willHitTop
                                                         scope.launch { container.settingsRepository.setLeagueOrder(next) }
                                                     }
                                                 },
@@ -1302,6 +1316,7 @@ fun TvSettingsScreen(
                                     var dnFocused by remember { mutableStateOf(false) }
                                     Row(
                                         modifier = Modifier
+                                            .focusRequester(dnReq)
                                             .tvFocusScale(dnFocused, 1.05f)
                                             .clip(RoundedCornerShape(TvTokens.RadiusFull))
                                             .background(if (dnFocused) TvTokens.FocusRing else TvTokens.SurfaceContainerHigh)
@@ -1312,7 +1327,9 @@ fun TvSettingsScreen(
                                                     val curPos = next.indexOf(lg)
                                                     val nextPos = next.indexOf(enabledInOrder[idx + 1])
                                                     if (curPos >= 0 && nextPos >= 0) {
+                                                        val willHitBottom = idx == enabledInOrder.lastIndex - 1
                                                         java.util.Collections.swap(next, curPos, nextPos)
+                                                        pendingReorderFocus = lg to willHitBottom
                                                         scope.launch { container.settingsRepository.setLeagueOrder(next) }
                                                     }
                                                 },
@@ -1679,8 +1696,9 @@ fun TvSettingsScreen(
                 TvSettingsSection.APIS -> {
                     item(key = "api_ickx") {
                         var ickxInput by remember { mutableStateOf("") }
+                        var hasIckxToken by remember { mutableStateOf(container.secureStorage.getIckxToken().isNotBlank()) }
                         var ickxStatus by remember {
-                            mutableStateOf(if (container.secureStorage.getIckxToken().isNotBlank()) "Connected (encrypted)" else "Not configured")
+                            mutableStateOf(if (hasIckxToken) "Connected (encrypted)" else "Not configured")
                         }
                         val ickxSaveFocus = remember { FocusRequester() }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1707,14 +1725,19 @@ fun TvSettingsScreen(
                                 TvApiActionButton("Save", modifier = Modifier.focusRequester(ickxSaveFocus)) {
                                     scope.launch {
                                         ickxStatus = container.supplementarySportsClient.validateIckxToken(ickxInput).fold(
-                                            onSuccess = { c -> ickxInput = ""; "Connected ($c channels)" },
+                                            onSuccess = { c ->
+                                                ickxInput = ""
+                                                hasIckxToken = container.secureStorage.getIckxToken().isNotBlank()
+                                                "Connected ($c channels)"
+                                            },
                                             onFailure = { "Error: ${it.localizedMessage}" }
                                         )
                                     }
                                 }
-                                if (container.secureStorage.getIckxToken().isNotBlank()) {
+                                if (hasIckxToken) {
                                     TvApiActionButton("Clear", danger = true) {
                                         container.secureStorage.clearIckxToken()
+                                        hasIckxToken = false
                                         ickxStatus = "Disconnected"
                                     }
                                 }
@@ -1723,9 +1746,10 @@ fun TvSettingsScreen(
                     }
                     item(key = "api_boxerbook") {
                         var bbInput by remember { mutableStateOf("") }
+                        var hasBbKey by remember { mutableStateOf(container.secureStorage.getBoxerbookApiKey().isNotBlank()) }
                         var bbStatus by remember {
                             mutableStateOf(
-                                if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) "Connected (custom key encrypted)"
+                                if (hasBbKey) "Connected (custom key encrypted)"
                                 else "Open API v1 active (optional key)"
                             )
                         }
@@ -1757,14 +1781,19 @@ fun TvSettingsScreen(
                                 ) {
                                     scope.launch {
                                         bbStatus = container.supplementarySportsClient.validateBoxerbookApiKey(bbInput).fold(
-                                            onSuccess = { msg -> bbInput = ""; msg },
+                                            onSuccess = { msg ->
+                                                bbInput = ""
+                                                hasBbKey = container.secureStorage.getBoxerbookApiKey().isNotBlank()
+                                                msg
+                                            },
                                             onFailure = { "Error: ${it.localizedMessage}" }
                                         )
                                     }
                                 }
-                                if (container.secureStorage.getBoxerbookApiKey().isNotBlank()) {
+                                if (hasBbKey) {
                                     TvApiActionButton("Clear", danger = true) {
                                         container.secureStorage.clearBoxerbookApiKey()
+                                        hasBbKey = false
                                         bbStatus = "Open API v1 active (no key)"
                                     }
                                 }
@@ -1773,9 +1802,10 @@ fun TvSettingsScreen(
                     }
                     item(key = "api_tsdb") {
                         var tsdbInput by remember { mutableStateOf("") }
+                        var hasTsdbKey by remember { mutableStateOf(container.secureStorage.getTheSportsDbApiKey().isNotBlank()) }
                         var tsdbStatus by remember {
                             mutableStateOf(
-                                if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) "Connected (custom key encrypted)"
+                                if (hasTsdbKey) "Connected (custom key encrypted)"
                                 else "Free public key (3) active"
                             )
                         }
@@ -1808,14 +1838,19 @@ fun TvSettingsScreen(
                                     scope.launch {
                                         val keyToTest = tsdbInput.ifBlank { "3" }
                                         tsdbStatus = container.supplementarySportsClient.validateTheSportsDbApiKey(keyToTest).fold(
-                                            onSuccess = { msg -> tsdbInput = ""; msg },
+                                            onSuccess = { msg ->
+                                                tsdbInput = ""
+                                                hasTsdbKey = container.secureStorage.getTheSportsDbApiKey().isNotBlank()
+                                                msg
+                                            },
                                             onFailure = { "Error: ${it.localizedMessage}" }
                                         )
                                     }
                                 }
-                                if (container.secureStorage.getTheSportsDbApiKey().isNotBlank()) {
+                                if (hasTsdbKey) {
                                     TvApiActionButton("Clear", danger = true) {
                                         container.secureStorage.clearTheSportsDbApiKey()
+                                        hasTsdbKey = false
                                         tsdbStatus = "Free public key (3) active"
                                     }
                                 }

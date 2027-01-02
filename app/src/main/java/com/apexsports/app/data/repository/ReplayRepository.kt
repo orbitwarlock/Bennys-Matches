@@ -119,6 +119,12 @@ class ReplayRepository(
         return cachedGroups
     }
 
+    /** Off-main-thread async variant so TV UI never blocks on disk I/O or JSON decoding. */
+    suspend fun getCachedReplaysAsync(): List<ReplayEventGroup> = withContext(Dispatchers.IO) {
+        ensureDiskLoaded()
+        cachedGroups
+    }
+
     private fun buildCacheKey(visibleLeagues: List<League>): String {
         val fingerprint = buildPlaylistFingerprint(iptvRepository.playlists.value)
         val leagueSig = visibleLeagues.joinToString(",") { it.id }
@@ -139,6 +145,10 @@ class ReplayRepository(
         val key = buildCacheKey(visibleLeagues)
         val isFresh = (System.currentTimeMillis() - cachedAtMillis) < CACHE_TTL_MILLIS
         return hasScanned && isFresh && isCacheKeyMatch(key, visibleLeagues)
+    }
+
+    suspend fun hasValidCacheAsync(visibleLeagues: List<League>): Boolean = withContext(Dispatchers.IO) {
+        hasValidCache(visibleLeagues)
     }
 
     /** Timestamp of the last completed replay scan (0 if never scanned). */

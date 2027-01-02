@@ -1,5 +1,7 @@
 package com.apexsports.app.ui.tv
 
+import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,7 +65,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -730,8 +738,11 @@ private fun TvNavPill(
     }
 }
 
+private val TV_QR_BITMAP_CACHE = LruCache<String, ImageBitmap>(8)
+
 /**
- * Pure-Kotlin scannable QR Code card rendered cleanly on Canvas (zero extra deps!).
+ * Pure-Kotlin scannable QR Code card encoded off-main and cached as a single crisp ImageBitmap
+ * (zero main-thread Reed-Solomon work and 1 draw call instead of ~700 drawRects).
  */
 @Composable
 fun TvQrCodeCard(
@@ -739,7 +750,31 @@ fun TvQrCodeCard(
     size: Dp = 148.dp,
     modifier: Modifier = Modifier
 ) {
-    val matrix = remember(data) { runCatching { QrCodeEncoder.encode(data) }.getOrNull() }
+    val qrBitmap by produceState<ImageBitmap?>(initialValue = TV_QR_BITMAP_CACHE.get(data), key1 = data) {
+        TV_QR_BITMAP_CACHE.get(data)?.let {
+            value = it
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            runCatching {
+                val matrix = QrCodeEncoder.encode(data)
+                val count = matrix.size
+                val pixels = IntArray(count * count)
+                val black = android.graphics.Color.BLACK
+                val white = android.graphics.Color.WHITE
+                for (y in 0 until count) {
+                    val row = matrix[y]
+                    val rowOffset = y * count
+                    for (x in 0 until count) {
+                        pixels[rowOffset + x] = if (row[x]) black else white
+                    }
+                }
+                Bitmap.createBitmap(pixels, count, count, Bitmap.Config.ARGB_8888)
+                    .asImageBitmap()
+                    .also { TV_QR_BITMAP_CACHE.put(data, it) }
+            }.getOrNull()
+        }
+    }
     Box(
         modifier = modifier
             .size(size)
@@ -748,22 +783,14 @@ fun TvQrCodeCard(
             .padding(10.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (matrix != null) {
+        val bmp = qrBitmap
+        if (bmp != null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val count = matrix.size
-                val cell = this.size.width / count
-                for (y in 0 until count) {
-                    val row = matrix[y]
-                    for (x in 0 until count) {
-                        if (row[x]) {
-                            drawRect(
-                                color = Color.Black,
-                                topLeft = Offset(x * cell, y * cell),
-                                size = Size(cell + 0.4f, cell + 0.4f)
-                            )
-                        }
-                    }
-                }
+                drawImage(
+                    image = bmp,
+                    dstSize = IntSize(this.size.width.toInt().coerceAtLeast(1), this.size.height.toInt().coerceAtLeast(1)),
+                    filterQuality = FilterQuality.None
+                )
             }
         }
     }
