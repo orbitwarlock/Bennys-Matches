@@ -5,6 +5,7 @@ import com.apexsports.app.data.remote.EspnApiService
 import com.apexsports.app.data.remote.XtreamApiService
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -60,11 +61,14 @@ object NetworkModule {
             .build()
     }
 
+    private val streamingConnectionPool = ConnectionPool(6, 2, TimeUnit.MINUTES)
+
     /**
      * Dedicated OkHttpClient for ExoPlayer streaming: generous read timeout and no body logging
      * so continuous MPEG-TS / HLS segments stream without buffering stalls or memory spikes.
      */
     val streamingOkHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(streamingConnectionPool)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -77,6 +81,18 @@ object NetworkModule {
             chain.proceed(request)
         }
         .build()
+
+    /**
+     * Derived streaming client sharing [streamingOkHttpClient]'s connection pool, dispatcher,
+     * headers and redirect policy, tuned only for connect/read timeouts per BufferProfile.
+     */
+    fun buildStreamingClient(connectTimeoutSec: Long, readTimeoutSec: Long): OkHttpClient {
+        if (connectTimeoutSec == 15L && readTimeoutSec == 30L) return streamingOkHttpClient
+        return streamingOkHttpClient.newBuilder()
+            .connectTimeout(connectTimeoutSec, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+            .build()
+    }
 
     /**
      * Clean OkHttpClient dedicated to GitHub / jsDelivr OTA updates so APK downloads

@@ -11,19 +11,26 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.apexsports.app.data.repository.SettingsRepository
 import com.apexsports.app.domain.model.AdaptiveQualityCap
+import com.apexsports.app.domain.model.BufferProfile
 import com.apexsports.app.domain.model.IptvChannel
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,8 +95,12 @@ class PlaybackManager(
     private var exoPlayer: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
     private var currentQualityCap: AdaptiveQualityCap = AdaptiveQualityCap.FULL
+    private var currentBufferProfile: BufferProfile = BufferProfile.BALANCED
+    private var builtBufferProfile: BufferProfile? = null
     private var watchdogJob: Job? = null
     private var bannerClearJob: Job? = null
+    private var healthPersistJob: Job? = null
+    private var healthScoresDirty = false
     private var triedFallbackForCurrent = false
     private var streamPreparedAtMs = 0L
     private var lastObservedPosition = -1L
@@ -99,6 +110,8 @@ class PlaybackManager(
     private var userManuallyPaused = false
     private var needsSurfaceReload = false
     private var lastReloadRequestMs = 0L
+    private var lastSkipRequestMs = 0L
+    private var hasAudioFocus = false
     private var noisyReceiverRegistered = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
@@ -115,14 +128,20 @@ class PlaybackManager(
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         val p = exoPlayer ?: return@OnAudioFocusChangeListener
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                userManuallyPaused = true
+                if (p.isPlaying) p.pause()
+            }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
                 if (p.isPlaying) p.pause()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 p.volume = 0.25f
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
                 p.volume = 1f
                 if (!userManuallyPaused && _state.value.currentChannel != null && _state.value.errorMessage == null) {
                     p.play()
@@ -169,6 +188,11 @@ class PlaybackManager(
                 applyQualityCap(cap)
             }
         }
+        scope.launch {
+            settingsRepository.bufferProfile.collect { profile ->
+                currentBufferProfile = profile
+            }
+        }
     }
 
     private fun applyQualityCap(cap: AdaptiveQualityCap) {
@@ -187,21 +211,52 @@ class PlaybackManager(
     fun getOrCreatePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
 
-        val dataSourceFactory = OkHttpDataSource.Factory(NetworkModule.streamingOkHttpClient)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val isTv = com.apexsports.app.BuildConfig.IS_TV
+        val profile = currentBufferProfile
+        builtBufferProfile = profile
+
+        val (connectSec, readSec) = when (profile) {
+            BufferProfile.LIGHT -> 8L to 15L
+            BufferProfile.BALANCED -> 15L to 30L
+            BufferProfile.DEEP -> 15L to 35L
+        }
+        val dataSourceFactory = OkHttpDataSource.Factory(
+            NetworkModule.buildStreamingClient(connectSec, readSec)
+        )
+        val minRetryCount = if (profile == BufferProfile.LIGHT) 1 else 2
+        val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(minRetryCount) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val invalidHttp = loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException
+                if (invalidHttp != null && isNonRetryableHttpStatus(invalidHttp.responseCode)) {
+                    return C.TIME_UNSET
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+        // Note: Media3 buffer targets are allocation/loading policies, not strict total RSS ceilings.
         val loadControl = if (isTv) {
-            // Tuned for low-RAM Android TV boxes (Onn 4K / 2 GB): fast channel start & hard 12 MB buffer cap
+            val playbackMs = when (profile) {
+                BufferProfile.LIGHT -> 900
+                BufferProfile.BALANCED -> 1_200
+                BufferProfile.DEEP -> 2_000
+            }
+            val minMs = minOf(profile.minMs, profile.maxMs)
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(2_500, 15_000, 1_000, 2_000)
-                .setTargetBufferBytes(12 * 1024 * 1024)
-                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBufferDurationsMs(minMs, profile.maxMs, playbackMs, playbackMs + 800)
+                .setTargetBufferBytes(bufferTargetBytesFor(profile, isTv = true))
+                .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
         } else {
             DefaultLoadControl.Builder()
-                .setBufferDurationsMs(3_000, 30_000, 1_200, 2_500)
+                .setBufferDurationsMs(profile.minMs, profile.maxMs, profile.playbackMs, profile.playbackMs + 1_000)
                 .build()
         }
+
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
 
         val ts = DefaultTrackSelector(context).also {
             trackSelector = it
@@ -216,7 +271,7 @@ class PlaybackManager(
                 )
             )
         }
-        return ExoPlayer.Builder(context)
+        return ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(ts)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
@@ -226,6 +281,15 @@ class PlaybackManager(
                 addListener(playerListener)
                 exoPlayer = this
             }
+    }
+
+    private fun recreatePlayerForBufferProfileIfNeeded() {
+        if (exoPlayer == null || builtBufferProfile == currentBufferProfile) return
+        exoPlayer?.removeListener(playerListener)
+        exoPlayer?.stop()
+        exoPlayer?.release()
+        exoPlayer = null
+        trackSelector = null
     }
 
     private val playerListener = object : Player.Listener {
@@ -337,6 +401,7 @@ class PlaybackManager(
             showBanner(bannerMessage)
         }
 
+        recreatePlayerForBufferProfileIfNeeded()
         prepareStream(channel.streamUrl)
         startWatchdog()
         updateServiceNotificationIfRunning()
@@ -360,7 +425,7 @@ class PlaybackManager(
      * unseekable MPEG-TS IPTV streams, which previously froze playback after backing out).
      */
     fun reloadStream() {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         // Debounce rapid double-taps so we don't hammer Xtream connection limits
         if (now - lastReloadRequestMs < 500L) return
         lastReloadRequestMs = now
@@ -375,10 +440,12 @@ class PlaybackManager(
         lastObservedPosition = -1L
         stagnantSeconds = 0
         needsSurfaceReload = false
+        streamPreparedAtMs = SystemClock.elapsedRealtime()
         _state.update {
             it.copy(
                 activeUrl = url,
                 isBuffering = true,
+                streamStartupMs = null,
                 errorMessage = null
             )
         }
@@ -450,14 +517,21 @@ class PlaybackManager(
                 usingFallbackFormat = nextUsingFallback,
                 activeUrl = nextUrl,
                 isBuffering = true,
+                streamStartupMs = null,
                 errorMessage = null
             )
         }
         prepareStream(nextUrl)
-        showBanner("Switched to ${if (nextUrl.lowercase().contains(".m3u8")) "HLS (.m3u8)" else "MPEG-TS (.ts)"}")
+        startWatchdog()
+        showBanner("Switched to ${if (resolveStreamMimeType(nextUrl) == MimeTypes.APPLICATION_M3U8) "HLS (.m3u8)" else "MPEG-TS (.ts)"}")
     }
 
     fun skipNext(manual: Boolean = true) {
+        if (manual) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastSkipRequestMs < 150L) return
+            lastSkipRequestMs = now
+        }
         val cur = _state.value
         if (cur.queue.size <= 1) return
         val currentIdx = cur.currentIndexInQueue
@@ -472,6 +546,9 @@ class PlaybackManager(
     }
 
     fun skipPrevious() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSkipRequestMs < 150L) return
+        lastSkipRequestMs = now
         val cur = _state.value
         if (cur.queue.size <= 1) return
         val currentIdx = cur.currentIndexInQueue
@@ -496,6 +573,7 @@ class PlaybackManager(
             ) {
                 reloadStreamInternal(cur.activeUrl.ifBlank { cur.currentChannel.streamUrl })
             } else {
+                needsSurfaceReload = false
                 player.playWhenReady = true
                 player.play()
                 startWatchdog()
@@ -525,6 +603,8 @@ class PlaybackManager(
         exoPlayer?.release()
         exoPlayer = null
         trackSelector = null
+        builtBufferProfile = null
+        flushChannelHealthIfDirty()
         releaseAudioFocusAndNoisyReceiver()
         userManuallyPaused = false
         stopBackgroundService()
@@ -552,23 +632,26 @@ class PlaybackManager(
     }
 
     private fun requestAudioFocusAndNoisyReceiver() {
-        runCatching {
-            val am = audioManager ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                            .build()
-                    )
-                    .setOnAudioFocusChangeListener(audioFocusListener)
-                    .build()
-                    .also { audioFocusRequest = it }
-                am.requestAudioFocus(req)
-            } else {
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        if (!hasAudioFocus) {
+            runCatching {
+                val am = audioManager ?: return@runCatching
+                val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                .build()
+                        )
+                        .setOnAudioFocusChangeListener(audioFocusListener)
+                        .build()
+                        .also { audioFocusRequest = it }
+                    am.requestAudioFocus(req)
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+                }
+                hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             }
         }
         if (!noisyReceiverRegistered) {
@@ -580,8 +663,9 @@ class PlaybackManager(
     }
 
     private fun releaseAudioFocusAndNoisyReceiver() {
+        hasAudioFocus = false
         runCatching {
-            val am = audioManager ?: return
+            val am = audioManager ?: return@runCatching
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
             } else {
@@ -602,7 +686,7 @@ class PlaybackManager(
         val fallbackUrl = channel.fallbackStreamUrl
         if (!triedFallbackForCurrent && !fallbackUrl.isNullOrBlank()) {
             triedFallbackForCurrent = true
-            val extLabel = if (fallbackUrl.lowercase().contains(".m3u8")) ".m3u8" else ".ts"
+            val extLabel = if (resolveStreamMimeType(fallbackUrl) == MimeTypes.APPLICATION_M3U8) ".m3u8" else ".ts"
             _state.update {
                 it.copy(
                     activeUrl = fallbackUrl,
@@ -705,10 +789,35 @@ class PlaybackManager(
         val current = _channelHealthScores.value
         val nextScore = ((current[channelId] ?: 0) + delta).coerceIn(-45, 24)
         if (current[channelId] == nextScore) return
-        val updated = HashMap(current).apply { put(channelId, nextScore) }
+        val updated = HashMap(current).apply {
+            put(channelId, nextScore)
+            if (size > MAX_HEALTH_SCORE_ENTRIES) {
+                val excess = size - MAX_HEALTH_SCORE_ENTRIES
+                entries.sortedBy { kotlin.math.abs(it.value) }
+                    .take(excess)
+                    .map { it.key }
+                    .forEach { remove(it) }
+            }
+        }
         _channelHealthScores.value = updated
+        healthScoresDirty = true
+        healthPersistJob?.cancel()
+        healthPersistJob = scope.launch {
+            delay(5_000L)
+            if (healthScoresDirty) {
+                healthScoresDirty = false
+                settingsRepository.saveChannelHealthScores(_channelHealthScores.value)
+            }
+        }
+    }
+
+    private fun flushChannelHealthIfDirty() {
+        healthPersistJob?.cancel()
+        if (!healthScoresDirty) return
+        healthScoresDirty = false
+        val snapshot = _channelHealthScores.value
         scope.launch {
-            settingsRepository.saveChannelHealthScores(updated)
+            settingsRepository.saveChannelHealthScores(snapshot)
         }
     }
 
@@ -753,13 +862,7 @@ class PlaybackManager(
     }
 
     private fun buildMediaItem(url: String, isReplay: Boolean = _state.value.isReplay): MediaItem {
-        val lower = url.lowercase()
-        val mimeType = when {
-            lower.contains(".m3u8") -> MimeTypes.APPLICATION_M3U8
-            lower.contains(".mpd") -> MimeTypes.APPLICATION_MPD
-            lower.contains(".ts") -> MimeTypes.VIDEO_MP2T
-            else -> null
-        }
+        val mimeType = resolveStreamMimeType(url)
         return MediaItem.Builder()
             .setUri(Uri.parse(url))
             .apply {
@@ -776,20 +879,81 @@ class PlaybackManager(
     }
 
     private fun formatPlaybackError(error: PlaybackException): String {
-        return when (error.errorCode) {
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+        val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return when {
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
                 "Network connection failed. Check your connection and try again."
 
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            httpCode == 401 || httpCode == 403 ->
+                "Stream authorization rejected (HTTP $httpCode). Check provider credentials."
+
+            httpCode == 404 || httpCode == 410 ->
+                "This feed is currently offline or unavailable (HTTP $httpCode)."
+
+            httpCode == 429 || httpCode == 503 ->
+                "IPTV server busy or connection limit reached (HTTP $httpCode)."
+
+            error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
                 "The IPTV server rejected this stream (check credentials or active connection limit)."
 
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ->
+                "Video decoder error on this device. Try another feed or lower quality cap."
+
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ->
                 "Unsupported stream format. Try switching between .ts and .m3u8."
 
             else -> error.localizedMessage ?: "Playback failed (code ${error.errorCode})."
         }
+    }
+
+    private companion object {
+        const val MAX_HEALTH_SCORE_ENTRIES = 200
+    }
+}
+
+/**
+ * Resolve stream MIME type strictly from URL path extension and explicit format query params
+ * so hostnames or tokens containing ".ts"/".m3u8" never trigger false format hints.
+ */
+internal fun resolveStreamMimeType(url: String): String? {
+    val withoutFragment = url.substringBefore('#')
+    val path = withoutFragment.substringBefore('?').lowercase(Locale.ROOT)
+    val query = withoutFragment.substringAfter('?', "").lowercase(Locale.ROOT)
+    when {
+        path.endsWith(".m3u8") -> return MimeTypes.APPLICATION_M3U8
+        path.endsWith(".mpd") -> return MimeTypes.APPLICATION_MPD
+        path.endsWith(".ts") || path.endsWith(".m2ts") -> return MimeTypes.VIDEO_MP2T
+    }
+    if (query.isNotEmpty()) {
+        for (pair in query.split('&')) {
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            val key = pair.substring(0, eq)
+            val value = pair.substring(eq + 1)
+            if (key == "output" || key == "type" || key == "format" || key == "extension") {
+                when (value) {
+                    "m3u8", "hls" -> return MimeTypes.APPLICATION_M3U8
+                    "mpd", "dash" -> return MimeTypes.APPLICATION_MPD
+                    "ts", "mpegts", "m2ts" -> return MimeTypes.VIDEO_MP2T
+                }
+            }
+        }
+    }
+    return null
+}
+
+internal fun isNonRetryableHttpStatus(statusCode: Int): Boolean =
+    statusCode == 401 || statusCode == 403 || statusCode == 404 || statusCode == 410
+
+internal fun bufferTargetBytesFor(profile: BufferProfile, isTv: Boolean): Int {
+    if (!isTv) return C.LENGTH_UNSET
+    return when (profile) {
+        BufferProfile.LIGHT -> 8 * 1024 * 1024
+        BufferProfile.BALANCED -> 12 * 1024 * 1024
+        BufferProfile.DEEP -> 18 * 1024 * 1024
     }
 }
 

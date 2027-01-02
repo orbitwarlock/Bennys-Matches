@@ -1,9 +1,17 @@
 package com.apexsports.app.ui.tv
 
-import android.net.Uri
 import android.app.ActivityManager
 import android.content.Context
+import android.graphics.Outline
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaCodecList
+import android.net.Uri
+import android.os.Build
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -40,10 +48,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,19 +66,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.apexsports.app.core.NetworkModule
+import com.apexsports.app.core.isNonRetryableHttpStatus
+import com.apexsports.app.core.resolveStreamMimeType
 import com.apexsports.app.domain.matcher.BroadcastMatcher
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
@@ -77,6 +93,7 @@ import com.apexsports.app.ui.theme.ApexColors
 import com.apexsports.app.ui.theme.TabularTextStyles
 import com.apexsports.app.ui.theme.parseHexColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -93,6 +110,356 @@ private data class TvMultiSlot(
     val attemptIndex: Int = 0,
     val game: Game? = null
 )
+
+private enum class TvMultiTileHealth {
+    CONNECTING,
+    READY,
+    RECONNECTING,
+    ERROR
+}
+
+private data class TvMultiTileStatus(
+    val health: TvMultiTileHealth = TvMultiTileHealth.CONNECTING,
+    val message: String? = null
+)
+
+private data class TvMultiPlayerEntry(
+    val player: ExoPlayer,
+    val trackSelector: DefaultTrackSelector,
+    var slot: TvMultiSlot,
+    var boundUrl: String,
+    var qualityProfileKey: String,
+    var listener: Player.Listener
+)
+
+/**
+ * Screen-owned Multiview ExoPlayer pool keyed by persistent [TvMultiSlot.uid].
+ * Rearranging layouts, swapping another tile, or removing slot 0 never tears down
+ * or restarts unaffected sibling streams.
+ */
+@OptIn(UnstableApi::class)
+private class TvMultiviewPlayerPool(private val context: Context) {
+    private val entries = LinkedHashMap<String, TvMultiPlayerEntry>()
+    private val triedFallbackForChannel = HashMap<String, String>()
+    val statuses = mutableStateMapOf<String, TvMultiTileStatus>()
+
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var ducked = false
+    private var activeAudioUid: String? = null
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                applyVolumes()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                ducked = true
+                applyVolumes()
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                ducked = false
+                applyVolumes()
+            }
+        }
+    }
+
+    private fun ensureAudioFocus() {
+        if (hasAudioFocus) return
+        val am = audioManager ?: return
+        runCatching {
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+            hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        hasAudioFocus = false
+        ducked = false
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }
+    }
+
+    fun setActiveAudio(uid: String?) {
+        activeAudioUid = uid
+        if (uid != null && entries.isNotEmpty()) {
+            ensureAudioFocus()
+        }
+        applyVolumes()
+    }
+
+    private fun applyVolumes() {
+        val targetUid = activeAudioUid
+        val activeVol = when {
+            !hasAudioFocus -> 0f
+            ducked -> 0.25f
+            else -> 1f
+        }
+        entries.forEach { (uid, entry) ->
+            entry.player.volume = if (uid == targetUid) activeVol else 0f
+        }
+    }
+
+    fun getPlayer(uid: String): ExoPlayer? = entries[uid]?.player
+
+    fun syncVisibleSlots(
+        visibleSlots: List<TvMultiSlot>,
+        mode: TvMultiLayoutMode,
+        onAdvanceBackup: (String) -> Boolean
+    ) {
+        val visibleUids = visibleSlots.mapTo(HashSet()) { it.uid }
+        // Release hidden or removed slots so decoders and RAM are never leaked.
+        val toRelease = entries.keys.filterNot { it in visibleUids }
+        toRelease.forEach { releaseUid(it) }
+
+        if (visibleSlots.isEmpty()) {
+            abandonAudioFocus()
+            return
+        }
+        ensureAudioFocus()
+
+        visibleSlots.forEachIndexed { visibleIndex, slot ->
+            val profileKey = when {
+                mode == TvMultiLayoutMode.FOCUS && visibleIndex > 0 -> "strip540"
+                visibleIndex > 0 -> "sec720"
+                else -> "primary"
+            }
+            val existing = entries[slot.uid]
+            if (existing != null) {
+                val channelChanged = existing.slot.channel.id != slot.channel.id
+                existing.slot = slot
+                if (existing.qualityProfileKey != profileKey) {
+                    applyTrackPreference(existing.trackSelector, profileKey)
+                    existing.qualityProfileKey = profileKey
+                }
+                if (existing.boundUrl != slot.channel.streamUrl) {
+                    if (channelChanged) triedFallbackForChannel.remove(slot.uid)
+                    // Replace media on the same ExoPlayer (no decoder teardown on switch/failover!)
+                    existing.boundUrl = slot.channel.streamUrl
+                    statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.RECONNECTING, "Switching feed…")
+                    existing.player.setMediaItem(buildMultiMediaItem(slot.channel.streamUrl))
+                    existing.player.prepare()
+                    existing.player.playWhenReady = true
+                }
+            } else {
+                createEntry(slot, profileKey, onAdvanceBackup)
+            }
+        }
+        applyVolumes()
+    }
+
+    fun retrySlot(slot: TvMultiSlot) {
+        val entry = entries[slot.uid] ?: return
+        entry.slot = slot
+        triedFallbackForChannel.remove(slot.uid)
+        entry.boundUrl = slot.channel.streamUrl
+        statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.RECONNECTING, "Retrying…")
+        entry.player.setMediaItem(buildMultiMediaItem(slot.channel.streamUrl))
+        entry.player.prepare()
+        entry.player.playWhenReady = true
+    }
+
+    private fun createEntry(
+        slot: TvMultiSlot,
+        profileKey: String,
+        onAdvanceBackup: (String) -> Boolean
+    ) {
+        val ts = DefaultTrackSelector(context).also { applyTrackPreference(it, profileKey) }
+        // Note: Media3 buffer targets are loading policies, not hard RSS ceilings.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(3_000, 10_000, 1_200, 2_000)
+            .setTargetBufferBytes(6 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val dataSourceFactory = OkHttpDataSource.Factory(NetworkModule.streamingOkHttpClient)
+        val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy(1) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val invalidHttp = loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException
+                if (invalidHttp != null && isNonRetryableHttpStatus(invalidHttp.responseCode)) {
+                    return C.TIME_UNSET
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+        statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.CONNECTING, "Connecting…")
+
+        val player = ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(ts)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.READY, null)
+                    }
+                    Player.STATE_BUFFERING -> {
+                        val prev = statuses[slot.uid]?.health
+                        if (prev == TvMultiTileHealth.READY) {
+                            statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.RECONNECTING, "Buffering…")
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val currentEntry = entries[slot.uid] ?: return
+                val activeSlot = currentEntry.slot
+                val fallback = activeSlot.channel.fallbackStreamUrl
+                val alreadyTriedKey = "${activeSlot.channel.id}::$fallback"
+                if (!fallback.isNullOrBlank() && triedFallbackForChannel[slot.uid] != alreadyTriedKey) {
+                    triedFallbackForChannel[slot.uid] = alreadyTriedKey
+                    currentEntry.boundUrl = fallback
+                    statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.RECONNECTING, "Trying backup format…")
+                    currentEntry.player.setMediaItem(buildMultiMediaItem(fallback))
+                    currentEntry.player.prepare()
+                    currentEntry.player.playWhenReady = true
+                    return
+                }
+                val advanced = onAdvanceBackup(slot.uid)
+                if (advanced) {
+                    statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.RECONNECTING, "Switching feed…")
+                } else {
+                    val msg = when (error.errorCode) {
+                        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                        PlaybackException.ERROR_CODE_DECODING_FAILED -> "Decoder limit reached"
+                        else -> "Stream unavailable"
+                    }
+                    statuses[slot.uid] = TvMultiTileStatus(TvMultiTileHealth.ERROR, msg)
+                }
+            }
+        }
+
+        player.volume = if (slot.uid == activeAudioUid && hasAudioFocus) 1f else 0f
+        player.playWhenReady = true
+        player.addListener(listener)
+        player.setMediaItem(buildMultiMediaItem(slot.channel.streamUrl))
+        player.prepare()
+
+        entries[slot.uid] = TvMultiPlayerEntry(
+            player = player,
+            trackSelector = ts,
+            slot = slot,
+            boundUrl = slot.channel.streamUrl,
+            qualityProfileKey = profileKey,
+            listener = listener
+        )
+    }
+
+    private fun applyTrackPreference(ts: DefaultTrackSelector, profileKey: String) {
+        // Track selection preferences only (not dynamic transcoding of single-bitrate IPTV feeds).
+        val params = when (profileKey) {
+            "strip540" -> ts.buildUponParameters()
+                .setMaxVideoSize(960, 540)
+                .setMaxVideoFrameRate(30)
+                .build()
+            "sec720" -> ts.buildUponParameters()
+                .setMaxVideoSize(1280, 720)
+                .setMaxVideoFrameRate(30)
+                .build()
+            else -> ts.buildUponParameters()
+                .clearVideoSizeConstraints()
+                .setMaxVideoFrameRate(Int.MAX_VALUE)
+                .build()
+        }
+        ts.setParameters(params)
+    }
+
+    private fun releaseUid(uid: String) {
+        val entry = entries.remove(uid) ?: return
+        triedFallbackForChannel.remove(uid)
+        statuses.remove(uid)
+        runCatching {
+            entry.player.removeListener(entry.listener)
+            entry.player.stop()
+            entry.player.release()
+        }
+    }
+
+    fun releaseAll() {
+        entries.keys.toList().forEach { releaseUid(it) }
+        abandonAudioFocus()
+    }
+}
+
+private fun buildMultiMediaItem(url: String): MediaItem {
+    val mimeType = resolveStreamMimeType(url)
+    return MediaItem.Builder()
+        .setUri(Uri.parse(url))
+        .apply {
+            if (mimeType != null) setMimeType(mimeType)
+        }
+        .build()
+}
+
+private fun probeMultiviewHardwareCap(context: Context): Pair<Int, String?> {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val isLowRam = am?.isLowRamDevice == true
+    val totalRamMb = am?.let {
+        val info = ActivityManager.MemoryInfo()
+        it.getMemoryInfo(info)
+        info.totalMem / (1024L * 1024L)
+    } ?: 0L
+    val hwConstrainedRam = isLowRam || (totalRamMb in 1L..2_600L)
+
+    val decoderInstances = runCatching {
+        val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val avcMax = list.codecInfos
+            .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals("video/avc", ignoreCase = true) } }
+            .filter { info ->
+                val name = info.name.lowercase()
+                !name.startsWith("omx.google.") && !name.startsWith("c2.android.")
+            }
+            .maxOfOrNull { info ->
+                runCatching { info.getCapabilitiesForType("video/avc").maxSupportedInstances }.getOrDefault(0)
+            } ?: 0
+        avcMax
+    }.getOrDefault(0)
+
+    val hwCap = when {
+        decoderInstances in 1..2 -> decoderInstances
+        decoderInstances >= 3 -> minOf(4, decoderInstances)
+        else -> if (hwConstrainedRam) 2 else 4
+    }
+    return when {
+        hwConstrainedRam -> minOf(2, hwCap) to "device RAM"
+        hwCap < 4 -> hwCap to "decoder limit"
+        else -> 4 to null
+    }
+}
 
 /**
  * Clean-sheet Android TV Multiview Room matching Mockup Tab 4 pixel-for-pixel:
@@ -125,21 +492,34 @@ fun TvMultiviewScreen(
         else -> TvMultiLayoutMode.FOCUS
     }
     var mode by remember { mutableStateOf(initialMode) }
-    var activeAudioIndex by remember { mutableIntStateOf(0) }
     var pickerTargetSlot by remember { mutableStateOf<Int?>(null) } // null = closed, -1 = add new
     var pickerTabLive by remember { mutableStateOf(liveGames.any { it.isLive }) }
     var pickerPlaylistId by remember { mutableStateOf("__ALL__") }
+    var limitNotice by remember { mutableStateOf<String?>(null) }
 
     val slots = remember {
         mutableStateListOf<TvMultiSlot>().apply {
             if (initialChannel != null) {
-                val g = liveGames.firstOrNull { initialChannel.name.contains(it.awayTeam.abbreviation, ignoreCase = true) && initialChannel.name.contains(it.homeTeam.abbreviation, ignoreCase = true) }
+                val g = findMatchingGameForLabel(initialChannel.name, liveGames)
                 add(TvMultiSlot(channel = initialChannel, game = g))
             }
             if (secondaryInitialChannel != null && secondaryInitialChannel.id != initialChannel?.id) {
                 val g = liveGames.firstOrNull { it.id == secondaryInitialGameId }
                 add(TvMultiSlot(channel = secondaryInitialChannel, backupQueue = secondaryBackupQueue, game = g))
             }
+        }
+    }
+    var activeAudioUid by remember { mutableStateOf<String?>(slots.firstOrNull()?.uid) }
+    val playerPool = remember(context) { TvMultiviewPlayerPool(context) }
+
+    DisposableEffect(playerPool) {
+        onDispose { playerPool.releaseAll() }
+    }
+
+    LaunchedEffect(limitNotice) {
+        if (limitNotice != null) {
+            kotlinx.coroutines.delay(2_600L)
+            limitNotice = null
         }
     }
 
@@ -159,13 +539,78 @@ fun TvMultiviewScreen(
     }
     val channelIndex = sharedChannelIndex ?: fallbackIndex
 
-    // Respect provider limits and avoid decoder exhaustion on low-memory TV hardware.
-    val lowMemoryDevice = remember(context) {
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
-    }
-    val maxAllowed = minOf((maxProviderConnections ?: 4).coerceAtLeast(1), if (lowMemoryDevice) 2 else 4)
+    // Respect provider limits and avoid decoder/RAM exhaustion on 2 GB TV hardware (e.g. Onn 4K defaults to 2 active streams).
+    val (deviceCap, capReason) = remember(context) { probeMultiviewHardwareCap(context) }
+    val providerCap = (maxProviderConnections ?: deviceCap).coerceAtLeast(1)
+    val maxAllowed = minOf(providerCap, deviceCap)
     val slotCap = if (mode == TvMultiLayoutMode.DUAL) 2 else 4
+    val effectiveCap = minOf(slotCap, maxAllowed)
+    val visibleSlots = slots.take(effectiveCap)
+    val parkedCount = (slots.size - visibleSlots.size).coerceAtLeast(0)
     val overLimit = slots.size > maxAllowed
+
+    // Keep audio UID valid for visible panes only.
+    LaunchedEffect(visibleSlots, activeAudioUid) {
+        val nextUid = when {
+            visibleSlots.isEmpty() -> null
+            activeAudioUid != null && visibleSlots.any { it.uid == activeAudioUid } -> activeAudioUid
+            else -> visibleSlots.first().uid
+        }
+        if (nextUid != activeAudioUid) activeAudioUid = nextUid
+        playerPool.setActiveAudio(nextUid)
+    }
+
+    // Sync screen-owned ExoPlayers whenever the visible slot list or mode changes.
+    val visibleSyncKey = visibleSlots.map { it.uid to it.channel.streamUrl }
+    LaunchedEffect(visibleSyncKey, mode) {
+        playerPool.syncVisibleSlots(visibleSlots, mode) { failedUid ->
+            val idx = slots.indexOfFirst { it.uid == failedUid }
+            if (idx < 0) return@syncVisibleSlots false
+            val cur = slots[idx]
+            val nextIdx = cur.attemptIndex + 1
+            if (nextIdx < cur.backupQueue.size) {
+                slots[idx] = cur.copy(channel = cur.backupQueue[nextIdx], attemptIndex = nextIdx)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    val activeAudioPaneNum = visibleSlots.indexOfFirst { it.uid == activeAudioUid }.takeIf { it >= 0 }?.plus(1) ?: 1
+
+    val removeSlotAt: (Int) -> Unit = { idx ->
+        if (idx in slots.indices) {
+            val removed = slots.removeAt(idx)
+            if (activeAudioUid == removed.uid) {
+                activeAudioUid = slots.firstOrNull()?.uid
+            }
+        }
+    }
+
+    val addOrSwitchAt: (Int) -> Unit = { idx ->
+        if (idx < slots.size) {
+            pickerTargetSlot = idx
+        } else if (slots.size < effectiveCap) {
+            pickerTargetSlot = -1
+        } else {
+            limitNotice = if (slots.size >= maxAllowed && capReason != null) {
+                "Limit: $maxAllowed simultaneous streams ($capReason)"
+            } else {
+                "Maximum $effectiveCap active streams in ${mode.label}"
+            }
+        }
+    }
+
+    val expandSlotAt: (Int) -> Unit = { idx ->
+        slots.getOrNull(idx)?.let { s ->
+            onExpandToFullscreen(
+                s.channel,
+                s.backupQueue.ifEmpty { listOf(s.channel) },
+                s.game?.displayMatchup ?: s.channel.name
+            )
+        }
+    }
 
     BackHandler {
         if (pickerTargetSlot != null) pickerTargetSlot = null else onBack()
@@ -179,7 +624,7 @@ fun TvMultiviewScreen(
                     .padding(horizontal = TvTokens.GutterLg, vertical = TvTokens.GutterMd),
                 verticalArrangement = Arrangement.spacedBy(TvTokens.GutterMd)
             ) {
-                // Stitch Multiview Header: ‹ Multiview · N active streams | 2×2 Grid · 1+3 Focus · Audio: Pane N · Clock
+                // Stitch Multiview Header: ‹ Multiview · N active streams | 2×2 Grid · 1+3 Focus · Audio: Pane N
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -190,11 +635,17 @@ fun TvMultiviewScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         TvCornerPill("Multiview", icon = null, onClick = onBack)
+                        val countLabel = buildString {
+                            append("${visibleSlots.size} active stream${if (visibleSlots.size == 1) "" else "s"}")
+                            if (parkedCount > 0) append(" ($parkedCount paused)")
+                            append(" · $maxAllowed max")
+                            if (capReason != null) append(" ($capReason)")
+                        }
                         Text(
-                            text = "${slots.size} active stream${if (slots.size == 1) "" else "s"} · $maxAllowed max${if (lowMemoryDevice) " (device RAM)" else ""}",
+                            text = limitNotice ?: countLabel,
                             style = TabularTextStyles.clock,
                             fontSize = 13.sp,
-                            color = if (overLimit) TvTokens.Tertiary else TvTokens.OnSurfaceVariant
+                            color = if (overLimit || limitNotice != null) TvTokens.Tertiary else TvTokens.OnSurfaceVariant
                         )
                     }
 
@@ -212,55 +663,41 @@ fun TvMultiviewScreen(
                             onLayoutChanged(MultiviewLayout.SIDE_BY_SIDE)
                         }
                         TvStatusScrimPill(
-                            text = "Audio: Pane ${activeAudioIndex + 1}",
+                            text = "Audio: Pane $activeAudioPaneNum",
                             dotColor = TvTokens.Verified,
                             alpha = 1f
                         )
-                        if (slots.size < minOf(slotCap, maxAllowed)) {
+                        if (visibleSlots.size < effectiveCap) {
                             TvCornerPill("+ Add", primary = true) { pickerTargetSlot = -1 }
                         }
                     }
                 }
 
-                // Exact Mockup Layout Grids
+                // Exact Mockup Layout Grids (backed by screen-owned TvMultiviewPlayerPool keyed by slot.uid)
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (mode) {
                         TvMultiLayoutMode.DUAL -> {
                             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 for (i in 0 until 2) {
-                                    TvMultiSlotTile(
-                                        index = i,
-                                        slot = slots.getOrNull(i),
-                                        isAudioActive = activeAudioIndex == i,
-                                        cap720p = i > 0,
-                                        context = context,
-                                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                                        onSelectAudio = { activeAudioIndex = i },
-                                        onAddOrSwitch = {
-                                            if (i < slots.size || slots.size < minOf(slotCap, maxAllowed)) {
-                                                pickerTargetSlot = if (i < slots.size) i else -1
-                                            }
-                                        },
-                                        onExpand = {
-                                            slots.getOrNull(i)?.let { s ->
-                                                onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
-                                            }
-                                        },
-                                        onRemove = {
-                                            if (i < slots.size) {
-                                                slots.removeAt(i)
-                                                if (activeAudioIndex >= slots.size) activeAudioIndex = (slots.size - 1).coerceAtLeast(0)
-                                            }
-                                        },
-                                        onStreamError = {
-                                            slots.getOrNull(i)?.let { cur ->
-                                                val nextIdx = cur.attemptIndex + 1
-                                                if (nextIdx < cur.backupQueue.size) {
-                                                    slots[i] = cur.copy(channel = cur.backupQueue[nextIdx], attemptIndex = nextIdx)
-                                                }
-                                            }
-                                        }
-                                    )
+                                    val slot = visibleSlots.getOrNull(i)
+                                    key(slot?.uid ?: "empty_dual_$i") {
+                                        TvMultiSlotTile(
+                                            index = i,
+                                            slot = slot,
+                                            player = slot?.let { playerPool.getPlayer(it.uid) },
+                                            tileStatus = slot?.let { playerPool.statuses[it.uid] },
+                                            isAudioActive = slot != null && activeAudioUid == slot.uid,
+                                            limitMessage = if (slot == null && i >= maxAllowed) {
+                                                "Max $maxAllowed active stream${if (maxAllowed == 1) "" else "s"}${capReason?.let { " ($it)" }.orEmpty()}"
+                                            } else null,
+                                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                                            onSelectAudio = { slot?.let { activeAudioUid = it.uid } },
+                                            onAddOrSwitch = { addOrSwitchAt(i) },
+                                            onExpand = { expandSlotAt(i) },
+                                            onRemove = { removeSlotAt(i) },
+                                            onRetry = { slot?.let { playerPool.retrySlot(it) } }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -271,39 +708,25 @@ fun TvMultiviewScreen(
                                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         for (col in 0 until 2) {
                                             val i = row * 2 + col
-                                            TvMultiSlotTile(
-                                                index = i,
-                                                slot = slots.getOrNull(i),
-                                                isAudioActive = activeAudioIndex == i,
-                                                cap720p = i > 0,
-                                                context = context,
-                                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                                onSelectAudio = { activeAudioIndex = i },
-                                                onAddOrSwitch = {
-                                            if (i < slots.size || slots.size < minOf(slotCap, maxAllowed)) {
-                                                pickerTargetSlot = if (i < slots.size) i else -1
+                                            val slot = visibleSlots.getOrNull(i)
+                                            key(slot?.uid ?: "empty_quad_$i") {
+                                                TvMultiSlotTile(
+                                                    index = i,
+                                                    slot = slot,
+                                                    player = slot?.let { playerPool.getPlayer(it.uid) },
+                                                    tileStatus = slot?.let { playerPool.statuses[it.uid] },
+                                                    isAudioActive = slot != null && activeAudioUid == slot.uid,
+                                                    limitMessage = if (slot == null && i >= maxAllowed) {
+                                                        "Max $maxAllowed active stream${if (maxAllowed == 1) "" else "s"}${capReason?.let { " ($it)" }.orEmpty()}"
+                                                    } else null,
+                                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                                    onSelectAudio = { slot?.let { activeAudioUid = it.uid } },
+                                                    onAddOrSwitch = { addOrSwitchAt(i) },
+                                                    onExpand = { expandSlotAt(i) },
+                                                    onRemove = { removeSlotAt(i) },
+                                                    onRetry = { slot?.let { playerPool.retrySlot(it) } }
+                                                )
                                             }
-                                        },
-                                                onExpand = {
-                                                    slots.getOrNull(i)?.let { s ->
-                                                        onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
-                                                    }
-                                                },
-                                                onRemove = {
-                                                    if (i < slots.size) {
-                                                        slots.removeAt(i)
-                                                        if (activeAudioIndex >= slots.size) activeAudioIndex = (slots.size - 1).coerceAtLeast(0)
-                                                    }
-                                                },
-                                                onStreamError = {
-                                                    slots.getOrNull(i)?.let { cur ->
-                                                        val nextIdx = cur.attemptIndex + 1
-                                                        if (nextIdx < cur.backupQueue.size) {
-                                                            slots[i] = cur.copy(channel = cur.backupQueue[nextIdx], attemptIndex = nextIdx)
-                                                        }
-                                                    }
-                                                }
-                                            )
                                         }
                                     }
                                 }
@@ -313,75 +736,45 @@ fun TvMultiviewScreen(
                         TvMultiLayoutMode.FOCUS -> {
                             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 // Main 2/3 focus stream
-                                TvMultiSlotTile(
-                                    index = 0,
-                                    slot = slots.getOrNull(0),
-                                    isAudioActive = activeAudioIndex == 0,
-                                    cap720p = false,
-                                    context = context,
-                                    modifier = Modifier.weight(0.66f).fillMaxHeight(),
-                                    onSelectAudio = { activeAudioIndex = 0 },
-                                    onAddOrSwitch = {
-                                        if (slots.isNotEmpty() || slots.size < minOf(slotCap, maxAllowed)) {
-                                            pickerTargetSlot = if (slots.isNotEmpty()) 0 else -1
-                                        }
-                                    },
-                                    onExpand = {
-                                        slots.getOrNull(0)?.let { s ->
-                                            onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
-                                        }
-                                    },
-                                    onRemove = {
-                                        if (slots.isNotEmpty()) {
-                                            slots.removeAt(0)
-                                            activeAudioIndex = 0
-                                        }
-                                    },
-                                    onStreamError = {
-                                        slots.getOrNull(0)?.let { cur ->
-                                            val nextIdx = cur.attemptIndex + 1
-                                            if (nextIdx < cur.backupQueue.size) {
-                                                slots[0] = cur.copy(channel = cur.backupQueue[nextIdx], attemptIndex = nextIdx)
-                                            }
-                                        }
-                                    }
-                                )
+                                val mainSlot = visibleSlots.getOrNull(0)
+                                key(mainSlot?.uid ?: "empty_focus_0") {
+                                    TvMultiSlotTile(
+                                        index = 0,
+                                        slot = mainSlot,
+                                        player = mainSlot?.let { playerPool.getPlayer(it.uid) },
+                                        tileStatus = mainSlot?.let { playerPool.statuses[it.uid] },
+                                        isAudioActive = mainSlot != null && activeAudioUid == mainSlot.uid,
+                                        limitMessage = null,
+                                        modifier = Modifier.weight(0.66f).fillMaxHeight(),
+                                        onSelectAudio = { mainSlot?.let { activeAudioUid = it.uid } },
+                                        onAddOrSwitch = { addOrSwitchAt(0) },
+                                        onExpand = { expandSlotAt(0) },
+                                        onRemove = { removeSlotAt(0) },
+                                        onRetry = { mainSlot?.let { playerPool.retrySlot(it) } }
+                                    )
+                                }
                                 // Right 1/3 vertical column of 3 secondary streams
                                 Column(Modifier.weight(0.34f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     for (i in 1..3) {
-                                        TvMultiSlotTile(
-                                            index = i,
-                                            slot = slots.getOrNull(i),
-                                            isAudioActive = activeAudioIndex == i,
-                                            cap720p = true,
-                                            context = context,
-                                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                                            onSelectAudio = { activeAudioIndex = i },
-                                            onAddOrSwitch = {
-                                            if (i < slots.size || slots.size < minOf(slotCap, maxAllowed)) {
-                                                pickerTargetSlot = if (i < slots.size) i else -1
-                                            }
-                                        },
-                                            onExpand = {
-                                                slots.getOrNull(i)?.let { s ->
-                                                    onExpandToFullscreen(s.channel, s.backupQueue.ifEmpty { listOf(s.channel) }, s.game?.displayMatchup ?: s.channel.name)
-                                                }
-                                            },
-                                            onRemove = {
-                                                if (i < slots.size) {
-                                                    slots.removeAt(i)
-                                                    if (activeAudioIndex >= slots.size) activeAudioIndex = (slots.size - 1).coerceAtLeast(0)
-                                                }
-                                            },
-                                            onStreamError = {
-                                                slots.getOrNull(i)?.let { cur ->
-                                                    val nextIdx = cur.attemptIndex + 1
-                                                    if (nextIdx < cur.backupQueue.size) {
-                                                        slots[i] = cur.copy(channel = cur.backupQueue[nextIdx], attemptIndex = nextIdx)
-                                                    }
-                                                }
-                                            }
-                                        )
+                                        val slot = visibleSlots.getOrNull(i)
+                                        key(slot?.uid ?: "empty_focus_$i") {
+                                            TvMultiSlotTile(
+                                                index = i,
+                                                slot = slot,
+                                                player = slot?.let { playerPool.getPlayer(it.uid) },
+                                                tileStatus = slot?.let { playerPool.statuses[it.uid] },
+                                                isAudioActive = slot != null && activeAudioUid == slot.uid,
+                                                limitMessage = if (slot == null && i >= maxAllowed) {
+                                                    "Max $maxAllowed active${capReason?.let { " ($it)" }.orEmpty()}"
+                                                } else null,
+                                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                                onSelectAudio = { slot?.let { activeAudioUid = it.uid } },
+                                                onAddOrSwitch = { addOrSwitchAt(i) },
+                                                onExpand = { expandSlotAt(i) },
+                                                onRemove = { removeSlotAt(i) },
+                                                onRetry = { slot?.let { playerPool.retrySlot(it) } }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -399,8 +792,9 @@ fun TvMultiviewScreen(
             // Clean-sheet Live Game / Channel Picker Overlay
             val targetIdx = pickerTargetSlot
             if (targetIdx != null) {
+                val eligibleGames = remember(liveGames) { liveGames.filter { it.isLive || it.isUpcoming } }
                 TvMultiviewPickerOverlay(
-                    liveGames = liveGames.filter { it.isLive || it.isUpcoming },
+                    liveGames = eligibleGames,
                     allChannels = allChannels,
                     playlists = playlists,
                     channelIndex = channelIndex,
@@ -409,11 +803,21 @@ fun TvMultiviewScreen(
                     onTabChange = { pickerTabLive = it },
                     onPlaylistChange = { pickerPlaylistId = it },
                     onPickChannel = { ch, backups, game ->
-                        val newSlot = TvMultiSlot(channel = ch, backupQueue = backups, game = game)
                         if (targetIdx in slots.indices) {
-                            slots[targetIdx] = newSlot
-                        } else if (slots.size < minOf(slotCap, maxAllowed)) {
+                            val existing = slots[targetIdx]
+                            // Keep slot UID so the existing ExoPlayer swaps URL without decoder teardown.
+                            slots[targetIdx] = existing.copy(
+                                channel = ch,
+                                backupQueue = backups,
+                                attemptIndex = 0,
+                                game = game
+                            )
+                        } else if (slots.size < effectiveCap) {
+                            val newSlot = TvMultiSlot(channel = ch, backupQueue = backups, game = game)
                             slots.add(newSlot)
+                            if (activeAudioUid == null) activeAudioUid = newSlot.uid
+                        } else {
+                            limitNotice = "Limit: $effectiveCap active streams"
                         }
                         pickerTargetSlot = null
                     },
@@ -429,15 +833,16 @@ fun TvMultiviewScreen(
 private fun TvMultiSlotTile(
     index: Int,
     slot: TvMultiSlot?,
+    player: ExoPlayer?,
+    tileStatus: TvMultiTileStatus?,
     isAudioActive: Boolean,
-    cap720p: Boolean,
-    context: android.content.Context,
+    limitMessage: String?,
     modifier: Modifier = Modifier,
     onSelectAudio: () -> Unit,
     onAddOrSwitch: () -> Unit,
     onExpand: () -> Unit,
     onRemove: () -> Unit,
-    onStreamError: () -> Unit
+    onRetry: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = remember { RoundedCornerShape(18.dp) }
@@ -450,6 +855,7 @@ private fun TvMultiSlotTile(
     val tint = slot?.game?.awayTeam?.colorHex?.let { parseHexColor(it, fallbackTint) } ?: fallbackTint
 
     if (slot == null) {
+        val blocked = limitMessage != null
         // Empty pane styled after Stitch Multiview card
         Box(
             modifier = modifier
@@ -471,18 +877,18 @@ private fun TvMultiSlotTile(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
                     Icons.Rounded.Add,
-                    contentDescription = "Add stream",
-                    tint = if (focused) TvTokens.Primary else TvTokens.OnSurfaceVariant,
+                    contentDescription = if (blocked) "Stream limit reached" else "Add stream",
+                    tint = if (blocked) TvTokens.Tertiary else if (focused) TvTokens.Primary else TvTokens.OnSurfaceVariant,
                     modifier = Modifier.size(30.dp)
                 )
                 Text(
-                    text = "Add Stream",
-                    fontSize = 15.sp,
+                    text = if (blocked) limitMessage.orEmpty() else "Add Stream",
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TvTokens.OnSurface
+                    color = if (blocked) TvTokens.Tertiary else TvTokens.OnSurface
                 )
                 Text(
-                    text = "Press OK to pick a live game or channel",
+                    text = if (blocked) "Remove a stream to free a decoder slot" else "Press OK to pick a live game or channel",
                     fontSize = 12.sp,
                     color = TvTokens.OnSurfaceVariant
                 )
@@ -491,50 +897,7 @@ private fun TvMultiSlotTile(
         return
     }
 
-    // Active ExoPlayer tile (isolated per slot UID so switching another tile NEVER restarts this one!)
-    val player = remember(slot.uid, slot.channel.streamUrl) {
-        val trackSelector = DefaultTrackSelector(context).apply {
-            if (cap720p) {
-                setParameters(buildUponParameters().setMaxVideoSize(1280, 720))
-            }
-        }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(4_000, 12_000, 1_500, 2_500)
-            .build()
-        val dataSourceFactory = OkHttpDataSource.Factory(NetworkModule.streamingOkHttpClient)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        ExoPlayer.Builder(context)
-            .setTrackSelector(trackSelector)
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
-            .apply {
-                val url = slot.channel.streamUrl
-                val item = MediaItem.Builder()
-                    .setUri(Uri.parse(url))
-                    .apply {
-                        if (url.contains(".m3u8", ignoreCase = true)) setMimeType(MimeTypes.APPLICATION_M3U8)
-                    }
-                    .build()
-                setMediaItem(item)
-                volume = if (isAudioActive) 1f else 0f
-                playWhenReady = true
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        onStreamError()
-                    }
-                })
-                prepare()
-            }
-    }
-
-    LaunchedEffect(isAudioActive) {
-        player.volume = if (isAudioActive) 1f else 0f
-    }
-
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
+    val radiusPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -544,30 +907,49 @@ private fun TvMultiSlotTile(
                 width = if (focused || isAudioActive) 2.5.dp else 1.dp,
                 color = when {
                     focused -> Color.White
-                    isAudioActive -> Color.White.copy(alpha = 0.85f)
+                    isAudioActive -> TvTokens.Verified
                     else -> Color.White.copy(alpha = 0.16f)
                 },
                 shape = shape
             )
-            .tvFocusableClick(onClick = onSelectAudio, onFocusedChange = { focused = it })
+            .tvFocusableClick(
+                onClick = {
+                    if (tileStatus?.health == TvMultiTileHealth.ERROR) onRetry()
+                    else onSelectAudio()
+                },
+                onFocusedChange = { focused = it }
+            )
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    this.player = player
-                }
-            },
-            update = { view ->
-                if (view.player !== player) view.player = player
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (player != null) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        keepScreenOn = true
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                            }
+                        }
+                        clipToOutline = true
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        this.player = player
+                    }
+                },
+                update = { view ->
+                    if (view.player !== player) view.player = player
+                    if (!view.keepScreenOn) view.keepScreenOn = true
+                },
+                onRelease = { view ->
+                    view.player = null
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Subtle top & bottom gradient scrims for crisp legibility over live video
         Box(
@@ -585,7 +967,36 @@ private fun TvMultiSlotTile(
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
         )
 
-        // Top badges: Live clock pill (left) + Channel/4K pill (right) matching Stitch Multiview
+        // Unobtrusive stream status badge when connecting, reconnecting, or errored (never a blank black box!)
+        if (tileStatus != null && tileStatus.health != TvMultiTileHealth.READY && !tileStatus.message.isNullOrBlank()) {
+            val isErr = tileStatus.health == TvMultiTileHealth.ERROR
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xD80B0F18))
+                    .border(1.dp, if (isErr) TvTokens.Live.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = tileStatus.message,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isErr) TvTokens.Live else Color.White
+                )
+                if (isErr) {
+                    Text(
+                        text = "Press OK to retry or Switch",
+                        fontSize = 10.5.sp,
+                        color = Color.White.copy(alpha = 0.75f)
+                    )
+                }
+            }
+        }
+
+        // Top badges: Live clock pill (left) + unmistakable Audio / Channel pill (right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -604,23 +1015,21 @@ private fun TvMultiSlotTile(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(TvTokens.RadiusFull))
-                    .background(TvTokens.SurfaceContainerLowest.copy(alpha = 0.90f))
+                    .background(if (isAudioActive) TvTokens.Verified.copy(alpha = 0.92f) else TvTokens.SurfaceContainerLowest.copy(alpha = 0.90f))
                     .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
-                if (isAudioActive) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = null,
-                        tint = TvTokens.Verified,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
+                Icon(
+                    imageVector = if (isAudioActive) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                    contentDescription = if (isAudioActive) "Audio on" else "Muted",
+                    tint = if (isAudioActive) Color(0xFF06150C) else TvTokens.OnSurfaceVariant,
+                    modifier = Modifier.size(13.dp)
+                )
                 Text(
-                    text = "${slot.channel.name.take(18)} · ${tvChannelQualityTag(slot.channel.name)}",
+                    text = if (isAudioActive) "AUDIO ON" else "${slot.channel.name.take(16)} · ${tvChannelQualityTag(slot.channel.name)}",
                     fontFamily = TvTokens.MonoFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isAudioActive) TvTokens.Verified else TvTokens.OnSurface,
+                    color = if (isAudioActive) Color(0xFF06150C) else TvTokens.OnSurface,
                     maxLines = 1
                 )
             }
@@ -729,6 +1138,10 @@ private fun TvMultiviewPickerOverlay(
     onClose: () -> Unit
 ) {
     var filtered by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
+    var matchingGameId by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val gameRows = remember(liveGames) { liveGames.chunked(2) }
+    val channelRows = remember(filtered) { filtered.chunked(2) }
     LaunchedEffect(selectedPlaylistId, allChannels) {
         filtered = withContext(Dispatchers.Default) {
             val base = if (selectedPlaylistId == "__ALL__") allChannels
@@ -773,12 +1186,13 @@ private fun TvMultiviewPickerOverlay(
 
             if (pickerTabLive) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-                    itemsIndexed(liveGames.chunked(2), key = { i, r -> "mvg_${r.first().id}_$i" }) { _, row ->
+                    items(gameRows, key = { r -> "mvg_${r.first().compositeKey}" }, contentType = { "mv_game_row" }) { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (k in 0 until 2) {
                                 val g = row.getOrNull(k)
                                 if (g != null) {
                                     var focused by remember { mutableStateOf(false) }
+                                    val isMatching = matchingGameId == g.compositeKey
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
@@ -787,10 +1201,17 @@ private fun TvMultiviewPickerOverlay(
                                             .border(1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
                                             .tvFocusableClick(
                                                 onClick = {
-                                                    val matches = BroadcastMatcher.matchGameIndexed(g, channelIndex)
-                                                    val best = matches.firstOrNull()?.channel
-                                                    if (best != null) {
-                                                        onPickChannel(best, matches.map { it.channel }, g)
+                                                    if (matchingGameId != null) return@tvFocusableClick
+                                                    matchingGameId = g.compositeKey
+                                                    scope.launch {
+                                                        val matches = withContext(Dispatchers.Default) {
+                                                            BroadcastMatcher.matchGameIndexed(g, channelIndex)
+                                                        }
+                                                        matchingGameId = null
+                                                        val best = matches.firstOrNull()?.channel
+                                                        if (best != null) {
+                                                            onPickChannel(best, matches.map { it.channel }, g)
+                                                        }
                                                     }
                                                 },
                                                 onFocusedChange = { focused = it }
@@ -803,7 +1224,7 @@ private fun TvMultiviewPickerOverlay(
                                             Text(g.displayMatchup, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = if (focused) Color.Black else Color.White)
                                             Text("${g.league.label} • ${if (g.isLive) g.shortDetail else g.formattedLocalStartTime()}", fontSize = 11.sp, color = if (focused) Color.Black.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.65f))
                                         }
-                                        Text("+ Add", fontSize = 11.sp, fontWeight = FontWeight.Black, color = if (focused) Color.Black else ApexColors.PrimaryCta)
+                                        Text(if (isMatching) "…" else "+ Add", fontSize = 11.sp, fontWeight = FontWeight.Black, color = if (focused) Color.Black else ApexColors.PrimaryCta)
                                     }
                                 } else Spacer(Modifier.weight(1f))
                             }
@@ -812,7 +1233,7 @@ private fun TvMultiviewPickerOverlay(
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
-                    itemsIndexed(filtered.chunked(2), key = { i, r -> "mvc_${r.first().id}_$i" }) { _, row ->
+                    items(channelRows, key = { r -> "mvc_${r.first().id}" }, contentType = { "mv_ch_row" }) { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (k in 0 until 2) {
                                 val ch = row.getOrNull(k)

@@ -1,6 +1,6 @@
 package com.apexsports.app.ui.tv
 
-import android.net.Uri
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,29 +84,35 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.apexsports.app.core.PlaybackManager
+import com.apexsports.app.core.resolveStreamMimeType
 import com.apexsports.app.domain.model.Game
 import com.apexsports.app.domain.model.IptvChannel
 import com.apexsports.app.domain.model.League
 import com.apexsports.app.ui.theme.ApexColors
 import com.apexsports.app.ui.theme.TabularTextStyles
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.time.Instant
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class TvPlayerDrawer {
     NONE,
@@ -125,6 +132,47 @@ private data class AudioTrackOption(
     val groupIndex: Int,
     val trackIndex: Int
 )
+
+/**
+ * Isolated snapshot holder for 1s playback timeline/telemetry polling so ticks ONLY
+ * recompose scrubber, timestamp, spec badge, and Video Stats leaves — never the player root.
+ */
+@Stable
+private class PlayerTimelineState {
+    var positionMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(0L)
+    var bufferedMs by mutableLongStateOf(0L)
+    var videoFormat by mutableStateOf<Format?>(null)
+    var audioFormat by mutableStateOf<Format?>(null)
+}
+
+private fun extractAudioOptions(tracks: Tracks): List<AudioTrackOption> {
+    val list = mutableListOf<AudioTrackOption>()
+    tracks.groups.forEachIndexed { gIdx, grp ->
+        if (grp.type == C.TRACK_TYPE_AUDIO) {
+            for (tIdx in 0 until grp.length) {
+                val fmt = grp.getTrackFormat(tIdx)
+                val lang = fmt.language?.let { Locale(it).displayLanguage }?.takeIf { it.isNotBlank() }
+                    ?: "Track ${list.size + 1}"
+                val chLabel = when (fmt.channelCount) {
+                    1 -> "Mono"
+                    2 -> "Stereo"
+                    6 -> "5.1"
+                    8 -> "7.1"
+                    else -> ""
+                }
+                val codec = shortAudioCodec(fmt.sampleMimeType)
+                val label = listOfNotNull(
+                    fmt.label?.takeIf { it.isNotBlank() } ?: lang,
+                    chLabel.takeIf { it.isNotBlank() },
+                    codec.takeIf { it.isNotBlank() }
+                ).joinToString(" • ")
+                list.add(AudioTrackOption(label, grp.isTrackSelected(tIdx), gIdx, tIdx))
+            }
+        }
+    }
+    return list
+}
 
 /**
  * Full-featured 10-foot Android TV player modeled after the user's 7 reference screenshots:
@@ -169,7 +217,8 @@ fun TvPlayerScreen(
     var statsFocusGame by remember { mutableStateOf<Game?>(null) }
     var resizeMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var seekToast by remember { mutableStateOf<String?>(null) }
-    var interactionTick by remember { mutableLongStateOf(0L) }
+    // Conflated interaction signal resets the 7s OSD timer with ZERO root recompositions on D-pad presses.
+    val interactionEvents = remember { Channel<Unit>(Channel.CONFLATED) }
     var wasOsdVisible by remember { mutableStateOf(false) }
     var wasDrawerOpen by remember { mutableStateOf(TvPlayerDrawer.NONE) }
     var seekBarFocused by remember { mutableStateOf(false) }
@@ -178,13 +227,21 @@ fun TvPlayerScreen(
     var consecutiveSeekCount by remember { mutableLongStateOf(0L) }
     var lastSeekKeyMs by remember { mutableLongStateOf(0L) }
 
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
-    var bufferedMs by remember { mutableLongStateOf(0L) }
-    var videoFormat by remember { mutableStateOf<Format?>(null) }
-    var audioFormat by remember { mutableStateOf<Format?>(null) }
+    val timeline = remember { PlayerTimelineState() }
     var audioOptions by remember { mutableStateOf<List<AudioTrackOption>>(emptyList()) }
     var replayUrlOffsetSec by remember { mutableLongStateOf(0L) }
+
+    // Update audio tracks strictly on ExoPlayer track-change events instead of 1s polling.
+    DisposableEffect(player) {
+        audioOptions = extractAudioOptions(player.currentTracks)
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                audioOptions = extractAudioOptions(tracks)
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
 
     // Track previous channel for → Last Channel instant swap
     LaunchedEffect(state.currentChannel?.id) {
@@ -235,66 +292,51 @@ fun TvPlayerScreen(
     }
 
     // Auto-hide OSD only after 7s of NO D-pad input (never hides/jumps while scrolling options, scrubbing, or browsing live games!)
-    LaunchedEffect(showOsd, showFilmstrip, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame, interactionTick, seekBarFocused) {
+    LaunchedEffect(showOsd, showFilmstrip, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame, seekBarFocused) {
         if (showOsd && !showFilmstrip && activeDrawer == TvPlayerDrawer.NONE && actionMenuGame == null && !seekBarFocused && state.isPlaying && state.errorMessage == null) {
-            delay(7_000L)
-            showOsd = false
+            interactionEvents.tryReceive()
+            while (true) {
+                val interacted = withTimeoutOrNull(7_000L) { interactionEvents.receive() }
+                if (interacted == null) {
+                    showOsd = false
+                    break
+                }
+            }
         }
     }
 
-    // Poll ExoPlayer ONLY when OSD / Filmstrip / Video Stats / Audio drawer are visible (zero recompositions during fullscreen video!)
+    // Poll ExoPlayer ONLY when OSD / Filmstrip / Video Stats are visible (zero recompositions during fullscreen video!)
     LaunchedEffect(showOsd, showFilmstrip, activeDrawer, state.currentChannel?.id) {
-        val needsPolling = showOsd || showFilmstrip || activeDrawer == TvPlayerDrawer.VIDEO_STATS || activeDrawer == TvPlayerDrawer.AUDIO
+        val needsPolling = showOsd || showFilmstrip || activeDrawer == TvPlayerDrawer.VIDEO_STATS
         if (!needsPolling) return@LaunchedEffect
         while (true) {
-            positionMs = player.currentPosition.coerceAtLeast(0L)
-            durationMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
-            bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
-            videoFormat = player.videoFormat
-            audioFormat = player.audioFormat
-            if (activeDrawer == TvPlayerDrawer.AUDIO) {
-                val list = mutableListOf<AudioTrackOption>()
-                val groups = player.currentTracks.groups
-                groups.forEachIndexed { gIdx, grp ->
-                    if (grp.type == C.TRACK_TYPE_AUDIO) {
-                        for (tIdx in 0 until grp.length) {
-                            val fmt = grp.getTrackFormat(tIdx)
-                            val lang = fmt.language?.let { Locale(it).displayLanguage }?.takeIf { it.isNotBlank() } ?: "Track ${list.size + 1}"
-                            val chLabel = when (fmt.channelCount) {
-                                1 -> "Mono"
-                                2 -> "Stereo"
-                                6 -> "5.1"
-                                8 -> "7.1"
-                                else -> ""
-                            }
-                            val codec = shortAudioCodec(fmt.sampleMimeType)
-                            val label = listOfNotNull(
-                                fmt.label?.takeIf { it.isNotBlank() } ?: lang,
-                                chLabel.takeIf { it.isNotBlank() },
-                                codec.takeIf { it.isNotBlank() }
-                            ).joinToString(" • ")
-                            list.add(AudioTrackOption(label, grp.isTrackSelected(tIdx), gIdx, tIdx))
-                        }
-                    }
-                }
-                audioOptions = list
-            }
+            timeline.positionMs = player.currentPosition.coerceAtLeast(0L)
+            timeline.durationMs = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+            timeline.bufferedMs = player.bufferedPosition.coerceAtLeast(0L)
+            timeline.videoFormat = player.videoFormat
+            timeline.audioFormat = player.audioFormat
             delay(1_000L)
         }
     }
 
-    // Smart accelerated Replay Seek: updates preview immediately; commits ONE debounced seek
-    // so rapid D-pad presses scrub super fast without restarting or thrashing the stream!
+    val unsupportedSeekMessage: () -> String = {
+        if (state.isReplay) "Seeking unavailable for this replay source"
+        else "This live stream does not support seeking"
+    }
+
+    // Smart accelerated Replay Seek: checks capability upfront, previews immediately, and commits ONE debounced seek
+    // so rapid D-pad presses scrub smoothly without restarting or thrashing the stream!
     val commitSeekTarget: (Long) -> Unit = { targetMs ->
         val safeTarget = targetMs.coerceAtLeast(0L)
-        val clamped = if (durationMs > 0L) safeTarget.coerceAtMost(durationMs) else safeTarget
-        val seekable = player.isCurrentMediaItemSeekable && durationMs > 0L
+        val liveDur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: timeline.durationMs
+        val clamped = if (liveDur > 0L) safeTarget.coerceAtMost(liveDur) else safeTarget
+        val seekable = player.isCurrentMediaItemSeekable && liveDur > 0L
         if (seekable) {
             playbackManager.seekTo(clamped)
-            positionMs = clamped
+            timeline.positionMs = clamped
             seekToast = "Jumped to ${formatTimeMs(clamped)}"
         } else {
-            val deltaSec = (clamped - positionMs) / 1000L
+            val deltaSec = (clamped - timeline.positionMs) / 1000L
             val shiftedUrl = if (deltaSec != 0L) shiftXtreamTimeshiftUrl(state.activeUrl, deltaSec) else null
             if (shiftedUrl != null && state.currentChannel != null) {
                 replayUrlOffsetSec = (replayUrlOffsetSec + deltaSec).coerceAtLeast(0L)
@@ -307,13 +349,7 @@ fun TvPlayerScreen(
                     bannerMessage = "Jumped ${if (deltaSec > 0) "+" else ""}${deltaSec}s"
                 )
             } else {
-                // No seekable timeline and no supported catch-up URL: don't silently
-                // issue a seek that the stream cannot honor.
-                seekToast = if (state.isReplay) {
-                    "Seeking unavailable for this replay source"
-                } else {
-                    "This live stream does not support seeking"
-                }
+                seekToast = unsupportedSeekMessage()
             }
         }
         pendingSeekMs = -1L
@@ -322,48 +358,54 @@ fun TvPlayerScreen(
     }
 
     val performFastScrub: (Int) -> Unit = { direction ->
-        val now = System.currentTimeMillis()
-        consecutiveSeekCount = if (now - lastSeekKeyMs < 450L) consecutiveSeekCount + 1L else 1L
-        lastSeekKeyMs = now
-        val stepMs = when {
-            consecutiveSeekCount >= 8L -> 60_000L
-            consecutiveSeekCount >= 4L -> 30_000L
-            else -> 15_000L
+        val liveDur = player.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: timeline.durationMs
+        val canDirectSeek = player.isCurrentMediaItemSeekable && liveDur > 0L
+        val canTimeshiftSeek = shiftXtreamTimeshiftUrl(state.activeUrl, direction * 15L) != null
+        if (!canDirectSeek && !canTimeshiftSeek) {
+            seekToast = unsupportedSeekMessage()
+            showOsd = true
+            interactionEvents.trySend(Unit)
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            consecutiveSeekCount = if (now - lastSeekKeyMs < 450L) consecutiveSeekCount + 1L else 1L
+            lastSeekKeyMs = now
+            val stepMs = when {
+                consecutiveSeekCount >= 8L -> 60_000L
+                consecutiveSeekCount >= 4L -> 30_000L
+                else -> 15_000L
+            }
+            val base = if (pendingSeekMs >= 0L) pendingSeekMs else timeline.positionMs
+            val next = (base + direction * stepMs).coerceAtLeast(0L)
+            pendingSeekMs = if (liveDur > 0L) next.coerceAtMost(liveDur) else next
+            val sign = if (direction > 0) "+" else "-"
+            pendingSeekLabel = "$sign${stepMs / 1000}s"
+            showOsd = true
+            interactionEvents.trySend(Unit)
         }
-        val base = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
-        val next = (base + direction * stepMs).coerceAtLeast(0L)
-        pendingSeekMs = if (durationMs > 0L) next.coerceAtMost(durationMs) else next
-        val sign = if (direction > 0) "+" else "-"
-        pendingSeekLabel = "$sign${stepMs / 1000}s"
-        showOsd = true
-        interactionTick++
     }
 
-    // Auto-commit fast scrub 650ms after the user stops holding/tapping Left or Right
+    // Auto-commit fast scrub 400ms after the user stops holding/tapping Left or Right
     LaunchedEffect(pendingSeekMs) {
         if (pendingSeekMs >= 0L) {
-            delay(650L)
+            delay(400L)
             commitSeekTarget(pendingSeekMs)
         }
     }
 
     val performReplaySeek: (Long) -> Unit = { deltaMs ->
-        val base = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+        val base = if (pendingSeekMs >= 0L) pendingSeekMs else timeline.positionMs
         commitSeekTarget(base + deltaMs)
         showOsd = true
-        interactionTick++
+        interactionEvents.trySend(Unit)
     }
 
     val matchedGameForStats = remember(statsFocusGame, liveGames, state.queueLabel) {
-        statsFocusGame ?: liveGames.firstOrNull { g ->
-            state.queueLabel.contains(g.awayTeam.abbreviation, true) ||
-                state.queueLabel.contains(g.homeTeam.abbreviation, true) ||
-                state.queueLabel.contains(g.awayTeam.shortDisplayName, true)
-        }
+        statsFocusGame ?: findMatchingGameForLabel(state.queueLabel, liveGames)
     }
 
-    val liveOnlyCarousel = remember(liveGames) {
-        liveGames.filter { it.isLive }.ifEmpty { liveGames.take(10) }
+    val liveOnlyCarousel = remember(liveGames, favoriteTeamKeys) {
+        val base = liveGames.filter { it.isLive }.ifEmpty { liveGames.take(10) }
+        base.sortedByDescending { it.hasFavoriteTeam(favoriteTeamKeys) }
     }
 
     BackHandler {
@@ -388,36 +430,7 @@ fun TvPlayerScreen(
         }
     }
 
-    val formatTag = if (state.activeUrl.lowercase().contains(".m3u8")) "HLS" else "TS"
-    val resBadge = videoFormat?.height?.takeIf { it > 0 }?.let { "${it}p" }
-    val vCodecBadge = shortVideoCodec(videoFormat?.sampleMimeType)
-    val aCodecBadge = buildString {
-        val c = shortAudioCodec(audioFormat?.sampleMimeType)
-        if (c.isNotBlank()) append(c)
-        val ch = when (audioFormat?.channelCount) {
-            2 -> "Stereo"
-            6 -> "5.1"
-            else -> ""
-        }
-        if (ch.isNotBlank()) {
-            if (isNotEmpty()) append(" ")
-            append(ch)
-        }
-    }
-
-    // Channel badge text (e.g. "SP 60" or playlist initials)
-    val channelBadge = remember(state.currentChannel?.name) {
-        val words = state.currentChannel?.name.orEmpty()
-            .replace(Regex("[^A-Za-z0-9 ]"), " ")
-            .trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-        when {
-            words.size >= 2 -> "${words[0].take(2).uppercase()} ${words[1].take(2).uppercase()}"
-            words.isNotEmpty() -> words[0].take(4).uppercase()
-            else -> "TV"
-        }
-    }
+    val formatTag = if (resolveStreamMimeType(state.activeUrl) == MimeTypes.APPLICATION_M3U8) "HLS" else "TS"
 
     Box(
         modifier = Modifier
@@ -427,7 +440,7 @@ fun TvPlayerScreen(
             .focusable()
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                interactionTick++
+                interactionEvents.trySend(Unit)
                 val code = ev.key.nativeKeyCode
 
                 // Up opens Live Scores immediately instead of delaying 320ms to
@@ -550,7 +563,10 @@ fun TvPlayerScreen(
             },
             update = { view ->
                 if (view.player !== player) view.player = player
-                view.resizeMode = resizeMode
+                if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+            },
+            onRelease = { view ->
+                view.player = null
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -619,39 +635,8 @@ fun TvPlayerScreen(
             }
         }
 
-        // Floating glass-dock OSD with 2-tier controls, team-tinted accent, buffered seek bar & keycap hints
-        val fpsLabel = videoFormat?.frameRate?.takeIf { it > 0f }?.let { "${it.toInt()}fps" }
-        val qualityTier = when {
-            (videoFormat?.height ?: 0) >= 2000 -> "4K"
-            (videoFormat?.height ?: 0) >= 1000 -> "FHD"
-            (videoFormat?.height ?: 0) >= 700 -> "HD"
-            (videoFormat?.height ?: 0) > 0 -> "SD"
-            else -> null
-        }
-        val metaLine = remember(state.currentChannel, formatTag, resBadge, fpsLabel, vCodecBadge, aCodecBadge) {
-            listOfNotNull(
-                state.currentChannel?.name,
-                state.currentChannel?.playlistName?.takeIf { it.isNotBlank() },
-                resBadge,
-                fpsLabel,
-                vCodecBadge.takeIf { it.isNotBlank() },
-                aCodecBadge.takeIf { it.isNotBlank() },
-                formatTag
-            ).joinToString(" • ")
-        }
-        val teamAccentColor = remember(matchedGameForStats) {
-            parseTeamHex(matchedGameForStats?.homeTeam?.colorHex)
-                ?: parseTeamHex(matchedGameForStats?.awayTeam?.colorHex)
-                ?: Color.White
-        }
-
-        // Slide-up Live games carousel lives natively inside the ScoreBox bottom overlay below!
-
-        // EXACT ScoreBoxTV Bottom Player Overlay + Slide-Up "Live games · N" Carousel (per user's videos & request!)
+        // EXACT ScoreBoxTV Bottom Player Overlay + Slide-Up "Live games · N" Carousel
         val activeGame = matchedGameForStats
-        val nowClockText = remember(interactionTick) {
-            Instant.now().atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a"))
-        }
 
         AnimatedVisibility(
             visible = (showOsd || showFilmstrip) && activeDrawer == TvPlayerDrawer.NONE,
@@ -661,14 +646,6 @@ fun TvPlayerScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
-            val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
-            val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-            else if (state.isReplay) 0.35f else 1f
-            val cyanSpec = listOfNotNull(
-                resBadge ?: tvChannelQualityTag(state.currentChannel?.name.orEmpty()),
-                fpsLabel?.uppercase() ?: "60 FPS"
-            ).joinToString(" · ")
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -742,9 +719,7 @@ fun TvPlayerScreen(
                             fontWeight = FontWeight.Bold,
                             color = if (state.isReplay) Color.White.copy(alpha = 0.72f) else TvTokens.Live
                         )
-                        Text(
-                            text = nowClockText,
-                            style = TabularTextStyles.clock,
+                        TvClockText(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -820,107 +795,21 @@ fun TvPlayerScreen(
                     }
                 }
 
-                // Row 3: Full-width seek/progress bar with dedicated tooltip space above (zero overlap!) and high-contrast focus halo
-                val seekBarInteraction = remember { MutableInteractionSource() }
-                val scrubHighlighted = seekBarFocused || pendingSeekMs >= 0L
-                val bufferedProgress = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .focusRequester(seekBarFocus)
-                        .focusProperties {
-                            if (showFilmstrip && liveOnlyCarousel.isNotEmpty()) {
-                                down = filmstripFirstFocus
-                            }
-                        }
-                        .onFocusChanged { seekBarFocused = it.isFocused }
-                        .clickable(interactionSource = seekBarInteraction, indication = null) {
-                            if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
-                            else if (state.isReplay) playbackManager.togglePlayPause()
-                        }
-                ) {
-                    val trackPadH = 10.dp
-                    val trackWidth = (maxWidth - trackPadH * 2).coerceAtLeast(1.dp)
-                    val trackHeight = if (scrubHighlighted) 7.dp else 3.5.dp
-                    val thumbHaloSize = 26.dp
-                    val thumbSize = if (scrubHighlighted) 18.dp else 9.dp
-                    val thumbCenterX = trackWidth * progress
-                    val thumbLeftX = (thumbCenterX - thumbSize / 2).coerceIn(0.dp, (trackWidth - thumbSize).coerceAtLeast(0.dp))
-                    val haloLeftX = (thumbCenterX - thumbHaloSize / 2).coerceIn(0.dp, (trackWidth - thumbHaloSize).coerceAtLeast(0.dp))
-
-                    // Dedicated top lane for the tooltip pill so it NEVER overlaps the buttons above
-                    if (scrubHighlighted) {
-                        val estBubbleW = 166.dp
-                        val bubbleOffsetX = (thumbCenterX - estBubbleW / 2 + trackPadH)
-                            .coerceIn(0.dp, (maxWidth - estBubbleW).coerceAtLeast(0.dp))
-                        val tipText = when {
-                            pendingSeekMs >= 0L && state.isReplay -> "Catch-up ${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
-                            pendingSeekMs >= 0L -> "${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
-                            state.isReplay -> "Catch-up ${formatTimeMs(displayPosMs)} • ◄►"
-                            else -> "● Live Edge • ◄►"
-                        }
-                        Text(
-                            text = tipText,
-                            style = TabularTextStyles.clock,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TvTokens.OnPrimaryContainer,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .offset(x = bubbleOffsetX, y = 0.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(TvTokens.PrimaryContainer)
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
+                // Row 3: Full-width seek/progress bar isolated so 1s timeline polling only recomposes this leaf!
+                TvPlayerScrubberRow(
+                    timeline = timeline,
+                    isReplay = state.isReplay,
+                    pendingSeekMs = pendingSeekMs,
+                    pendingSeekLabel = pendingSeekLabel,
+                    seekBarFocused = seekBarFocused,
+                    seekBarFocus = seekBarFocus,
+                    downFocusTarget = if (showFilmstrip && liveOnlyCarousel.isNotEmpty()) filmstripFirstFocus else null,
+                    onFocusChanged = { seekBarFocused = it },
+                    onClick = {
+                        if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
+                        else if (state.isReplay) playbackManager.togglePlayPause()
                     }
-
-                    // Bottom lane: high-contrast focused capsule + track + buffered bar + glowing ringed thumb
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(if (scrubHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                            .border(
-                                width = if (scrubHighlighted) 1.5.dp else 0.dp,
-                                color = if (scrubHighlighted) Color.White.copy(alpha = 0.90f) else Color.Transparent,
-                                shape = RoundedCornerShape(13.dp)
-                            )
-                            .padding(horizontal = trackPadH),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.24f)))
-                        if (bufferedProgress > progress) {
-                            Box(Modifier.fillMaxWidth(bufferedProgress).height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.34f)))
-                        }
-                        Box(Modifier.fillMaxWidth(progress).height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color(0xFFEF4444)))
-                        if (scrubHighlighted) {
-                            Box(
-                                Modifier
-                                    .offset(x = haloLeftX)
-                                    .size(thumbHaloSize)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.28f))
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .offset(x = thumbLeftX)
-                                .size(thumbSize)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(
-                                    width = if (scrubHighlighted) 3.dp else 0.dp,
-                                    color = if (scrubHighlighted) Color(0xFFEF4444) else Color.Transparent,
-                                    shape = CircleShape
-                                )
-                        )
-                    }
-                }
+                )
 
                 // Row 4: Timestamps + Metadata (left) | Cyan "1080P · 60 FPS" (right)
                 Row(
@@ -945,21 +834,16 @@ fun TvPlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (state.isReplay || durationMs > 0L) {
-                            Text(
-                                text = "${formatTimeMs(displayPosMs + replayUrlOffsetSec * 1000L)}  /  ${if (durationMs > 0L) formatTimeMs(durationMs) else "--:--"}",
-                                style = TabularTextStyles.clock,
-                                fontSize = 11.sp,
-                                color = Color.White.copy(alpha = 0.65f)
-                            )
-                        }
+                        TvPlayerTimestampText(
+                            timeline = timeline,
+                            isReplay = state.isReplay,
+                            pendingSeekMs = pendingSeekMs,
+                            replayUrlOffsetSec = replayUrlOffsetSec
+                        )
                     }
-                    Text(
-                        text = cyanSpec,
-                        fontFamily = TvTokens.MonoFamily,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF38BDF8)
+                    TvPlayerSpecTag(
+                        timeline = timeline,
+                        channelName = state.currentChannel?.name.orEmpty()
                     )
                 }
 
@@ -1047,8 +931,9 @@ fun TvPlayerScreen(
                             ) { activeDrawer = TvPlayerDrawer.NONE }
                             Text(drawerTitle, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface)
                         }
+                        val liveCount = remember(liveGames) { liveGames.count { it.isLive } }
                         TvStatusScrimPill(
-                            text = "${liveGames.count { it.isLive }} live now",
+                            text = "$liveCount live now",
                             dotColor = TvTokens.Live,
                             alpha = 1f
                         )
@@ -1065,14 +950,18 @@ fun TvPlayerScreen(
                         TvStitchFilterPill("Stats", activeDrawer == TvPlayerDrawer.GAME_STATS) { activeDrawer = TvPlayerDrawer.GAME_STATS }
                     }
 
-                    val drawerFavGames = remember(liveGames, favoriteTeamKeys) {
-                        liveGames.filter { it.hasFavoriteTeam(favoriteTeamKeys) }
+                    val drawerFavGames = remember(activeDrawer, liveGames, favoriteTeamKeys) {
+                        if (activeDrawer == TvPlayerDrawer.LIVE_SCORES) {
+                            liveGames.filter { it.hasFavoriteTeam(favoriteTeamKeys) }
+                        } else emptyList()
                     }
-                    val drawerGroupedLive = remember(liveGames, favoriteTeamKeys) {
-                        liveGames
-                            .filterNot { it.hasFavoriteTeam(favoriteTeamKeys) }
-                            .filter { it.isLive || it.isUpcoming }
-                            .groupBy { it.league }
+                    val drawerGroupedLive = remember(activeDrawer, liveGames, favoriteTeamKeys) {
+                        if (activeDrawer == TvPlayerDrawer.LIVE_SCORES) {
+                            liveGames
+                                .filterNot { it.hasFavoriteTeam(favoriteTeamKeys) }
+                                .filter { it.isLive || it.isUpcoming }
+                                .groupBy { it.league }
+                        } else emptyMap()
                     }
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -1133,7 +1022,7 @@ fun TvPlayerScreen(
                                     TvDrawerGameCard(
                                         game = g,
                                         isFavorite = true,
-                                        isWatching = state.queueLabel.contains(g.awayTeam.abbreviation, true) && state.queueLabel.contains(g.homeTeam.abbreviation, true),
+                                        isWatching = labelMatchesGameBothTeams(state.queueLabel, g),
                                         onClick = { actionMenuGame = g }
                                     )
                                 }
@@ -1157,7 +1046,7 @@ fun TvPlayerScreen(
                                     TvDrawerGameCard(
                                         game = g,
                                         isFavorite = false,
-                                        isWatching = state.queueLabel.contains(g.awayTeam.abbreviation, true) && state.queueLabel.contains(g.homeTeam.abbreviation, true),
+                                        isWatching = labelMatchesGameBothTeams(state.queueLabel, g),
                                         onClick = { actionMenuGame = g }
                                     )
                                 }
@@ -1237,20 +1126,19 @@ fun TvPlayerScreen(
                         }
 
                         TvPlayerDrawer.VIDEO_STATS -> {
-                            item { TvInfoRow("Channel", state.currentChannel?.name ?: "—") }
-                            item { TvInfoRow("Playlist", state.currentChannel?.playlistName?.ifBlank { "Default" } ?: "—") }
-                            item { TvInfoRow("Format", formatTag) }
-                            item { TvInfoRow("Resolution", resBadge ?: "Auto") }
-                            item { TvInfoRow("Video Codec", vCodecBadge.ifBlank { "—" }) }
-                            item { TvInfoRow("Frame Rate", videoFormat?.frameRate?.takeIf { it > 0f }?.let { "${"%.1f".format(it)} fps" } ?: "—") }
-                            item { TvInfoRow("Audio", aCodecBadge.ifBlank { "—" }) }
-                            item { TvInfoRow("Bitrate", videoFormat?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "—") }
-                            item { TvInfoRow("Stream startup", state.streamStartupMs?.let { "${it} ms" } ?: "Measuring…") }
-                            item { TvInfoRow("Recovery attempts", state.failoverAttempts.toString()) }
-                            item { TvInfoRow("Rebuffer events", state.bufferingEvents.toString()) }
-                            item { TvInfoRow("Playback errors", state.playbackErrors.toString()) }
-                            item { TvInfoRow("Buffered", "${(bufferedMs - positionMs).coerceAtLeast(0L) / 1000L}s") }
-                            item { TvInfoRow("Seekable", if (player.isCurrentMediaItemSeekable) "Yes" else "Timeshift URL") }
+                            item {
+                                TvPlayerVideoStatsRows(
+                                    timeline = timeline,
+                                    channelName = state.currentChannel?.name ?: "—",
+                                    playlistName = state.currentChannel?.playlistName?.ifBlank { "Default" } ?: "—",
+                                    formatTag = formatTag,
+                                    streamStartupMs = state.streamStartupMs,
+                                    failoverAttempts = state.failoverAttempts,
+                                    bufferingEvents = state.bufferingEvents,
+                                    playbackErrors = state.playbackErrors,
+                                    isSeekable = player.isCurrentMediaItemSeekable
+                                )
+                            }
                         }
 
                         TvPlayerDrawer.WEB_REMOTE -> {
@@ -1716,6 +1604,250 @@ private fun formatTimeMs(ms: Long): String {
     val m = (totalSec % 3600L) / 60L
     val s = totalSec % 60L
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+@Composable
+private fun TvPlayerScrubberRow(
+    timeline: PlayerTimelineState,
+    isReplay: Boolean,
+    pendingSeekMs: Long,
+    pendingSeekLabel: String,
+    seekBarFocused: Boolean,
+    seekBarFocus: FocusRequester,
+    downFocusTarget: FocusRequester?,
+    onFocusChanged: (Boolean) -> Unit,
+    onClick: () -> Unit
+) {
+    val seekBarInteraction = remember { MutableInteractionSource() }
+    val scrubHighlighted = seekBarFocused || pendingSeekMs >= 0L
+    val durationMs = timeline.durationMs
+    val positionMs = timeline.positionMs
+    val bufferedMs = timeline.bufferedMs
+    val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else positionMs
+    val progress = if (durationMs > 0L) (displayPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    else if (isReplay) 0.35f else 1f
+    val bufferedProgress = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .focusRequester(seekBarFocus)
+            .focusProperties {
+                if (downFocusTarget != null) {
+                    down = downFocusTarget
+                }
+            }
+            .onFocusChanged { onFocusChanged(it.isFocused) }
+            .clickable(interactionSource = seekBarInteraction, indication = null, onClick = onClick)
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val trackPadH = 10.dp
+        val trackWidthPx = with(density) { (maxWidth - trackPadH * 2).coerceAtLeast(1.dp).toPx() }
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val trackPadPx = with(density) { trackPadH.toPx() }
+        val trackHeight = if (scrubHighlighted) 7.dp else 3.5.dp
+        val thumbHaloSize = 26.dp
+        val thumbSize = if (scrubHighlighted) 18.dp else 9.dp
+        val thumbCenterPx = trackWidthPx * progress
+        val thumbSizePx = with(density) { thumbSize.toPx() }
+        val haloSizePx = with(density) { thumbHaloSize.toPx() }
+        val thumbLeftPx = (thumbCenterPx - thumbSizePx / 2f).coerceIn(0f, (trackWidthPx - thumbSizePx).coerceAtLeast(0f)).roundToInt()
+        val haloLeftPx = (thumbCenterPx - haloSizePx / 2f).coerceIn(0f, (trackWidthPx - haloSizePx).coerceAtLeast(0f)).roundToInt()
+
+        if (scrubHighlighted) {
+            val estBubbleWPx = with(density) { 166.dp.toPx() }
+            val bubbleOffsetPx = (thumbCenterPx - estBubbleWPx / 2f + trackPadPx)
+                .coerceIn(0f, (maxWidthPx - estBubbleWPx).coerceAtLeast(0f))
+                .roundToInt()
+            val tipText = when {
+                pendingSeekMs >= 0L && isReplay -> "Catch-up ${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
+                pendingSeekMs >= 0L -> "${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
+                isReplay -> "Catch-up ${formatTimeMs(displayPosMs)} • ◄►"
+                else -> "● Live Edge • ◄►"
+            }
+            Text(
+                text = tipText,
+                style = TabularTextStyles.clock,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = TvTokens.OnPrimaryContainer,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset { IntOffset(x = bubbleOffsetPx, y = 0) }
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(TvTokens.PrimaryContainer)
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(26.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (scrubHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                .border(
+                    width = if (scrubHighlighted) 1.5.dp else 0.dp,
+                    color = if (scrubHighlighted) Color.White.copy(alpha = 0.90f) else Color.Transparent,
+                    shape = RoundedCornerShape(13.dp)
+                )
+                .padding(horizontal = trackPadH),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.24f)))
+            if (bufferedProgress > progress) {
+                Box(Modifier.fillMaxWidth(bufferedProgress).height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.34f)))
+            }
+            Box(Modifier.fillMaxWidth(progress).height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color(0xFFEF4444)))
+            if (scrubHighlighted) {
+                Box(
+                    Modifier
+                        .offset { IntOffset(x = haloLeftPx, y = 0) }
+                        .size(thumbHaloSize)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f))
+                )
+            }
+            Box(
+                Modifier
+                    .offset { IntOffset(x = thumbLeftPx, y = 0) }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(
+                        width = if (scrubHighlighted) 3.dp else 0.dp,
+                        color = if (scrubHighlighted) Color(0xFFEF4444) else Color.Transparent,
+                        shape = CircleShape
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvPlayerTimestampText(
+    timeline: PlayerTimelineState,
+    isReplay: Boolean,
+    pendingSeekMs: Long,
+    replayUrlOffsetSec: Long
+) {
+    val durationMs = timeline.durationMs
+    if (isReplay || durationMs > 0L) {
+        val displayPosMs = if (pendingSeekMs >= 0L) pendingSeekMs else timeline.positionMs
+        Text(
+            text = "${formatTimeMs(displayPosMs + replayUrlOffsetSec * 1000L)}  /  ${if (durationMs > 0L) formatTimeMs(durationMs) else "--:--"}",
+            style = TabularTextStyles.clock,
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.65f)
+        )
+    }
+}
+
+@Composable
+private fun TvPlayerSpecTag(
+    timeline: PlayerTimelineState,
+    channelName: String
+) {
+    val vf = timeline.videoFormat
+    val resBadge = vf?.height?.takeIf { it > 0 }?.let { "${it}p" }
+    val fpsLabel = vf?.frameRate?.takeIf { it > 0f }?.let { "${it.toInt()} FPS" }
+    val cyanSpec = listOfNotNull(
+        resBadge ?: tvChannelQualityTag(channelName),
+        fpsLabel ?: "60 FPS"
+    ).joinToString(" · ")
+    Text(
+        text = cyanSpec,
+        fontFamily = TvTokens.MonoFamily,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFF38BDF8)
+    )
+}
+
+@Composable
+private fun TvPlayerVideoStatsRows(
+    timeline: PlayerTimelineState,
+    channelName: String,
+    playlistName: String,
+    formatTag: String,
+    streamStartupMs: Long?,
+    failoverAttempts: Int,
+    bufferingEvents: Int,
+    playbackErrors: Int,
+    isSeekable: Boolean
+) {
+    val vf = timeline.videoFormat
+    val af = timeline.audioFormat
+    val resBadge = vf?.height?.takeIf { it > 0 }?.let { "${it}p" }
+    val vCodecBadge = shortVideoCodec(vf?.sampleMimeType)
+    val aCodecBadge = buildString {
+        val c = shortAudioCodec(af?.sampleMimeType)
+        if (c.isNotBlank()) append(c)
+        val ch = when (af?.channelCount) {
+            2 -> "Stereo"
+            6 -> "5.1"
+            else -> ""
+        }
+        if (ch.isNotBlank()) {
+            if (isNotEmpty()) append(" ")
+            append(ch)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvInfoRow("Channel", channelName)
+        TvInfoRow("Playlist", playlistName)
+        TvInfoRow("Format", formatTag)
+        TvInfoRow("Resolution", resBadge ?: "Auto")
+        TvInfoRow("Video Codec", vCodecBadge.ifBlank { "—" })
+        TvInfoRow("Frame Rate", vf?.frameRate?.takeIf { it > 0f }?.let { "${"%.1f".format(it)} fps" } ?: "—")
+        TvInfoRow("Audio", aCodecBadge.ifBlank { "—" })
+        TvInfoRow("Bitrate", vf?.bitrate?.takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "—")
+        TvInfoRow("Stream startup", streamStartupMs?.let { "${it} ms" } ?: "Measuring…")
+        TvInfoRow("Recovery attempts", failoverAttempts.toString())
+        TvInfoRow("Rebuffer events", bufferingEvents.toString())
+        TvInfoRow("Playback errors", playbackErrors.toString())
+        TvInfoRow("Buffered", "${(timeline.bufferedMs - timeline.positionMs).coerceAtLeast(0L) / 1000L}s")
+        TvInfoRow("Seekable", if (isSeekable) "Yes" else "Timeshift URL")
+    }
+}
+
+private fun containsWholeToken(haystack: String, token: String): Boolean {
+    val clean = token.trim()
+    if (clean.isEmpty() || haystack.isEmpty()) return false
+    var fromIdx = 0
+    while (fromIdx <= haystack.length - clean.length) {
+        val idx = haystack.indexOf(clean, startIndex = fromIdx, ignoreCase = true)
+        if (idx < 0) return false
+        val beforeOk = idx == 0 || !haystack[idx - 1].isLetterOrDigit()
+        val endIdx = idx + clean.length
+        val afterOk = endIdx >= haystack.length || !haystack[endIdx].isLetterOrDigit()
+        if (beforeOk && afterOk) return true
+        fromIdx = idx + 1
+    }
+    return false
+}
+
+internal fun labelMatchesGameBothTeams(label: String, game: Game): Boolean {
+    val awayHit = containsWholeToken(label, game.awayTeam.abbreviation) ||
+        containsWholeToken(label, game.awayTeam.shortDisplayName)
+    val homeHit = containsWholeToken(label, game.homeTeam.abbreviation) ||
+        containsWholeToken(label, game.homeTeam.shortDisplayName)
+    return awayHit && homeHit
+}
+
+internal fun findMatchingGameForLabel(label: String, games: List<Game>): Game? {
+    if (label.isBlank() || games.isEmpty()) return null
+    // Prefer exact two-team matches first so short abbreviations like "LA"/"NO"/"KC" never collide.
+    games.firstOrNull { labelMatchesGameBothTeams(label, it) }?.let { return it }
+    // Fallback: match a full shortDisplayName (>= 4 chars) on either away or home team.
+    return games.firstOrNull { g ->
+        (g.awayTeam.shortDisplayName.length >= 4 && containsWholeToken(label, g.awayTeam.shortDisplayName)) ||
+            (g.homeTeam.shortDisplayName.length >= 4 && containsWholeToken(label, g.homeTeam.shortDisplayName))
+    }
 }
 
 private fun shortVideoCodec(mime: String?): String = when (mime?.lowercase()) {
