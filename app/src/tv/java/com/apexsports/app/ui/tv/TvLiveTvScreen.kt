@@ -1,5 +1,6 @@
 package com.apexsports.app.ui.tv
 
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,9 +97,7 @@ fun TvLiveTvScreen(
     var useYourNetworks by remember { mutableStateOf(false) }
     var focusedChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var schedulePrograms by remember { mutableStateOf<List<EpgProgram>>(emptyList()) }
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_CH_CLOCK_FMT))
-    }
+    val epgPreviewCache = remember { LruCache<String, List<EpgProgram>>(20) }
 
     val followedNetIds = remember { TvPrefs.getFollowedNetworks(context) }
 
@@ -121,10 +120,6 @@ fun TvLiveTvScreen(
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialFocusRequester.requestFocus() }
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_CH_CLOCK_FMT)
-        }
     }
 
     LaunchedEffect(state.selectedCategory, state.selectedPlaylistId, useYourNetworks) {
@@ -147,21 +142,26 @@ fun TvLiveTvScreen(
     }
 
     LaunchedEffect(previewChannel?.id, previewChannel?.tvgId, previewChannel?.playlistId) {
-        schedulePrograms = emptyList()
-        delay(175L) // One EPG lookup after focus settles, not for every row during scrolling.
         val tvg = previewChannel?.tvgId?.lowercase()?.takeIf { it.isNotBlank() }
         if (tvg == null || database == null) {
             schedulePrograms = emptyList()
-        } else {
-            schedulePrograms = withContext(Dispatchers.IO) {
-                val now = System.currentTimeMillis()
-                runCatching {
-                    database.getProgramsForTvgIds(setOf(tvg), now - 3600_000L, now + 5 * 3600_000L)
-                        .sortedBy { it.startEpochMillis }
-                        .take(3)
-                }.getOrDefault(emptyList())
-            }
+            return@LaunchedEffect
         }
+        epgPreviewCache.get(tvg)?.let { cached ->
+            schedulePrograms = cached
+            return@LaunchedEffect
+        }
+        delay(175L) // Keep prior preview visible while scrolling — zero blank flash!
+        val loaded = withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            runCatching {
+                database.getProgramsForTvgIds(setOf(tvg), now - 3600_000L, now + 5 * 3600_000L)
+                    .sortedBy { it.startEpochMillis }
+                    .take(3)
+            }.getOrDefault(emptyList())
+        }
+        epgPreviewCache.put(tvg, loaded)
+        schedulePrograms = loaded
     }
 
     val filteredCategories = remember(state.categoriesForActivePlaylist, catFilter) {
@@ -237,11 +237,13 @@ fun TvLiveTvScreen(
                         modifier = Modifier.fillMaxWidth().tvTextFieldDpadEscape()
                     )
 
+                    val catsListState = rememberLazyListState()
                     LazyColumn(
+                        state = catsListState,
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        item(key = "cat_your_nets") {
+                        item(key = "cat_your_nets", contentType = "cat_item") {
                             TvStitchCatItem(
                                 label = "Your networks",
                                 count = networkBadgeCount,
@@ -273,7 +275,11 @@ fun TvLiveTvScreen(
                                 viewModel.selectCategory(ChannelsUiState.CATEGORY_FAVORITES)
                             }
                         }
-                        itemsIndexed(filteredCategories, key = { _, c -> "sc_${c.id}_${c.name}" }) { _, cat ->
+                        itemsIndexed(
+                            items = filteredCategories,
+                            key = { _, c -> "sc_${c.id}_${c.name}" },
+                            contentType = { _, _ -> "cat_item" }
+                        ) { _, cat ->
                             TvStitchCatItem(
                                 label = cat.name,
                                 count = cat.channelCount,
@@ -331,7 +337,11 @@ fun TvLiveTvScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
-                            itemsIndexed(displayChannels, key = { _, ch -> "sl_${ch.playlistId}_${ch.id}" }) { idx, ch ->
+                            itemsIndexed(
+                                items = displayChannels,
+                                key = { _, ch -> "sl_${ch.playlistId}_${ch.id}" },
+                                contentType = { _, _ -> "channel_row" }
+                            ) { idx, ch ->
                                 val nowProg = ch.tvgId?.lowercase()?.let { state.currentProgramsByTvgId[it] }
                                 TvStitchChannelRow(
                                     channel = ch,
@@ -385,7 +395,7 @@ fun TvLiveTvScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Text(clockLabel, style = TabularTextStyles.clock, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
+                    TvClockText(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
                 }
 
                 // Rounded network callsign banner (`bg-dark-secondary-container`)

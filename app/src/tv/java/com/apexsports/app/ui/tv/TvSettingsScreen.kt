@@ -272,8 +272,10 @@ fun TvSettingsScreen(
         }
     }
 
-    // Off-UI-thread channel summary stats (prevents scanning 60k channels every recomposition!)
-    val channelStats by produceState(initialValue = 0 to 0, key1 = allChannels) {
+    // Off-UI-thread channel summary stats computed ONLY when ACCOUNT pane is active (avoids 60k-channel scan on every Settings visit!)
+    val isAccountSection = section == TvSettingsSection.ACCOUNT
+    val channelStats by produceState(initialValue = 0 to 0, key1 = isAccountSection, key2 = allChannels) {
+        if (!isAccountSection) return@produceState
         value = withContext(Dispatchers.Default) {
             val catchup = allChannels.count { it.supportsCatchup }
             val cats = allChannels.asSequence().map { it.groupTitle }.distinct().count()
@@ -384,9 +386,6 @@ fun TvSettingsScreen(
         return
     }
 
-    val subClockLabel = remember {
-        Instant.now().atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a"))
-    }
     Column(modifier = Modifier.fillMaxSize().background(TvTokens.Background).focusGroup()) {
         // Unified ScoreBoxTV Sub-page Header (replaces old TvTopBar + duplicate Back row!)
         Row(
@@ -429,7 +428,7 @@ fun TvSettingsScreen(
                     )
                 }
             }
-            TvStatusScrimPill(subClockLabel, alpha = 1f)
+            TvClockPill(alpha = 1f)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(TvTokens.OutlineVariant.copy(alpha = 0.5f)))
 

@@ -1,5 +1,6 @@
 package com.apexsports.app.ui.tv
 
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
@@ -83,19 +85,12 @@ fun TvNetworksScreen(
     var followedIds by remember { mutableStateOf(TvPrefs.getFollowedNetworks(context)) }
     var countryFilter by remember { mutableStateOf("All") }
     var editMode by remember { mutableStateOf(false) }
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_NET_CLOCK_FMT))
-    }
 
     val editDoneFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialFocusRequester.requestFocus() }
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_NET_CLOCK_FMT)
-        }
     }
     var seenEditToggle by remember { mutableStateOf(false) }
     LaunchedEffect(editMode) {
@@ -121,8 +116,11 @@ fun TvNetworksScreen(
         indexedChannels = allChannels to snapshot
     }
     val channelBuckets = if (indexedChannels?.first === allChannels) indexedChannels?.second.orEmpty() else emptyMap()
-    val allGroups = remember(channelBuckets, games, followedIds) {
-        TvNetworkCatalog.buildGroupsFromIndex(channelBuckets, games, followedIds)
+    var allGroups by remember { mutableStateOf<List<TvNetworkGroup>>(emptyList()) }
+    LaunchedEffect(channelBuckets, games, followedIds) {
+        allGroups = withContext(Dispatchers.Default) {
+            TvNetworkCatalog.buildGroupsFromIndex(channelBuckets, games, followedIds)
+        }
     }
     val followedGroups = remember(allGroups, followedIds, countryFilter) {
         allGroups.filter { grp ->
@@ -132,6 +130,9 @@ fun TvNetworksScreen(
     val onNowGroups = remember(followedGroups) {
         followedGroups.filter { it.liveGames.isNotEmpty() || it.channels.isNotEmpty() }.take(10)
     }
+    val onNowRows = remember(onNowGroups) { onNowGroups.take(5).chunked(5) }
+    val editRows = remember { TvNetworkCatalog.ALL.chunked(3) }
+    val countries = remember { TvNetworkCatalog.countries() }
     val laterGames = remember(followedGroups) {
         followedGroups.flatMap { grp -> grp.upcomingGames.map { grp.def to it } }
             .distinctBy { it.second.compositeKey }
@@ -146,20 +147,33 @@ fun TvNetworksScreen(
     var focusedNetworkId by remember(initialNetworkId) {
         mutableStateOf(initialNetworkId ?: followedGroups.firstOrNull()?.def?.id ?: TvNetworkCatalog.ALL.first().id)
     }
-    val selectedGroup = remember(allGroups, focusedNetworkId, followedGroups) {
-        allGroups.firstOrNull { it.def.id == focusedNetworkId } ?: followedGroups.firstOrNull()
+    var settledNetworkId by remember(initialNetworkId) { mutableStateOf(focusedNetworkId) }
+    LaunchedEffect(focusedNetworkId) {
+        delay(110L)
+        settledNetworkId = focusedNetworkId
+    }
+    val selectedGroup = remember(allGroups, settledNetworkId, followedGroups) {
+        allGroups.firstOrNull { it.def.id == settledNetworkId } ?: followedGroups.firstOrNull()
     }
 
+    val netEpgCache = remember { LruCache<String, List<EpgProgram>>(20) }
     var previewEpg by remember { mutableStateOf<List<EpgProgram>>(emptyList()) }
     LaunchedEffect(selectedGroup?.def?.id) {
-        previewEpg = emptyList()
-        delay(150L) // Ignore network tiles passed over during rapid remote navigation.
-        val chs = selectedGroup?.channels.orEmpty()
-        val tvgIds = chs.mapNotNull { it.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }.take(12).toSet()
-        if (tvgIds.isEmpty()) {
+        val netId = selectedGroup?.def?.id ?: run {
             previewEpg = emptyList()
+            return@LaunchedEffect
+        }
+        netEpgCache.get(netId)?.let { cached ->
+            previewEpg = cached
+            return@LaunchedEffect
+        }
+        delay(150L) // Keep previous EPG visible while settling — zero blank flash!
+        val chs = selectedGroup.channels
+        val tvgIds = chs.mapNotNull { it.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }.take(12).toSet()
+        val loaded = if (tvgIds.isEmpty()) {
+            emptyList()
         } else {
-            previewEpg = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
                 runCatching {
                     database.getProgramsForTvgIds(tvgIds, now, now + 4 * 3600_000L)
@@ -168,6 +182,8 @@ fun TvNetworksScreen(
                 }.getOrDefault(emptyList())
             }
         }
+        netEpgCache.put(netId, loaded)
+        previewEpg = loaded
     }
 
     BackHandler {
@@ -288,7 +304,7 @@ fun TvNetworksScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TvCornerPill("Refresh games", Icons.Rounded.Refresh, onClick = onRefreshGames)
-                    TvStatusScrimPill(clockLabel, alpha = 1f)
+                    TvClockPill(alpha = 1f)
                     TvCornerPill(
                         label = if (editMode) "Done" else "Edit",
                         primary = editMode,
@@ -299,19 +315,25 @@ fun TvNetworksScreen(
 
             if (editMode) {
                 // Follow/Unfollow grid
+                val editListState = rememberLazyListState()
                 LazyColumn(
+                    state = editListState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    item {
+                    item(key = "ne_hdr", contentType = "section_hdr") {
                         Text(
                             text = "Select networks to pin to your Networks Hub and Channels sidebar.",
                             fontSize = 13.sp,
                             color = TvTokens.OnSurfaceVariant
                         )
                     }
-                    itemsIndexed(TvNetworkCatalog.ALL.chunked(3), key = { i, _ -> "ne_$i" }) { _, row ->
+                    itemsIndexed(
+                        items = editRows,
+                        key = { _, row -> "ne_${row.first().id}" },
+                        contentType = { _, _ -> "net_edit_row" }
+                    ) { _, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (k in 0 until 3) {
                                 val def = row.getOrNull(k)
@@ -354,7 +376,11 @@ fun TvNetworksScreen(
             } else {
                 // Country Filter pills
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    itemsIndexed(TvNetworkCatalog.countries(), key = { _, c -> "nc_$c" }) { idx, c ->
+                    itemsIndexed(
+                        items = countries,
+                        key = { _, c -> "nc_$c" },
+                        contentType = { _, _ -> "country_pill" }
+                    ) { idx, c ->
                         TvStitchFilterPill(
                             label = c,
                             selected = countryFilter == c,
@@ -363,16 +389,23 @@ fun TvNetworksScreen(
                     }
                 }
 
+                val netListState = rememberLazyListState()
+                LaunchedEffect(countryFilter) { netListState.scrollToItem(0) }
                 LazyColumn(
+                    state = netListState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
                     // On now 5-column network tiles
-                    item {
+                    item(key = "non_hdr", contentType = "section_hdr") {
                         Text("On now", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                     }
-                    itemsIndexed(onNowGroups.take(5).chunked(5), key = { i, _ -> "non_$i" }) { _, row ->
+                    itemsIndexed(
+                        items = onNowRows,
+                        key = { _, row -> "non_${row.first().def.id}" },
+                        contentType = { _, _ -> "net_hero_row" }
+                    ) { _, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (k in 0 until 5) {
                                 val grp = row.getOrNull(k)
@@ -398,7 +431,7 @@ fun TvNetworksScreen(
                                                     focusedNetworkId = grp.def.id
                                                     val firstCh = grp.channels.firstOrNull()
                                                     if (firstCh != null) {
-                                                        onWatchChannel(firstCh, grp.channels, grp.def.name)
+                                                        onWatchChannel(firstCh, grp.channels.take(50), grp.def.name)
                                                     }
                                                 },
                                                 onFocusedChange = {
@@ -445,10 +478,10 @@ fun TvNetworksScreen(
 
                     // Later today
                     if (laterGames.isNotEmpty()) {
-                        item {
+                        item(key = "nl_hdr", contentType = "section_hdr") {
                             Text("Later today", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                         }
-                        items(laterGames.take(4), key = { "nl_${it.first.id}_${it.second.compositeKey}" }) { (def, g) ->
+                        items(laterGames.take(4), key = { "nl_${it.first.id}_${it.second.compositeKey}" }, contentType = { "later_row" }) { (def, g) ->
                             var focused by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
@@ -491,10 +524,10 @@ fun TvNetworksScreen(
 
                     // Other networks
                     if (otherGroups.isNotEmpty()) {
-                        item {
+                        item(key = "no_hdr", contentType = "section_hdr") {
                             Text("Other networks", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                         }
-                        items(otherGroups.take(6), key = { "no_${it.def.id}" }) { grp ->
+                        items(otherGroups.take(6), key = { "no_${it.def.id}" }, contentType = { "other_net_row" }) { grp ->
                             var focused by remember { mutableStateOf(false) }
                             Row(
                                 modifier = Modifier
@@ -506,7 +539,7 @@ fun TvNetworksScreen(
                                         onClick = {
                                             focusedNetworkId = grp.def.id
                                             val ch = grp.channels.firstOrNull()
-                                            if (ch != null) onWatchChannel(ch, grp.channels, grp.def.name)
+                                            if (ch != null) onWatchChannel(ch, grp.channels.take(50), grp.def.name)
                                         },
                                         onFocusedChange = {
                                             focused = it

@@ -90,24 +90,18 @@ fun TvSearchScreen(
     var query by remember { mutableStateOf("") }
     var scope by remember { mutableStateOf(TvSearchScope.ALL) }
     var recentSearches by remember { mutableStateOf(TvPrefs.getRecentSearches(context)) }
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_SRCH_CLOCK_FMT))
-    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialFocusRequester.requestFocus() }
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(TV_SRCH_CLOCK_FMT)
-        }
     }
 
     BackHandler(onBack = onBack)
 
     val qLow = query.trim().lowercase()
     var searchIndex by remember { mutableStateOf(TvSearchEngine.buildChannelIndex(emptyList())) }
+    var indexReady by remember { mutableStateOf(false) }
     var gameHits by remember { mutableStateOf<List<Game>>(emptyList()) }
     var channelHits by remember { mutableStateOf<List<IptvChannel>>(emptyList()) }
     var networkHits by remember { mutableStateOf<List<TvNetworkDef>>(emptyList()) }
@@ -118,11 +112,13 @@ fun TvSearchScreen(
         searchIndex = withContext(Dispatchers.Default) {
             TvSearchEngine.buildChannelIndex(allChannels)
         }
+        indexReady = true
     }
 
-    // Off-UI-thread debounced search so typing stays silky-smooth even with 30,000-50,000 IPTV channels!
-    LaunchedEffect(qLow, games, searchIndex, cachedReplays, favoriteTeamKeys) {
-        if (qLow.isNotBlank()) delay(80L)
+    // Off-UI-thread debounced search gated on indexReady so startup never runs twice!
+    LaunchedEffect(qLow, games, searchIndex, indexReady, cachedReplays, favoriteTeamKeys) {
+        if (!indexReady) return@LaunchedEffect
+        if (qLow.isNotBlank()) delay(150L)
         val res = withContext(Dispatchers.Default) {
             TvSearchEngine.search(
                 queryLower = qLow,
@@ -195,7 +191,7 @@ fun TvSearchScreen(
                     color = TvTokens.OnSurfaceVariant
                 )
             }
-            TvStatusScrimPill(clockLabel, alpha = 1f)
+            TvClockPill(alpha = 1f)
         }
 
         // Scope filter chips
@@ -232,7 +228,8 @@ fun TvSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val hasResults = totalCount > 0
-                    keyboardKeys.chunked(TvSearchEngine.KEYBOARD_COLUMNS).forEachIndexed { rIdx, rowKeys ->
+                    val keyboardRows = remember(keyboardKeys) { keyboardKeys.chunked(TvSearchEngine.KEYBOARD_COLUMNS) }
+                    keyboardRows.forEachIndexed { rIdx, rowKeys ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             rowKeys.forEachIndexed { cIdx, k ->
                                 val isRightEdge = cIdx == rowKeys.lastIndex
@@ -285,23 +282,35 @@ fun TvSearchScreen(
             }
 
             // Right 7 cols: Grouped instant results
+            val combinedRows = remember(scope, gameHits, replayHits) {
+                buildList<Any> {
+                    if (scope != TvSearchScope.REPLAYS) addAll(gameHits.take(4))
+                    if (scope != TvSearchScope.GAMES) addAll(replayHits.take(4))
+                }.chunked(2)
+            }
             LazyColumn(
                 modifier = Modifier.weight(7f).fillMaxHeight().focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                val gamesOrReplaysVisible = (scope == TvSearchScope.ALL || scope == TvSearchScope.GAMES || scope == TvSearchScope.REPLAYS) && (gameHits.isNotEmpty() || replayHits.isNotEmpty())
+                val gamesOrReplaysVisible = (scope == TvSearchScope.ALL || scope == TvSearchScope.GAMES || scope == TvSearchScope.REPLAYS) && combinedRows.isNotEmpty()
                 val networksOnlyFirst = !gamesOrReplaysVisible && (scope == TvSearchScope.ALL || scope == TvSearchScope.NETWORKS) && networkHits.isNotEmpty()
                 val channelsOnlyFirst = !gamesOrReplaysVisible && !networksOnlyFirst && (scope == TvSearchScope.ALL || scope == TvSearchScope.CHANNELS) && channelHits.isNotEmpty()
                 if (gamesOrReplaysVisible) {
-                    item {
+                    item(key = "sr_hdr_games", contentType = "section_hdr") {
                         Text("Games & matchups", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                     }
-                    val combined = buildList<Any> {
-                        if (scope != TvSearchScope.REPLAYS) addAll(gameHits.take(4))
-                        if (scope != TvSearchScope.GAMES) addAll(replayHits.take(4))
-                    }
-                    itemsIndexed(combined.chunked(2), key = { i, _ -> "sg_$i" }) { rowIdx, row ->
+                    itemsIndexed(
+                        items = combinedRows,
+                        key = { _, row ->
+                            when (val first = row.firstOrNull()) {
+                                is Game -> "sg_g_${first.compositeKey}"
+                                is ReplayEventGroup -> "sg_r_${first.game.compositeKey}"
+                                else -> "sg_empty"
+                            }
+                        },
+                        contentType = { _, _ -> "search_game_row" }
+                    ) { rowIdx, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (k in 0 until 2) {
                                 val attachFirst = rowIdx == 0 && k == 0
@@ -377,10 +386,10 @@ fun TvSearchScreen(
                 }
 
                 if ((scope == TvSearchScope.ALL || scope == TvSearchScope.NETWORKS) && networkHits.isNotEmpty()) {
-                    item {
+                    item(key = "sr_hdr_nets", contentType = "section_hdr") {
                         Text("Networks", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                     }
-                    item {
+                    item(key = "sr_nets_flow", contentType = "net_flow") {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             networkHits.forEachIndexed { idx, net ->
                                 TvStitchFilterPill(
@@ -397,10 +406,14 @@ fun TvSearchScreen(
                 }
 
                 if ((scope == TvSearchScope.ALL || scope == TvSearchScope.CHANNELS) && channelHits.isNotEmpty()) {
-                    item {
+                    item(key = "sr_hdr_chs", contentType = "section_hdr") {
                         Text("Channels in your playlist", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                     }
-                    itemsIndexed(channelHits, key = { _, ch -> "sch_${ch.id}" }) { idx, ch ->
+                    itemsIndexed(
+                        items = channelHits,
+                        key = { _, ch -> "sch_${ch.playlistId}_${ch.id}" },
+                        contentType = { _, _ -> "channel_row" }
+                    ) { idx, ch ->
                         var f by remember { mutableStateOf(false) }
                         val callsign = remember(ch.id, ch.name) {
                             ch.name.replace(TV_SRCH_NON_ALNUM_RX, " ").trim()

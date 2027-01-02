@@ -1,8 +1,8 @@
 {
-  "versionCode": 50,
-  "versionName": "1.9.21",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.21.apk",
-  "sha256": "d4bbe5df304b1d015d33e6ea0bfb48aae67652c1f86a69d17ac6710277d7ebf2",
-  "releaseNotes": "v1.9.21 (TV Only — Release A: P0 Correctness, Memory & Main-Thread Fixes): Proportional TV onTrimMemory handling + WeakReference network cache; removes 7 duplicate eventCardStyle collectors inside LazyColumn; moves replay cache disk/JSON reads off the UI thread (with Rescan busy guard); caches TvWebServer LAN IP off-main & hops config callbacks to Main; encodes QR codes off-main into a cached crisp ImageBitmap; fixes the 250-channel Your Networks limit by filtering full playlists off-main and decoupling Load More pagination from recomputation; hoists Regex compilations & caches API-key presence flags; fixes detached date focus, Search replay focus target & League reorder boundary focus loss. Verified with TV (53/53) + Mobile (45/45) unit tests, assembleTvRelease & assembleMobileDebug.",
+  "versionCode": 51,
+  "versionName": "1.9.22",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.22.apk",
+  "sha256": "af6499f8bee3de08b6b11afa0f58a482ab3f82f3d3adad642ac3d621a2e1c93c",
+  "releaseNotes": "v1.9.22 (TV Only — Release B: Compose Responsiveness & Scrolling): Fixes Modifier.tvFocusScale to read animation state strictly inside graphicsLayer; introduces lifecycle-aware minute-boundary TvClockPill/TvClockText across all TV screens (removing 30s root recompositions & frozen Settings clocks); isolates Home Hero focus debounce & stores lastFocusedGameKey in a plain ref so card hops never recompose the 4-col grid; removes duplicate spoilerSettings collector & Hero focus padding relayout; extracts TvReplayCard; offloads Networks buildGroupsFromIndex, Game Hub large bucket builds & EPG lookups (batched immutable map, split replay fetch, 110ms focus debounce), gates Search until indexReady (150ms debounce), and lazily scopes Settings channel scan to ACCOUNT; retains EPG previews with 20-entry LruCache (zero blank flash); adds contentType, stable entity keys & per-tab LazyListStates across lists. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -89,39 +91,47 @@ fun TvStatsScreen(
     var loadingDetail by remember(game.compositeKey) { mutableStateOf(true) }
     var loadingSchedule by remember(game.league, focusTeam.id) { mutableStateOf(true) }
     var activeTab by remember { mutableStateOf(ScoreBoxTeamTab.GAMES) }
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_TM_CLOCK_FMT))
-    }
+    val gamesListState = rememberLazyListState()
+    val statsListState = rememberLazyListState()
+    val standingsListState = rememberLazyListState()
 
     val teamBase = remember(focusTeam.colorHex) {
         vividTeamColor(parseHexColor(focusTeam.colorHex, Color(0xFF1D4E7A)), Color(0xFF1D4E7A))
     }
-    val city = focusTeam.displayName.substringBeforeLast(" ", "").ifBlank { game.league.label }
+    val teamPanelBrush = remember(teamBase) {
+        Brush.verticalGradient(
+            0.0f to teamBase,
+            0.6f to darkenColor(teamBase, 0.55f),
+            1.0f to Color(0xFF0E121B)
+        )
+    }
+    val city = remember(focusTeam.displayName, game.league) {
+        focusTeam.displayName.substringBeforeLast(" ", "").ifBlank { game.league.label }
+    }
     val nickname = focusTeam.shortDisplayName.ifBlank { focusTeam.displayName }
 
     BackHandler(onBack = onBack)
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(SB_TM_CLOCK_FMT)
-        }
-    }
 
     val initialTabFocus = remember { FocusRequester() }
     LaunchedEffect(game.compositeKey) {
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialTabFocus.requestFocus() }
-        loadingDetail = true
         if (!isPlaceholderGame) {
+            loadingDetail = true
             detail = runCatching { espnRepository.fetchEventDetail(game) }.getOrNull()
-        } else {
+            loadingDetail = false
+        }
+    }
+
+    LaunchedEffect(game.league, focusTeam.id, isPlaceholderGame) {
+        if (isPlaceholderGame) {
+            loadingDetail = true
             fallbackStandings = runCatching {
                 espnRepository.fetchLeagueStandings(game.league, setOf(focusTeam.id))
             }.getOrDefault(emptyList())
+            loadingDetail = false
         }
-        loadingDetail = false
     }
 
     LaunchedEffect(game.league, focusTeam.id, focusTeam.displayName) {
@@ -169,13 +179,7 @@ fun TvStatsScreen(
             modifier = Modifier
                 .width(268.dp)
                 .fillMaxHeight()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to teamBase,
-                        0.6f to darkenColor(teamBase, 0.55f),
-                        1.0f to Color(0xFF0E121B)
-                    )
-                )
+                .background(teamPanelBrush)
                 .padding(20.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -224,10 +228,10 @@ fun TvStatsScreen(
                 HorizontalDivider(thickness = 0.75.dp, color = Color.White.copy(alpha = 0.16f))
 
                 // Crisp 2-col stats preview from ESPN matchup detail
-                val statsList = detail?.statComparisons.orEmpty().take(6)
-                if (statsList.isNotEmpty()) {
+                val statsPairs = remember(detail) { detail?.statComparisons.orEmpty().take(6).chunked(2) }
+                if (statsPairs.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        statsList.chunked(2).forEach { pair ->
+                        statsPairs.forEach { pair ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 pair.forEach { s ->
                                     Column(Modifier.weight(1f)) {
@@ -286,7 +290,7 @@ fun TvStatsScreen(
                     if (onWatch != null && (hasMatchedChannel || game.isFinal)) {
                         TvCornerPill(if (game.isFinal) "Watch replay" else "Watch live", primary = true, onClick = onWatch)
                     }
-                    TvStatusScrimPill(clockLabel, alpha = 1f)
+                    TvClockPill(alpha = 1f)
                 }
             }
 
@@ -298,28 +302,29 @@ fun TvStatsScreen(
                 when (activeTab) {
                     ScoreBoxTeamTab.GAMES -> {
                         LazyColumn(
+                            state = gamesListState,
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 18.dp)
                         ) {
                             if (upcomingGames.isNotEmpty()) {
-                                item(key = "hdr_upcoming") {
+                                item(key = "hdr_upcoming", contentType = "section_hdr") {
                                     Text("Schedule (${upcomingGames.size})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                                 }
-                                items(upcomingGames, key = { "tc_${it.compositeKey}" }) { cg ->
+                                items(upcomingGames, key = { "tc_${it.compositeKey}" }, contentType = { "team_game" }) { cg ->
                                     ScoreBoxTeamScheduleRow(cg, focusTeam.id, focusTeam.abbreviation) { onOpenGame?.invoke(cg) }
                                 }
                             }
                             if (recentGames.isNotEmpty()) {
-                                item(key = "hdr_recent") {
+                                item(key = "hdr_recent", contentType = "section_hdr") {
                                     Text("Recent results (${recentGames.size})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant, modifier = Modifier.padding(top = if (upcomingGames.isNotEmpty()) 8.dp else 0.dp))
                                 }
-                                items(recentGames, key = { "tr_${it.compositeKey}" }) { rg ->
+                                items(recentGames, key = { "tr_${it.compositeKey}" }, contentType = { "team_game" }) { rg ->
                                     ScoreBoxTeamScheduleRow(rg, focusTeam.id, focusTeam.abbreviation) { onOpenGame?.invoke(rg) }
                                 }
                             }
                             if (upcomingGames.isEmpty() && recentGames.isEmpty()) {
-                                item(key = "empty_sched") {
+                                item(key = "empty_sched", contentType = "empty") {
                                     Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("No schedule or results found yet for ${focusTeam.displayName}.", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
                                         Text("Check your connection or try another team.", fontSize = 12.5.sp, color = TvTokens.OnSurfaceVariant)
@@ -337,15 +342,18 @@ fun TvStatsScreen(
                             }
                         } else {
                             LazyColumn(
+                                state = statsListState,
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(bottom = 18.dp)
                             ) {
-                                items(stats, key = { it.label }) { s ->
+                                itemsIndexed(stats, key = { idx, it -> "st_${idx}_${it.label}" }, contentType = { _, _ -> "stat_row" }) { _, s ->
                                     var focused by remember { mutableStateOf(false) }
-                                    val aV = s.awayValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
-                                    val hV = s.homeValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
-                                    val frac = (aV / (aV + hV).coerceAtLeast(1f)).coerceIn(0.06f, 0.94f)
+                                    val frac = remember(s.awayValue, s.homeValue) {
+                                        val aV = s.awayValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
+                                        val hV = s.homeValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
+                                        (aV / (aV + hV).coerceAtLeast(1f)).coerceIn(0.06f, 0.94f)
+                                    }
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -382,11 +390,12 @@ fun TvStatsScreen(
                             }
                         } else {
                             LazyColumn(
+                                state = standingsListState,
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 contentPadding = PaddingValues(bottom = 24.dp)
                             ) {
-                                items(rows, key = { "${it.groupName}_${it.teamId}" }) { r ->
+                                items(rows, key = { "${it.groupName}_${it.teamId}" }, contentType = { "standing_row" }) { r ->
                                     var focused by remember { mutableStateOf(false) }
                                     Row(
                                         modifier = Modifier
@@ -442,7 +451,11 @@ private fun ScoreBoxTeamScheduleRow(g: Game, focusTeamId: String, focusAbbr: Str
         else -> "D"
     }
     val opp = if (isAwayFocus) g.homeTeam else g.awayTeam
-    val oppColor = vividTeamColor(parseHexColor(opp.colorHex, TvTokens.SurfaceContainerHigh), TvTokens.SurfaceContainerHigh)
+    val (oppBg, oppFg) = remember(opp.colorHex) {
+        val c = vividTeamColor(parseHexColor(opp.colorHex, TvTokens.SurfaceContainerHigh), TvTokens.SurfaceContainerHigh)
+        val bg = darkenColor(c, 0.72f)
+        bg to contrastTextOn(bg)
+    }
     val dateLabel = remember(g.startEpochMillis) {
         g.startEpochMillis?.let {
             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(SB_TM_DATE_FMT)
@@ -453,9 +466,6 @@ private fun ScoreBoxTeamScheduleRow(g: Game, focusTeamId: String, focusAbbr: Str
             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(SB_TM_DATETIME_FMT)
         } ?: g.formattedLocalStartTime()
     }
-
-    val oppBg = darkenColor(oppColor, 0.72f)
-    val oppFg = contrastTextOn(oppBg)
 
     Row(
         modifier = Modifier

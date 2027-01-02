@@ -87,18 +87,11 @@ fun TvGamesScheduleScreen(
 ) {
     val state by scoresViewModel.uiState.collectAsStateWithLifecycle()
     var sportFilter by remember { mutableStateOf(SportFilterBucket.ALL) }
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_GS_CLOCK_FMT))
-    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
         runCatching { initialFocusRequester.requestFocus() }
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(SB_GS_CLOCK_FMT)
-        }
     }
 
     BackHandler(onBack = onBack)
@@ -118,6 +111,7 @@ fun TvGamesScheduleScreen(
     }
 
     val grouped = remember(filteredGames) { filteredGames.groupBy { it.league } }
+    val groupedRows = remember(grouped) { grouped.mapValues { (_, list) -> list.chunked(3) } }
     val emptyLeagues = remember(state.visibleLeagues, grouped) {
         state.visibleLeagues.filter { it != League.ALL && it != League.SOCCER_ALL && it !in grouped.keys }
     }
@@ -207,15 +201,20 @@ fun TvGamesScheduleScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvCornerPill("Refresh games", Icons.Rounded.Refresh) { scoresViewModel.refresh(showPullIndicator = true) }
-                    TvStatusScrimPill(clockLabel, alpha = 1f)
+                    TvClockPill(alpha = 1f)
                 }
             }
 
             // Horizontal Date Selector Strip (purple active date tile!)
             LazyRow(state = dateListState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(state.dateOptions, key = { i, _ -> "gsd_$i" }) { idx, opt ->
+                itemsIndexed(
+                    items = state.dateOptions,
+                    key = { _, opt -> "gsd_${opt.date.toEpochDay()}" },
+                    contentType = { _, _ -> "date_tile" }
+                ) { idx, opt ->
                     var focused by remember { mutableStateOf(false) }
                     val selected = state.selectedDateIndex == idx
+                    val dayText = remember(opt.date) { opt.date.format(SB_GS_DAY_FMT) }
                     Column(
                         modifier = Modifier
                             .then(if (idx == state.selectedDateIndex) Modifier.focusRequester(firstGridFocus) else Modifier)
@@ -238,7 +237,7 @@ fun TvGamesScheduleScreen(
                         }
                         Text(opt.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = dateFg, maxLines = 1)
                         Text(
-                            text = opt.date.format(SB_GS_DAY_FMT),
+                            text = dayText,
                             style = TabularTextStyles.clock,
                             fontSize = 10.sp,
                             color = dateFg.copy(alpha = 0.78f)
@@ -248,13 +247,16 @@ fun TvGamesScheduleScreen(
             }
 
             // League-grouped 3-col cards
+            val scheduleListState = rememberLazyListState()
+            LaunchedEffect(sportFilter, state.selectedDateIndex) { scheduleListState.scrollToItem(0) }
             LazyColumn(
+                state = scheduleListState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 contentPadding = PaddingValues(bottom = 22.dp)
             ) {
                 grouped.forEach { (league, lgGames) ->
-                    item(key = "gsh_${league.id}") {
+                    item(key = "gsh_${league.id}", contentType = "league_hdr") {
                         var hf by remember { mutableStateOf(false) }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -270,7 +272,11 @@ fun TvGamesScheduleScreen(
                             Text("${league.fullName} • ${lgGames.size} games", fontSize = 12.sp, color = TvTokens.OnSurfaceVariant)
                         }
                     }
-                    itemsIndexed(lgGames.chunked(3), key = { i, r -> "gsr_${league.id}_${r.first().compositeKey}_$i" }) { _, row ->
+                    itemsIndexed(
+                        items = groupedRows[league].orEmpty(),
+                        key = { _, r -> "gsr_${league.id}_${r.first().compositeKey}" },
+                        contentType = { _, _ -> "schedule_row" }
+                    ) { _, row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (k in 0 until 3) {
                                 val g = row.getOrNull(k)
@@ -309,9 +315,17 @@ private fun ScoreBoxScheduleCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val awayWon = game.isFinal && (game.awayTeam.score.toIntOrNull() ?: 0) > (game.homeTeam.score.toIntOrNull() ?: 0)
-    val homeWon = game.isFinal && (game.homeTeam.score.toIntOrNull() ?: 0) > (game.awayTeam.score.toIntOrNull() ?: 0)
+    var focused by remember(game.compositeKey) { mutableStateOf(false) }
+    val (awayWon, homeWon, statusText) = remember(game.compositeKey, game.isLive, game.isFinal, game.shortDetail, game.startTimeIso, game.awayTeam.score, game.homeTeam.score) {
+        val aS = game.awayTeam.score.toIntOrNull() ?: 0
+        val hS = game.homeTeam.score.toIntOrNull() ?: 0
+        val st = when {
+            game.isLive -> "● ${game.shortDetail.ifBlank { "Live" }}"
+            game.isFinal -> "Final"
+            else -> game.formattedLocalStartTime()
+        }
+        Triple(game.isFinal && aS > hS, game.isFinal && hS > aS, st)
+    }
     Column(
         modifier = modifier
             .tvFocusScale(focused, 1.035f)
@@ -327,11 +341,7 @@ private fun ScoreBoxScheduleCard(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Text(
-            text = when {
-                game.isLive -> "● ${game.shortDetail.ifBlank { "Live" }}"
-                game.isFinal -> "Final"
-                else -> game.formattedLocalStartTime()
-            },
+            text = statusText,
             style = TabularTextStyles.clock,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,

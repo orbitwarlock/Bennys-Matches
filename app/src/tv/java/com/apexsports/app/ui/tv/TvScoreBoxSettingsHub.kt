@@ -135,7 +135,7 @@ internal fun TvScoreBoxSettingsHub(
     val followedNetIds = remember { TvPrefs.getFollowedNetworks(context) }
     val enabledPlaylists = remember(playlists) { playlists.filter { it.isEnabled } }
     val totalChannels = remember(enabledPlaylists) { enabledPlaylists.sumOf { it.channelCount } }
-    val clockLabel = remember { Instant.now().atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a")) }
+    val themeRows = remember { AppThemeOption.entries.chunked(3) }
 
     val panes = ScoreBoxSettingsPane.entries
     val paneRequesters = remember { panes.associateWith { FocusRequester() } }
@@ -271,7 +271,7 @@ internal fun TvScoreBoxSettingsHub(
                             color = TvTokens.OnSurfaceVariant
                         )
                     }
-                    Text(clockLabel, style = TabularTextStyles.clock, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
+                    TvClockText(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface)
                 }
             }
 
@@ -437,10 +437,10 @@ internal fun TvScoreBoxSettingsHub(
                 }
 
                 ScoreBoxSettingsPane.DISPLAY -> {
-                    item(key = "disp_themes") {
+                    item(key = "disp_themes", contentType = "themes") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Theme preview", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
-                            AppThemeOption.entries.chunked(3).forEachIndexed { rIdx, rowOpts ->
+                            themeRows.forEachIndexed { rIdx, rowOpts ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     rowOpts.forEachIndexed { cIdx, opt ->
                                         val pal = ApexPalettes.forOption(opt)

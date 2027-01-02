@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -112,9 +113,6 @@ fun TvGameHubScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val primaryFocus = initialFocusRequester
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_M_CLOCK_FMT))
-    }
     var replays by remember(game.compositeKey) { mutableStateOf<List<ReplayCandidate>>(emptyList()) }
     var findingReplays by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
     var catchupOnly by remember(game.compositeKey) { mutableStateOf(game.isFinal) }
@@ -124,26 +122,38 @@ fun TvGameHubScreen(
     androidx.compose.runtime.DisposableEffect(game.compositeKey) {
         onDispose { probeJob?.cancel() }
     }
-    val epgNowMap = remember(game.compositeKey) { mutableStateMapOf<String, EpgProgram>() }
-    // null = primary "Watch again" / "Watch now" tile; non-null = specific network bucket ID
+    var epgNowMap by remember(game.compositeKey) { mutableStateOf<Map<String, EpgProgram>>(emptyMap()) }
+    // Debounce focused bucket tile so scrubbing rapidly across tiles doesn't rebuild the match list per key press
+    var focusedTileId by remember(game.compositeKey) { mutableStateOf<String?>(null) }
     var activeTileId by remember(game.compositeKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusedTileId) {
+        delay(110L)
+        activeTileId = focusedTileId
+    }
 
-    val buckets = remember(game.compositeKey, matchedChannels) {
-        TvNetworkCatalog.buildMarketBuckets(game, matchedChannels)
+    var buckets by remember(game.compositeKey) {
+        mutableStateOf(
+            if (matchedChannels.size <= 40) TvNetworkCatalog.buildMarketBuckets(game, matchedChannels)
+            else emptyList()
+        )
+    }
+    LaunchedEffect(game.compositeKey, matchedChannels) {
+        if (matchedChannels.size > 40) {
+            buckets = withContext(Dispatchers.Default) {
+                TvNetworkCatalog.buildMarketBuckets(game, matchedChannels)
+            }
+        } else {
+            buckets = TvNetworkCatalog.buildMarketBuckets(game, matchedChannels)
+        }
     }
     val activeBucket = remember(buckets, activeTileId) {
         activeTileId?.let { id -> buckets.firstOrNull { it.id == id } }
     }
     val displayedMatches = activeBucket?.matches ?: matchedChannels
+    val matchListState = rememberLazyListState()
+    LaunchedEffect(activeTileId, catchupOnly) { matchListState.scrollToItem(0) }
 
     BackHandler(onBack = onBack)
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(SB_M_CLOCK_FMT)
-        }
-    }
 
     // Score/EPG and matched-channel updates must not steal remote focus while browsing.
     LaunchedEffect(game.compositeKey) {
@@ -151,27 +161,36 @@ fun TvGameHubScreen(
         runCatching { primaryFocus.requestFocus() }
     }
 
-    LaunchedEffect(game.compositeKey, matchedChannels) {
+    LaunchedEffect(game.compositeKey) {
         if (game.isFinal) {
             findingReplays = true
             replays = runCatching { container.replayRepository.findReplaysForGame(game) }.getOrDefault(emptyList())
             findingReplays = false
         }
-        val tvgIds = matchedChannels.mapNotNull { it.channel.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }.toSet()
-        if (tvgIds.isNotEmpty()) {
-            val found = withContext(Dispatchers.IO) {
-                val now = System.currentTimeMillis()
-                runCatching {
-                    container.database.getProgramsForTvgIds(tvgIds, now - 6 * 3600_000L, now + 3600_000L)
-                }.getOrDefault(emptyList())
-            }
+    }
+
+    LaunchedEffect(game.compositeKey, matchedChannels) {
+        if (matchedChannels.isEmpty()) return@LaunchedEffect
+        val resolved = withContext(Dispatchers.IO) {
+            val tvgIds = matchedChannels.asSequence()
+                .mapNotNull { it.channel.tvgId?.lowercase()?.takeIf { s -> s.isNotBlank() } }
+                .distinct()
+                .take(100)
+                .toSet()
+            if (tvgIds.isEmpty()) return@withContext emptyMap<String, EpgProgram>()
             val now = System.currentTimeMillis()
-            found.forEach { p ->
+            val found = runCatching {
+                container.database.getProgramsForTvgIds(tvgIds, now - 6 * 3600_000L, now + 3600_000L)
+            }.getOrDefault(emptyList())
+            val out = HashMap<String, EpgProgram>(found.size)
+            for (p in found) {
                 val key = p.channelTvgId.lowercase()
-                if (p.startEpochMillis <= now && p.endEpochMillis >= now) epgNowMap[key] = p
-                else if (key !in epgNowMap) epgNowMap[key] = p
+                if (p.startEpochMillis <= now && p.endEpochMillis >= now) out[key] = p
+                else if (key !in out) out[key] = p
             }
+            out
         }
+        if (resolved.isNotEmpty()) epgNowMap = resolved
     }
 
     val runHealthCheck: () -> Unit = {
@@ -437,7 +456,7 @@ fun TvGameHubScreen(
                     if (matchedChannels.isNotEmpty() && !game.isFinal) {
                         TvCornerPill("Multiview") { onOpenMultiview(matchedChannels.first().channel, matchedChannels.map { it.channel }) }
                     }
-                    TvStatusScrimPill(clockLabel, alpha = 1f)
+                    TvClockPill(alpha = 1f)
                 }
             }
 
@@ -448,7 +467,7 @@ fun TvGameHubScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvStitchFilterPill("All (${matchedChannels.size})", activeTileId == null) { activeTileId = null }
+                    TvStitchFilterPill("All (${matchedChannels.size})", activeTileId == null) { focusedTileId = null; activeTileId = null }
                     if (game.isFinal) {
                         TvStitchFilterPill("Catch-up only", catchupOnly) { catchupOnly = !catchupOnly }
                     }
@@ -497,7 +516,7 @@ fun TvGameHubScreen(
                                 },
                                 onFocusedChange = {
                                     focused = it
-                                    if (it) activeTileId = null
+                                    if (it) focusedTileId = null
                                 }
                             )
                             .padding(12.dp),
@@ -534,10 +553,10 @@ fun TvGameHubScreen(
                                 RoundedCornerShape(TvTokens.RadiusLg)
                             )
                             .tvFocusableClick(
-                                onClick = { activeTileId = bucket.id },
+                                onClick = { focusedTileId = bucket.id; activeTileId = bucket.id },
                                 onFocusedChange = {
                                     focused = it
-                                    if (it) activeTileId = bucket.id
+                                    if (it) focusedTileId = bucket.id
                                 }
                             )
                             .padding(12.dp),
@@ -587,13 +606,14 @@ fun TvGameHubScreen(
 
             // Option Cards List (swaps cleanly when focusing Watch again vs a network tile!)
             LazyColumn(
+                state = matchListState,
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 if (game.isFinal && activeTileId == null) {
                     // Video 2 Card 1: "Watch the highlights" (opens YouTube!)
-                    item(key = "sb_highlights") {
+                    item(key = "sb_highlights", contentType = "highlights") {
                         var hf by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
@@ -620,7 +640,11 @@ fun TvGameHubScreen(
 
                     // Video 2 Card 2+: "Watch from the start" (real catch-up replays!)
                     if (replays.isNotEmpty()) {
-                        itemsIndexed(replays, key = { i, r -> "sbrp_${r.channel.id}_$i" }) { idx, r ->
+                        itemsIndexed(
+                            items = replays,
+                            key = { _, r -> "sbrp_${r.channel.playlistId}_${r.channel.id}_${r.replayUrl.hashCode()}" },
+                            contentType = { _, _ -> "replay_row" }
+                        ) { idx, r ->
                             var rf by remember { mutableStateOf(false) }
                             Column(
                                 modifier = Modifier
@@ -675,7 +699,11 @@ fun TvGameHubScreen(
 
                 val listToShow = if (game.isFinal && catchupOnly && activeTileId == null) emptyList() else displayedMatches
                 if (listToShow.isNotEmpty()) {
-                    itemsIndexed(listToShow, key = { i, m -> "sbm_${m.channel.id}_$i" }) { idx, m ->
+                    itemsIndexed(
+                        items = listToShow,
+                        key = { _, m -> "sbm_${m.channel.playlistId}_${m.channel.id}" },
+                        contentType = { _, _ -> "match_row" }
+                    ) { idx, m ->
                         val epg = m.channel.tvgId?.lowercase()?.let { epgNowMap[it] }
                         val health = healthResults[m.channel.id]
                         var cf by remember { mutableStateOf(false) }
@@ -731,7 +759,7 @@ fun TvGameHubScreen(
                         }
                     }
                 } else if (!game.isFinal && matchedChannels.isEmpty()) {
-                    item {
+                    item(key = "sb_empty_matches", contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

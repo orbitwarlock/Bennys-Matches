@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -61,6 +62,12 @@ private enum class ScoreBoxLeagueTab(val label: String) {
  * - Right panel: purple active tab pill (`Schedule` / `Results`), `Refresh games`, clock, and signature
  *   dual solid team-color `vs` rows (away color block + logo/record | `vs` | home color block + logo/record | time/network/venue)!
  */
+private val SB_LG_PANEL_BRUSH: Brush = Brush.verticalGradient(
+    0.0f to Color(0xFF1E3A8A),
+    0.55f to Color(0xFF3B1F7E),
+    1.0f to Color(0xFF11131B)
+)
+
 @Composable
 fun TvLeaguePageScreen(
     league: League,
@@ -72,9 +79,6 @@ fun TvLeaguePageScreen(
     onBack: () -> Unit
 ) {
     var activeTab by remember { mutableStateOf(ScoreBoxLeagueTab.SCHEDULE) }
-    var clockLabel by remember {
-        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(SB_LG_CLOCK_FMT))
-    }
 
     LaunchedEffect(league) {
         withFrameNanos { }
@@ -82,23 +86,19 @@ fun TvLeaguePageScreen(
         runCatching { initialFocusRequester.requestFocus() }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            clockLabel = Instant.now().atZone(ZoneId.systemDefault()).format(SB_LG_CLOCK_FMT)
-        }
-    }
-
     BackHandler(onBack = onBack)
 
     val leagueGames = remember(games, league) { games.filter { it.league == league } }
     val scheduleList = remember(leagueGames) { leagueGames.filter { it.isLive || it.isUpcoming } }
     val resultsList = remember(leagueGames) { leagueGames.filter { it.isFinal } }
+    val liveCount = remember(leagueGames) { leagueGames.count { it.isLive } }
     val shownList = if (activeTab == ScoreBoxLeagueTab.SCHEDULE) {
         scheduleList.ifEmpty { resultsList }
     } else {
         resultsList
     }
+    val listState = rememberLazyListState()
+    LaunchedEffect(league, activeTab) { listState.scrollToItem(0) }
 
     Row(modifier = Modifier.fillMaxSize().background(TvTokens.Background)) {
         // LEFT: Vivid Blue-Purple Vertical Gradient League Panel (Video 1 00:02 exact!)
@@ -106,13 +106,7 @@ fun TvLeaguePageScreen(
             modifier = Modifier
                 .width(248.dp)
                 .fillMaxHeight()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color(0xFF1E3A8A),
-                        0.55f to Color(0xFF3B1F7E),
-                        1.0f to Color(0xFF11131B)
-                    )
-                )
+                .background(SB_LG_PANEL_BRUSH)
                 .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
@@ -129,7 +123,7 @@ fun TvLeaguePageScreen(
             }
             Spacer(Modifier.weight(1f))
             Text(
-                text = "${leagueGames.count { it.isLive }} live · ${leagueGames.size} today",
+                text = "$liveCount live · ${leagueGames.size} today",
                 style = TabularTextStyles.clock,
                 fontSize = 12.sp,
                 color = Color.White.copy(alpha = 0.75f)
@@ -156,7 +150,7 @@ fun TvLeaguePageScreen(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvCornerPill("Refresh games", Icons.Rounded.Refresh, onClick = onRefresh)
-                    TvStatusScrimPill(clockLabel, alpha = 1f)
+                    TvClockPill(alpha = 1f)
                 }
             }
 
@@ -166,11 +160,12 @@ fun TvLeaguePageScreen(
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 22.dp)
                 ) {
-                    items(shownList, key = { "lgm_${it.compositeKey}" }) { g ->
+                    items(shownList, key = { "lgm_${it.compositeKey}" }, contentType = { "league_match" }) { g ->
                         ScoreBoxDualColorVsRow(g) { onOpenGame(g) }
                     }
                 }
@@ -185,14 +180,27 @@ fun TvLeaguePageScreen(
  */
 @Composable
 private fun ScoreBoxDualColorVsRow(g: Game, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val awayC = vividTeamColor(parseHexColor(g.awayTeam.colorHex, Color(0xFF1E3A8A)), Color(0xFF1E3A8A))
-    val homeC = vividTeamColor(parseHexColor(g.homeTeam.colorHex, Color(0xFF7F1D1D)), Color(0xFF7F1D1D))
-
-    val awayBg = darkenColor(awayC, 0.85f)
-    val homeBg = darkenColor(homeC, 0.85f)
-    val awayFg = contrastTextOn(awayBg)
-    val homeFg = contrastTextOn(homeBg)
+    var focused by remember(g.compositeKey) { mutableStateOf(false) }
+    val (awayBg, homeBg, awayFg, homeFg) = remember(g.awayTeam.colorHex, g.homeTeam.colorHex) {
+        val awayC = vividTeamColor(parseHexColor(g.awayTeam.colorHex, Color(0xFF1E3A8A)), Color(0xFF1E3A8A))
+        val homeC = vividTeamColor(parseHexColor(g.homeTeam.colorHex, Color(0xFF7F1D1D)), Color(0xFF7F1D1D))
+        val aBg = darkenColor(awayC, 0.85f)
+        val hBg = darkenColor(homeC, 0.85f)
+        arrayOf(aBg, hBg, contrastTextOn(aBg), contrastTextOn(hBg))
+    }
+    val statusText = remember(g.compositeKey, g.isLive, g.isFinal, g.shortDetail, g.startTimeIso) {
+        when {
+            g.isLive -> "● ${g.shortDetail.ifBlank { "Live" }}"
+            g.isFinal -> "Final"
+            else -> g.formattedLocalStartTime()
+        }
+    }
+    val metaText = remember(g.broadcasts, g.venue, g.league) {
+        listOfNotNull(
+            g.broadcasts.firstOrNull()?.takeIf { it.isNotBlank() },
+            g.venue?.takeIf { it.isNotBlank() }
+        ).joinToString(" · ").ifBlank { g.league.label }
+    }
 
     Row(
         modifier = Modifier
@@ -264,11 +272,7 @@ private fun ScoreBoxDualColorVsRow(g: Game, onClick: () -> Unit) {
             horizontalAlignment = Alignment.End
         ) {
             Text(
-                text = when {
-                    g.isLive -> "● ${g.shortDetail.ifBlank { "Live" }}"
-                    g.isFinal -> "Final"
-                    else -> g.formattedLocalStartTime()
-                },
+                text = statusText,
                 style = TabularTextStyles.clock,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -276,10 +280,7 @@ private fun ScoreBoxDualColorVsRow(g: Game, onClick: () -> Unit) {
                 maxLines = 1
             )
             Text(
-                text = listOfNotNull(
-                    g.broadcasts.firstOrNull()?.takeIf { it.isNotBlank() },
-                    g.venue?.takeIf { it.isNotBlank() }
-                ).joinToString(" · ").ifBlank { g.league.label },
+                text = metaText,
                 fontSize = 10.sp,
                 color = TvTokens.OnSurfaceVariant,
                 maxLines = 1,

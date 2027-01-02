@@ -69,8 +69,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.TextUnit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.time.temporal.ChronoUnit
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1359,6 +1365,56 @@ fun TvInfoRow(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+/**
+ * Lifecycle-aware minute-aligned clock leaf composable so ticking clocks NEVER recompose
+ * parent screens. Pauses automatically when the Activity is stopped.
+ */
+@Composable
+private fun rememberTvClockText(): String {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var label by remember {
+        mutableStateOf(Instant.now().atZone(ZoneId.systemDefault()).format(TV_CLOCK_FMT))
+    }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val nowZoned = Instant.now().atZone(ZoneId.systemDefault())
+                label = nowZoned.format(TV_CLOCK_FMT)
+                val nextMinute = nowZoned.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
+                val waitMs = java.time.Duration.between(nowZoned, nextMinute).toMillis().coerceIn(1_000L, 60_500L)
+                delay(waitMs)
+            }
+        }
+    }
+    return label
+}
+
+@Composable
+fun TvClockText(
+    fontSize: TextUnit = 14.sp,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    color: Color = TvTokens.OnSurface,
+    modifier: Modifier = Modifier
+) {
+    Text(
+        text = rememberTvClockText(),
+        style = TabularTextStyles.clock,
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        color = color,
+        maxLines = 1,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun TvClockPill(
+    alpha: Float = 1f,
+    modifier: Modifier = Modifier
+) {
+    TvStatusScrimPill(text = rememberTvClockText(), alpha = alpha, modifier = modifier)
 }
 
 private val TV_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a")

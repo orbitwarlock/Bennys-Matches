@@ -247,17 +247,18 @@ fun contrastTextOn(bg: Color): Color {
     return if (lum > 0.58f) Color(0xFF11131B) else Color.White
 }
 
-/** GPU-only focus zoom (smooth 95ms ease, zero relayout, locked 60fps on Onn 4K TV boxes). */
+/** GPU-only focus zoom: reads animation value strictly inside graphicsLayer so callers never recompose per frame. */
 @Composable
 fun Modifier.tvFocusScale(focused: Boolean, scale: Float = 1.035f): Modifier {
-    val animScale by animateFloatAsState(
+    val animScale = animateFloatAsState(
         targetValue = if (focused) scale else 1f,
         animationSpec = tween(durationMillis = 95, easing = FastOutSlowInEasing),
         label = "tvFocusScale"
     )
     return this.graphicsLayer {
-        scaleX = animScale
-        scaleY = animScale
+        val s = animScale.value
+        scaleX = s
+        scaleY = s
     }
 }
 
