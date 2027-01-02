@@ -54,6 +54,8 @@ object TvTokens {
     val OnVerified = Color(0xFF052E16)
     var FocusRing by mutableStateOf(Color(0xFFFFFFFF))
         private set
+    var FocusRingText by mutableStateOf(Color(0xFF0B0D14))
+        private set
 
     // ScoreBox Purple primary accent
     var Primary by mutableStateOf(Color(0xFFA78BFA))
@@ -114,7 +116,8 @@ object TvTokens {
     fun applyPalette(p: ApexThemePalette) {
         Live = p.liveRed
         Verified = p.successGreen
-        FocusRing = Color.White
+        FocusRing = if (p.isLight) Color(0xFF005EC4) else Color.White
+        FocusRingText = if (p.isLight) Color.White else Color(0xFF0B0D14)
         Primary = p.accentBlue
         OnPrimary = p.onPrimaryCta
         PrimaryContainer = p.primaryCta
@@ -275,7 +278,7 @@ fun TvCornerPill(
         else -> TvTokens.SurfaceContainerHigh.copy(alpha = 0.90f)
     }
     val fg = when {
-        focused -> Color(0xFF0B0D14)
+        focused -> TvTokens.FocusRingText
         primary -> TvTokens.OnPrimaryContainer
         else -> TvTokens.OnSurface
     }
@@ -302,7 +305,7 @@ fun TvCornerPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (focused) Color(0xFF0B0D14) else (iconTint ?: fg),
+                tint = if (focused) TvTokens.FocusRingText else (iconTint ?: fg),
                 modifier = Modifier.size(15.dp)
             )
         }

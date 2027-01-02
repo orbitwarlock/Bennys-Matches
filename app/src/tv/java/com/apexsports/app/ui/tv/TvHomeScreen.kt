@@ -413,7 +413,7 @@ fun TvHomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF0F121B))
+                        .background(TvTokens.SurfaceContainerLowest)
                         .padding(horizontal = TvTokens.PageMargin, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -752,13 +752,13 @@ private fun ScoreBoxGameHero(
                         Text(rec, style = TabularTextStyles.record, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = awayFg.copy(alpha = 0.85f))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TvSmallLogo(game.awayTeam.logoUrl, size = 46.dp, fallbackLabel = game.awayTeam.abbreviation)
+                        TvTeamLogoBadge(game.awayTeam.logoUrl, size = 50.dp, fallbackLabel = game.awayTeam.abbreviation)
                         Text(
                             text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
                             fontSize = 30.sp,
                             lineHeight = 34.sp,
                             fontWeight = FontWeight.Black,
-                            color = if (awayNameFocused) Color(0xFF0B0D14) else awayFg,
+                            color = if (awayNameFocused) TvTokens.FocusRingText else awayFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -856,7 +856,7 @@ private fun ScoreBoxGameHero(
                             fontSize = 30.sp,
                             lineHeight = 34.sp,
                             fontWeight = FontWeight.Black,
-                            color = if (homeNameFocused) Color(0xFF0B0D14) else homeFg,
+                            color = if (homeNameFocused) TvTokens.FocusRingText else homeFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -866,7 +866,7 @@ private fun ScoreBoxGameHero(
                                 .tvFocusableClick(onClick = { onOpenStats(false) }, onFocusedChange = { homeNameFocused = it })
                                 .padding(horizontal = if (homeNameFocused) 8.dp else 0.dp)
                         )
-                        TvSmallLogo(game.homeTeam.logoUrl, size = 46.dp, fallbackLabel = game.homeTeam.abbreviation)
+                        TvTeamLogoBadge(game.homeTeam.logoUrl, size = 50.dp, fallbackLabel = game.homeTeam.abbreviation)
                     }
                 }
             }
@@ -1186,7 +1186,7 @@ private fun ScoreBoxGameCard(
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    TvSmallLogo(game.awayTeam.logoUrl, size = 24.dp, fallbackLabel = game.awayTeam.abbreviation)
+                    TvTeamLogoBadge(game.awayTeam.logoUrl, size = 28.dp, fallbackLabel = game.awayTeam.abbreviation)
                     Text(
                         text = game.awayTeam.abbreviation.ifBlank { game.awayTeam.shortDisplayName },
                         fontSize = 12.sp,
@@ -1235,7 +1235,7 @@ private fun ScoreBoxGameCard(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    TvSmallLogo(game.homeTeam.logoUrl, size = 24.dp, fallbackLabel = game.homeTeam.abbreviation)
+                    TvTeamLogoBadge(game.homeTeam.logoUrl, size = 28.dp, fallbackLabel = game.homeTeam.abbreviation)
                     Text(
                         text = game.homeTeam.abbreviation.ifBlank { game.homeTeam.shortDisplayName },
                         fontSize = 12.sp,
@@ -1346,7 +1346,13 @@ private fun ScoreBoxNetworkTile(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Text(group.def.callsign, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
+            Text(
+                text = group.def.callsign,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (focused) TvTokens.OnPrimaryContainer else TvTokens.OnSurface,
+                maxLines = 1
+            )
         }
         Text(group.def.name, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${group.channels.size} channels · ${group.def.country}", fontSize = 10.sp, color = TvTokens.OnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1400,7 +1406,7 @@ fun TvStitchFilterPill(
         else -> TvTokens.SurfaceContainerHigh
     }
     val fg = when {
-        focused -> Color(0xFF0B0D14)
+        focused -> TvTokens.FocusRingText
         selected -> TvTokens.OnPrimaryContainer
         else -> TvTokens.OnSurfaceVariant
     }
@@ -1625,6 +1631,7 @@ private fun TvReplaysScreen(
                                             Text(top?.channel?.name ?: "No archive", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(group.airedLabel, fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
                                         }
+                                        val watchFg = if (focused) TvTokens.OnPrimaryContainer else TvTokens.OnSurface
                                         Row(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(TvTokens.RadiusFull))
@@ -1633,8 +1640,8 @@ private fun TvReplaysScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                            Text("Watch", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            Icon(Icons.Rounded.PlayArrow, null, tint = watchFg, modifier = Modifier.size(14.dp))
+                                            Text("Watch", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = watchFg)
                                         }
                                     }
                                 }

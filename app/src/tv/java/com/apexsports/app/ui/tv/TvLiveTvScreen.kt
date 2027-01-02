@@ -510,8 +510,9 @@ private fun TvStitchCatItem(
         else -> Color.Transparent
     }
     val fg = when {
-        focused -> Color(0xFF0B0D14)
-        selected || isPinned -> Color.White
+        focused -> TvTokens.FocusRingText
+        selected -> TvTokens.OnPrimaryContainer
+        isPinned -> TvTokens.OnSurface
         else -> TvTokens.OnSurfaceVariant
     }
     Row(
@@ -544,7 +545,7 @@ private fun TvStitchCatItem(
             style = TabularTextStyles.clock,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.72f) else if (selected) Color.White.copy(alpha = 0.85f) else TvTokens.Outline
+            color = if (focused) TvTokens.FocusRingText.copy(alpha = 0.78f) else if (selected) TvTokens.OnPrimaryContainer.copy(alpha = 0.85f) else TvTokens.Outline
         )
     }
 }

@@ -818,7 +818,7 @@ fun TvPlayerScreen(
                             style = TabularTextStyles.clock,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = TvTokens.OnPrimaryContainer,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .offset(x = bubbleOffsetX, y = (-26).dp)

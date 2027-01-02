@@ -1,8 +1,8 @@
 {
-  "versionCode": 46,
-  "versionName": "1.9.17",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.17.apk",
-  "sha256": "081541be1b28bd800f0064edf4fa9be03f1671ca1dc9dbc75d6611444ae2f60c",
-  "releaseNotes": "v1.9.17 (TV Only): Redesigned TV Home Screen (Concept A: Slim Hero + Filter Grid) — slims the vivid diagonal Hero to 206dp, adds an inline filter strip directly below (All, Live, Following, active leagues, Final) with a live match count, and switches games from horizontal-only rows to a crisp 4-column diagonal-split grid (Live -> Upcoming -> Final, followed teams first) showing 8-12 games simultaneously with league badges, favorite hearts, and 3.5dp white focus rings. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
+  "versionCode": 47,
+  "versionName": "1.9.18",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.18.apk",
+  "sha256": "27a3f120cbaa59b95adb76cd677c6cccb09dc3f9d3e00d84dddeec70b84a42ba",
+  "releaseNotes": "v1.9.18 (TV Only): Makes Team Standings and Stats tabs D-pad scrollable like the Games tab with visible focus rings; fixes Watch now / Watch again rendering as a blank white square on Midnight theme by auditing all 9 themes for PrimaryContainer/OnPrimaryContainer, FocusRing/FocusRingText (blue ring + white text on Light theme), and Home filter-strip contrast across TV screens; adds TvTeamLogoBadge dark translucent disc + rim so team-colored logos (like the red Raptors crest on a red panel) stay sharp on every color split. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }

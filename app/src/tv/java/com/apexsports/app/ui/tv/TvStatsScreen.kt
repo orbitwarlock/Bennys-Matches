@@ -182,7 +182,7 @@ fun TvStatsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvCornerPill("Back", Icons.Rounded.ChevronLeft, onClick = onBack)
 
-                TvSmallLogo(focusTeam.logoUrl, size = 68.dp, fallbackLabel = focusTeam.abbreviation)
+                TvTeamLogoBadge(focusTeam.logoUrl, size = 76.dp, fallbackLabel = focusTeam.abbreviation)
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(city, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White.copy(alpha = 0.85f))
@@ -342,6 +342,7 @@ fun TvStatsScreen(
                                 contentPadding = PaddingValues(bottom = 18.dp)
                             ) {
                                 items(stats, key = { it.label }) { s ->
+                                    var focused by remember { mutableStateOf(false) }
                                     val aV = s.awayValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
                                     val hV = s.homeValue.trim().removeSuffix("%").substringBefore("/").toFloatOrNull() ?: 0f
                                     val frac = (aV / (aV + hV).coerceAtLeast(1f)).coerceIn(0.06f, 0.94f)
@@ -349,7 +350,13 @@ fun TvStatsScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(TvTokens.RadiusMd))
-                                            .background(TvTokens.SurfaceContainer)
+                                            .background(if (focused) TvTokens.SurfaceContainerHighest else TvTokens.SurfaceContainer)
+                                            .border(
+                                                width = if (focused) 2.5.dp else 1.dp,
+                                                color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(TvTokens.RadiusMd)
+                                            )
+                                            .tvFocusableClick(onClick = {}, onFocusedChange = { focused = it })
                                             .padding(14.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
@@ -374,20 +381,41 @@ fun TvStatsScreen(
                                 Text("No standings available for ${game.league.label}.", color = TvTokens.OnSurfaceVariant)
                             }
                         } else {
-                            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LazyColumn(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp)
+                            ) {
                                 items(rows, key = { "${it.groupName}_${it.teamId}" }) { r ->
+                                    var focused by remember { mutableStateOf(false) }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(TvTokens.RadiusMd))
-                                            .background(if (r.isHighlighted) TvTokens.SecondaryContainer else TvTokens.SurfaceContainer)
+                                            .background(
+                                                when {
+                                                    focused -> TvTokens.SurfaceContainerHighest
+                                                    r.isHighlighted -> TvTokens.SecondaryContainer
+                                                    else -> TvTokens.SurfaceContainer
+                                                }
+                                            )
+                                            .border(
+                                                width = if (focused) 2.5.dp else if (r.isHighlighted) 1.5.dp else 1.dp,
+                                                color = when {
+                                                    focused -> TvTokens.FocusRing
+                                                    r.isHighlighted -> TvTokens.Primary
+                                                    else -> TvTokens.OutlineVariant.copy(alpha = 0.35f)
+                                                },
+                                                shape = RoundedCornerShape(TvTokens.RadiusMd)
+                                            )
+                                            .tvFocusableClick(onClick = {}, onFocusedChange = { focused = it })
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         Text("${r.rank}", fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, color = TvTokens.OnSurfaceVariant, modifier = Modifier.width(24.dp))
                                         TvSmallLogo(r.logoUrl, size = 22.dp)
-                                        Text(r.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TvTokens.OnSurface, modifier = Modifier.weight(1f), maxLines = 1)
+                                        Text(r.name, fontSize = 14.sp, fontWeight = if (r.isHighlighted || focused) FontWeight.Bold else FontWeight.SemiBold, color = TvTokens.OnSurface, modifier = Modifier.weight(1f), maxLines = 1)
                                         Text(r.statsSummary, fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurfaceVariant)
                                     }
                                 }

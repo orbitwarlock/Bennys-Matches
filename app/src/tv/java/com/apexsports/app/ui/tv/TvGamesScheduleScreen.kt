@@ -143,8 +143,8 @@ fun TvGamesScheduleScreen(
                     else -> Color.Transparent
                 }
                 val fg = when {
-                    focused -> Color(0xFF0B0D14)
-                    active -> Color.White
+                    focused -> TvTokens.FocusRingText
+                    active -> TvTokens.OnPrimaryContainer
                     else -> TvTokens.OnSurfaceVariant
                 }
                 val prevReq = SportFilterBucket.entries.getOrNull(idx - 1)?.let { railRequesters[it] }
@@ -223,12 +223,17 @@ fun TvGamesScheduleScreen(
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(opt.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (focused) Color(0xFF0B0D14) else Color.White, maxLines = 1)
+                        val dateFg = when {
+                            focused -> TvTokens.FocusRingText
+                            selected -> TvTokens.OnPrimaryContainer
+                            else -> TvTokens.OnSurface
+                        }
+                        Text(opt.label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = dateFg, maxLines = 1)
                         Text(
                             text = opt.date.format(SB_GS_DAY_FMT),
                             style = TabularTextStyles.clock,
                             fontSize = 10.sp,
-                            color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
+                            color = dateFg.copy(alpha = 0.78f)
                         )
                     }
                 }

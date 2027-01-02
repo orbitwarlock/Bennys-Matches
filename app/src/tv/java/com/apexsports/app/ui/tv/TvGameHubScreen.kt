@@ -250,7 +250,7 @@ fun TvGameHubScreen(
                             text = game.awayTeam.shortDisplayName.ifBlank { game.awayTeam.displayName },
                             fontSize = 30.sp,
                             fontWeight = FontWeight.Black,
-                            color = if (awayNameFocused) Color(0xFF0B0D14) else awayFg,
+                            color = if (awayNameFocused) TvTokens.FocusRingText else awayFg,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -284,7 +284,7 @@ fun TvGameHubScreen(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        TvSmallLogo(game.awayTeam.logoUrl, size = 66.dp, fallbackLabel = game.awayTeam.abbreviation)
+                        TvTeamLogoBadge(game.awayTeam.logoUrl, size = 72.dp, fallbackLabel = game.awayTeam.abbreviation)
                         if (!game.isUpcoming) {
                             Text(
                                 text = if (hideScores) "••" else game.awayTeam.score,
@@ -352,7 +352,7 @@ fun TvGameHubScreen(
                                     text = game.homeTeam.shortDisplayName.ifBlank { game.homeTeam.displayName },
                                     fontSize = 30.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = if (homeNameFocused) Color(0xFF0B0D14) else homeFg,
+                                    color = if (homeNameFocused) TvTokens.FocusRingText else homeFg,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
@@ -389,7 +389,7 @@ fun TvGameHubScreen(
                                 Text(v, fontSize = 12.sp, color = homeFg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        TvSmallLogo(game.homeTeam.logoUrl, size = 66.dp, fallbackLabel = game.homeTeam.abbreviation)
+                        TvTeamLogoBadge(game.homeTeam.logoUrl, size = 72.dp, fallbackLabel = game.homeTeam.abbreviation)
                     }
                 }
             }
@@ -468,14 +468,16 @@ fun TvGameHubScreen(
                     val isSelected = activeTileId == null
                     val bestReplay = replays.firstOrNull()
                     val bestLive = matchedChannels.firstOrNull()
+                    val primaryTileActive = isSelected || focused
+                    val primaryTileFg = if (primaryTileActive) TvTokens.OnPrimaryContainer else TvTokens.OnSurface
                     Column(
                         modifier = Modifier
                             .width(126.dp)
                             .height(92.dp)
                             .clip(RoundedCornerShape(TvTokens.RadiusLg))
-                            .background(if (isSelected || focused) TvTokens.PrimaryContainer else TvTokens.SurfaceContainerHigh)
+                            .background(if (primaryTileActive) TvTokens.PrimaryContainer else TvTokens.SurfaceContainerHigh)
                             .border(
-                                if (focused) 2.5.dp else 1.dp,
+                                if (focused) 3.dp else 1.dp,
                                 if (focused) TvTokens.FocusRing else if (isSelected) TvTokens.Primary else TvTokens.OutlineVariant,
                                 RoundedCornerShape(TvTokens.RadiusLg)
                             )
@@ -504,14 +506,14 @@ fun TvGameHubScreen(
                         Icon(
                             imageVector = Icons.Rounded.PlayCircle,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = primaryTileFg,
                             modifier = Modifier.size(30.dp)
                         )
                         Text(
                             text = if (game.isFinal) "Watch again" else "Watch now",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = primaryTileFg
                         )
                     }
                 }
@@ -519,6 +521,7 @@ fun TvGameHubScreen(
                 items(buckets, key = { "bkt_${it.id}" }) { bucket ->
                     var focused by remember { mutableStateOf(false) }
                     val isSelected = activeTileId == bucket.id
+                    val bucketFg = if (isSelected) TvTokens.OnSecondaryContainer else TvTokens.OnSurface
                     Column(
                         modifier = Modifier
                             .width(142.dp)
@@ -526,7 +529,7 @@ fun TvGameHubScreen(
                             .clip(RoundedCornerShape(TvTokens.RadiusLg))
                             .background(if (isSelected) TvTokens.SecondaryContainer else TvTokens.SurfaceContainerHigh)
                             .border(
-                                if (focused) 2.5.dp else 1.dp,
+                                if (focused) 3.dp else 1.dp,
                                 if (focused) TvTokens.FocusRing else if (isSelected) TvTokens.Primary else TvTokens.OutlineVariant,
                                 RoundedCornerShape(TvTokens.RadiusLg)
                             )
@@ -544,13 +547,13 @@ fun TvGameHubScreen(
                             text = bucket.title,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = bucketFg,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(bucket.subtitle, fontSize = 11.sp, color = TvTokens.OnSurfaceVariant)
-                            Text("${bucket.matches.size}", fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("${bucket.matches.size}", fontFamily = TvTokens.MonoFamily, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = bucketFg)
                         }
                     }
                 }

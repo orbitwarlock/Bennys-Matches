@@ -187,8 +187,8 @@ internal fun TvScoreBoxSettingsHub(
                     else -> Color.Transparent
                 }
                 val fg = when {
-                    focused -> Color(0xFF0B0D14)
-                    isSelected -> Color.White
+                    focused -> TvTokens.FocusRingText
+                    isSelected -> TvTokens.OnPrimaryContainer
                     else -> TvTokens.OnSurfaceVariant
                 }
                 val prevReq = panes.getOrNull(idx - 1)?.let { paneRequesters[it] }
@@ -400,7 +400,7 @@ internal fun TvScoreBoxSettingsHub(
                                         .background(TvTokens.PrimaryContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(pl.name.take(2).uppercase(), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    Text(pl.name.take(2).uppercase(), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.OnPrimaryContainer)
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(pl.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TvTokens.OnSurface, maxLines = 1)
@@ -533,12 +533,12 @@ internal fun TvScoreBoxSettingsHub(
                                 text = "Clear caches",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (rf) Color(0xFF0B0D14) else Color.White,
+                                color = if (rf) TvTokens.FocusRingText else Color.White,
                                 modifier = Modifier
                                     .tvFocusScale(rf, 1.04f)
                                     .clip(RoundedCornerShape(TvTokens.RadiusMd))
                                     .background(if (rf) TvTokens.FocusRing else Color(0xFFDC2626))
-                                    .border(if (rf) 3.dp else 0.dp, Color.White, RoundedCornerShape(TvTokens.RadiusMd))
+                                    .border(if (rf) 3.dp else 0.dp, TvTokens.FocusRing, RoundedCornerShape(TvTokens.RadiusMd))
                                     .tvFocusableClick(onClick = onClearCaches, onFocusedChange = { rf = it })
                                     .padding(horizontal = 16.dp, vertical = 9.dp)
                             )

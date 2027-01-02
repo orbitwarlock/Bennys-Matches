@@ -587,7 +587,7 @@ private fun TvUnifiedNavItem(
         else -> Color.Transparent
     }
     val fg = when {
-        focused -> Color(0xFF0B0D14)
+        focused -> TvTokens.FocusRingText
         tintOverride != null -> tintOverride
         selected -> TvTokens.OnSurface
         else -> TvTokens.OnSurfaceVariant.copy(alpha = 0.88f)
@@ -659,7 +659,7 @@ private fun TvUnifiedNavItem(
                 Text(
                     text = subtitle,
                     fontSize = 10.5.sp,
-                    color = if (focused) Color(0xFF0B0D14).copy(alpha = 0.65f) else TvTokens.OnSurfaceVariant,
+                    color = if (focused) TvTokens.FocusRingText.copy(alpha = 0.72f) else TvTokens.OnSurfaceVariant,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
@@ -718,7 +718,7 @@ private fun TvUnifiedLogoItem(
             text = label,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface,
+            color = if (focused) TvTokens.FocusRingText else TvTokens.OnSurface,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

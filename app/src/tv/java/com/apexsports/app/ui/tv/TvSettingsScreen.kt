@@ -1294,8 +1294,8 @@ fun TvSettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(Icons.Rounded.ArrowUpward, "Move up", tint = if (upFocused) Color(0xFF0B0D14) else TvTokens.OnSurface, modifier = Modifier.size(14.dp))
-                                        Text("Up", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (upFocused) Color(0xFF0B0D14) else TvTokens.OnSurface)
+                                        Icon(Icons.Rounded.ArrowUpward, "Move up", tint = if (upFocused) TvTokens.FocusRingText else TvTokens.OnSurface, modifier = Modifier.size(14.dp))
+                                        Text("Up", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (upFocused) TvTokens.FocusRingText else TvTokens.OnSurface)
                                     }
                                 }
                                 if (idx < enabledInOrder.lastIndex) {
@@ -1322,8 +1322,8 @@ fun TvSettingsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (dnFocused) Color(0xFF0B0D14) else TvTokens.OnSurface, modifier = Modifier.size(14.dp))
-                                        Text("Down", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (dnFocused) Color(0xFF0B0D14) else TvTokens.OnSurface)
+                                        Icon(Icons.Rounded.ArrowDownward, "Move down", tint = if (dnFocused) TvTokens.FocusRingText else TvTokens.OnSurface, modifier = Modifier.size(14.dp))
+                                        Text("Down", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = if (dnFocused) TvTokens.FocusRingText else TvTokens.OnSurface)
                                     }
                                 }
                             }
@@ -1582,8 +1582,8 @@ fun TvSettingsScreen(
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     color = when {
-                                                        followed -> Color.White
-                                                        focused -> Color(0xFF0B0D14)
+                                                        followed -> TvTokens.OnPrimaryContainer
+                                                        focused -> TvTokens.FocusRingText
                                                         else -> TvTokens.OnSurfaceVariant
                                                     }
                                                 )
@@ -2101,7 +2101,7 @@ private fun TvLeagueLogoTile(
                     .background(TvTokens.PrimaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = TvTokens.OnPrimaryContainer)
             }
         }
         Column(
@@ -2196,9 +2196,9 @@ private fun TvApiActionButton(
         else -> TvTokens.PrimaryContainer
     }
     val fg = when {
-        focused -> Color(0xFF0B0D14)
+        focused -> TvTokens.FocusRingText
         danger -> TvTokens.Error
-        else -> Color.White
+        else -> TvTokens.OnPrimaryContainer
     }
     Text(
         text = label,

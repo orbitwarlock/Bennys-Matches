@@ -1197,6 +1197,36 @@ fun TvSmallLogo(
 }
 
 /**
+ * Team logo crest inside a dark translucent circular badge with a subtle white rim
+ * so team-colored logos (e.g., red Raptors crest on a red Raptors panel) always stay
+ * crisp and readable on every team color split and every app theme.
+ */
+@Composable
+fun TvTeamLogoBadge(
+    logoUrl: String?,
+    size: Dp,
+    fallbackLabel: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val innerPad = if (size <= 32.dp) 3.dp else (size * 0.14f).coerceAtLeast(4.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xB80E111A))
+            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+            .padding(innerPad),
+        contentAlignment = Alignment.Center
+    ) {
+        TvSmallLogo(
+            logoUrl = logoUrl,
+            size = (size - innerPad * 2).coerceAtLeast(12.dp),
+            fallbackLabel = fallbackLabel
+        )
+    }
+}
+
+/**
  * Clean stacked Settings row matching the unified ScoreBoxTV design system
  * (solid white fill + dark text + crisp scale zoom when D-pad focused!).
  */
@@ -1211,8 +1241,8 @@ fun TvSettingsRow(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = if (focused) TvTokens.FocusRing else TvTokens.SurfaceContainer
-    val primary = if (focused) Color(0xFF0B0D14) else TvTokens.OnSurface
-    val secondary = if (focused) Color(0xFF0B0D14).copy(alpha = 0.70f) else TvTokens.OnSurfaceVariant
+    val primary = if (focused) TvTokens.FocusRingText else TvTokens.OnSurface
+    val secondary = if (focused) TvTokens.FocusRingText.copy(alpha = 0.72f) else TvTokens.OnSurfaceVariant
 
     Row(
         modifier = modifier
@@ -1230,7 +1260,7 @@ fun TvSettingsRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            Icon(icon, null, tint = if (focused) Color(0xFF0B0D14) else TvTokens.Primary, modifier = Modifier.size(20.dp))
+            Icon(icon, null, tint = if (focused) TvTokens.FocusRingText else TvTokens.Primary, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(12.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -1257,7 +1287,7 @@ fun TvSettingsRow(
                 text = trailing,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (focused) Color(0xFF0B0D14) else TvTokens.Primary,
+                color = if (focused) TvTokens.FocusRingText else TvTokens.Primary,
                 modifier = Modifier.padding(end = 8.dp)
             )
         }
