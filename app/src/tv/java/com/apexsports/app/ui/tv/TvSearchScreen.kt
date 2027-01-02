@@ -107,10 +107,10 @@ fun TvSearchScreen(
     var networkHits by remember { mutableStateOf<List<TvNetworkDef>>(emptyList()) }
     var replayHits by remember { mutableStateOf<List<ReplayEventGroup>>(emptyList()) }
 
-    // Pre-normalize channel name/group ONCE per playlist emission off-main (eliminates 30k-50k .lowercase() calls per keystroke!)
+    // Reuse cached pre-normalized index when revisiting Search; invalidates automatically when playlist list changes.
     LaunchedEffect(allChannels) {
         searchIndex = withContext(Dispatchers.Default) {
-            TvSearchEngine.buildChannelIndex(allChannels)
+            TvSearchEngine.getOrBuildChannelIndex(allChannels)
         }
         indexReady = true
     }
@@ -525,6 +525,31 @@ internal object TvSearchEngine {
         val networks: List<TvNetworkDef>,
         val replays: List<ReplayEventGroup>
     )
+
+    private data class CachedChannelIndex(
+        val sourceRef: java.lang.ref.WeakReference<List<IptvChannel>>,
+        val sourceSize: Int,
+        val index: List<IndexedSearchChannel>
+    )
+
+    @Volatile private var cachedIndexRef: java.lang.ref.WeakReference<CachedChannelIndex>? = null
+
+    fun clearCache() {
+        cachedIndexRef = null
+    }
+
+    fun getOrBuildChannelIndex(channels: List<IptvChannel>): List<IndexedSearchChannel> {
+        if (channels.isEmpty()) return emptyList()
+        val cached = cachedIndexRef?.get()
+        if (cached != null && cached.sourceSize == channels.size && cached.sourceRef.get() === channels) {
+            return cached.index
+        }
+        val built = buildChannelIndex(channels)
+        cachedIndexRef = java.lang.ref.WeakReference(
+            CachedChannelIndex(java.lang.ref.WeakReference(channels), channels.size, built)
+        )
+        return built
+    }
 
     fun buildChannelIndex(channels: List<IptvChannel>): List<IndexedSearchChannel> =
         ArrayList<IndexedSearchChannel>(channels.size).apply {

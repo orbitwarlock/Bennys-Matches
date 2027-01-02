@@ -71,7 +71,8 @@ class ScoresViewModel(
     private val iptvRepository: IptvRepository,
     private val settingsRepository: SettingsRepository,
     private val playbackManager: PlaybackManager,
-    private val gameAlertTracker: com.apexsports.app.core.GameAlertTracker? = null
+    private val gameAlertTracker: com.apexsports.app.core.GameAlertTracker? = null,
+    sharedChannelIndexFlow: StateFlow<BroadcastMatcher.ChannelIndex>? = null
 ) : ViewModel() {
 
     private val _selectedLeague = MutableStateFlow(League.ALL)
@@ -94,6 +95,7 @@ class ScoresViewModel(
     private val _selectedGame = MutableStateFlow<Game?>(null)
     private var fetchJob: Job? = null
     private var fetchSeq = 0L
+    @Volatile private var initialFetchCompleted = false
 
     private val visibleLeaguesFlow = combine(
         settingsRepository.leagueOrder,
@@ -107,7 +109,7 @@ class ScoresViewModel(
         settingsRepository.favoriteTeams
     ) { (list) -> list.map { it.key }.toSet() }
 
-    private val channelIndexFlow = iptvRepository.channels
+    private val channelIndexFlow = sharedChannelIndexFlow ?: iptvRepository.channels
         .map { BroadcastMatcher.buildIndex(it) }
         .flowOn(Dispatchers.Default)
 
@@ -290,12 +292,16 @@ class ScoresViewModel(
     init {
         // Paint cached SQLite games instantaneously while refreshing silently in background
         viewModelScope.launch {
-            val cached = espnRepository.loadInstantCachedGames()
-            if (cached.isNotEmpty() && _games.value.isEmpty()) {
-                _games.value = cached
-                _isLoading.value = false
+            try {
+                val cached = espnRepository.loadInstantCachedGames()
+                if (cached.isNotEmpty() && _games.value.isEmpty()) {
+                    _games.value = cached
+                    _isLoading.value = false
+                }
+                fetchGames(forceRefresh = false, showPullIndicator = false)
+            } finally {
+                initialFetchCompleted = true
             }
-            fetchGames(forceRefresh = false, showPullIndicator = false)
         }
     }
 
@@ -440,6 +446,7 @@ class ScoresViewModel(
     }
 
     fun pollIfNeeded(nowEpochMillis: Long = System.currentTimeMillis()) {
+        if (!initialFetchCompleted || fetchJob?.isActive == true) return
         val state = uiState.value
         if (shouldPollScores(state, nowEpochMillis)) {
             fetchGames(forceRefresh = true, showPullIndicator = false, silent = true)

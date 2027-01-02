@@ -1,7 +1,9 @@
 package com.apexsports.app
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
 import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -13,6 +15,7 @@ import com.apexsports.app.core.PlaylistRefreshJobService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -35,7 +38,8 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
             container.iptvRepository.loadCachedPlaylists()
             val schedule = container.settingsRepository.playlistRefreshSchedule.first()
             PlaylistRefreshJobService.schedule(this@ApexSportsApp, schedule)
-            // Automatically check GitHub Releases for a newer version on app launch
+            // Defer OTA check slightly so GitHub TLS/JSON work never competes with cold-start Home & scores.
+            delay(4_000L)
             runCatching { com.apexsports.app.core.AppUpdater.checkAndNotify(this@ApexSportsApp) }
         }
     }
@@ -57,16 +61,31 @@ class ApexSportsApp : Application(), ImageLoaderFactory {
     }
 
     /**
-     * Global Coil cache tuned per device flavor:
-     * - TV (`BuildConfig.IS_TV`): 16% RAM, ARGB_8888 logos (sharp crests), 64 MB disk cache.
-     * - Mobile: 20% RAM, 80 MB disk cache for fast logo scrolling.
+     * Global Coil cache tuned per device flavor and RAM headroom:
+     * - Constrained TV (<=2.6 GB / low-RAM, e.g. Onn 4K): 12% RAM, 64 MB disk cache.
+     * - Higher-RAM TV: 16% RAM, 64 MB disk cache.
+     * - Mobile: 20% RAM, 80 MB disk cache.
+     * Shares [NetworkModule.imageOkHttpClient] connection pool without double-caching in OkHttp disk cache.
      */
     override fun newImageLoader(): ImageLoader {
         val isTv = BuildConfig.IS_TV
+        val memPercent = if (!isTv) {
+            0.20
+        } else {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val lowRam = am?.isLowRamDevice == true
+            val totalMb = am?.let {
+                val info = ActivityManager.MemoryInfo()
+                it.getMemoryInfo(info)
+                info.totalMem / (1024L * 1024L)
+            } ?: 0L
+            if (lowRam || totalMb in 1L..2_600L) 0.12 else 0.16
+        }
         return ImageLoader.Builder(this)
+            .okHttpClient { NetworkModule.imageOkHttpClient }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (isTv) 0.16 else 0.20)
+                    .maxSizePercent(memPercent)
                     .build()
             }
             .diskCache {

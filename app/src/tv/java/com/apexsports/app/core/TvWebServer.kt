@@ -296,7 +296,9 @@ class TvWebServer(
                     writeJson(socket, 404, buildJsonObject { put("ok", false); put("error", "Game not found") }.toString())
                 } else {
                     val matches = withContext(Dispatchers.Default) {
-                        val idx = BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
+                        val sharedIdx = container.channelIndexFlow.value
+                        val idx = if (!sharedIdx.isEmpty) sharedIdx
+                        else BroadcastMatcher.buildIndex(container.iptvRepository.channels.value)
                         BroadcastMatcher.matchGameIndexed(game, idx).take(25)
                     }
                     val arr = buildJsonArray {

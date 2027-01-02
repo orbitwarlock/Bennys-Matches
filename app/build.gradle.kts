@@ -33,8 +33,8 @@ android {
         create("tv") {
             dimension = "device"
             applicationId = "com.apexsports.app.tv"
-            versionCode = 52
-            versionName = "1.9.23"
+            versionCode = 53
+            versionName = "1.9.24"
             buildConfigField("boolean", "IS_TV", "true")
             resValue("string", "app_name", "Benny\\'s Matches TV")
         }
@@ -65,6 +65,13 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    composeCompiler {
+        if (providers.gradleProperty("composeMetrics").orNull == "true") {
+            reportsDestination = layout.buildDirectory.dir("compose_metrics")
+            metricsDestination = layout.buildDirectory.dir("compose_metrics")
+        }
     }
 
     packaging {

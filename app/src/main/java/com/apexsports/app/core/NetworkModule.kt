@@ -16,12 +16,22 @@ import java.util.concurrent.TimeUnit
 
 object NetworkModule {
 
-    private var httpCache: Cache? = null
+    @Volatile private var appCacheDir: File? = null
+    @Volatile private var httpCache: Cache? = null
+    private val apiConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
 
+    /** Pure field write (zero main-thread disk I/O); Cache opens lazily on first API call. */
     fun initDiskCache(context: Context) {
-        if (httpCache == null) {
-            val cacheDir = File(context.cacheDir, "http_cache")
-            httpCache = Cache(cacheDir, 20L * 1024L * 1024L) // 20 MB HTTP disk cache
+        if (appCacheDir == null) {
+            appCacheDir = context.applicationContext.cacheDir
+        }
+    }
+
+    private fun getOrCreateHttpCache(): Cache? {
+        httpCache?.let { return it }
+        val dir = appCacheDir ?: return null
+        return synchronized(this) {
+            httpCache ?: Cache(File(dir, "http_cache"), 20L * 1024L * 1024L).also { httpCache = it }
         }
     }
 
@@ -38,7 +48,8 @@ object NetworkModule {
 
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .apply { httpCache?.let { cache(it) } }
+            .connectionPool(apiConnectionPool)
+            .apply { getOrCreateHttpCache()?.let { cache(it) } }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
@@ -57,6 +68,27 @@ object NetworkModule {
                 if (com.apexsports.app.BuildConfig.DEBUG) {
                     addInterceptor(loggingInterceptor)
                 }
+            }
+            .build()
+    }
+
+    /**
+     * Dedicated Coil image OkHttpClient sharing [apiConnectionPool] with no HTTP disk cache
+     * (so logos are not double-cached in both Coil's disk cache and OkHttp's JSON cache)
+     * and no debug logging interceptor overhead.
+     */
+    val imageOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(apiConnectionPool)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val request = chain.request().newBuilder()
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) ApexSports/1.0")
+                    .build()
+                chain.proceed(request)
             }
             .build()
     }

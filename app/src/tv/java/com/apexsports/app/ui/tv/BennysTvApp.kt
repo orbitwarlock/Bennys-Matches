@@ -147,7 +147,8 @@ fun BennysTvApp(container: AppContainer) {
                 iptvRepository = container.iptvRepository,
                 settingsRepository = container.settingsRepository,
                 playbackManager = container.playbackManager,
-                gameAlertTracker = container.gameAlertTracker
+                gameAlertTracker = container.gameAlertTracker,
+                sharedChannelIndexFlow = container.channelIndexFlow
             )
         }
     )
@@ -301,7 +302,10 @@ fun BennysTvApp(container: AppContainer) {
     DisposableEffect(tvWebServer) {
         tvWebServer.start()
         val app = context.applicationContext as? com.apexsports.app.ApexSportsApp
-        app?.onTvMemoryTrim = { TvNetworkCatalog.clearCache() }
+        app?.onTvMemoryTrim = {
+            TvNetworkCatalog.clearCache()
+            TvSearchEngine.clearCache()
+        }
         onDispose {
             app?.onTvMemoryTrim = null
             tvWebServer.stop()

@@ -1143,7 +1143,7 @@ fun TvBackdropPhoto(
             .size(640, 360)
             .precision(Precision.INEXACT)
             .allowRgb565(true)
-            .crossfade(true)
+            .crossfade(false)
             .build()
     }
     AsyncImage(

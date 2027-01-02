@@ -199,7 +199,8 @@ fun ApexNavGraph(
                             iptvRepository = container.iptvRepository,
                             settingsRepository = container.settingsRepository,
                             playbackManager = container.playbackManager,
-                            gameAlertTracker = container.gameAlertTracker
+                            gameAlertTracker = container.gameAlertTracker,
+                            sharedChannelIndexFlow = container.channelIndexFlow
                         )
                     }
                 )
@@ -261,7 +262,8 @@ fun ApexNavGraph(
                             iptvRepository = container.iptvRepository,
                             settingsRepository = container.settingsRepository,
                             playbackManager = container.playbackManager,
-                            gameAlertTracker = container.gameAlertTracker
+                            gameAlertTracker = container.gameAlertTracker,
+                            sharedChannelIndexFlow = container.channelIndexFlow
                         )
                     }
                 )
