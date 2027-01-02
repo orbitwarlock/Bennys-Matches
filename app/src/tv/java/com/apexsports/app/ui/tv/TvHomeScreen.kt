@@ -55,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1397,6 +1398,9 @@ fun TvStitchFilterPill(
     label: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    logoUrl: String? = null,
+    fallbackIcon: ImageVector? = null,
+    fallbackLabel: String? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1410,12 +1414,8 @@ fun TvStitchFilterPill(
         selected -> TvTokens.OnPrimaryContainer
         else -> TvTokens.OnSurfaceVariant
     }
-    Text(
-        text = label,
-        fontSize = 12.sp,
-        fontWeight = if (focused || selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-        color = fg,
-        maxLines = 1,
+    val hasLogo = !logoUrl.isNullOrBlank() || fallbackIcon != null
+    Row(
         modifier = modifier
             .tvFocusScale(focused, 1.05f)
             .clip(RoundedCornerShape(TvTokens.RadiusFull))
@@ -1426,8 +1426,31 @@ fun TvStitchFilterPill(
                 shape = RoundedCornerShape(TvTokens.RadiusFull)
             )
             .tvFocusableClick(onClick = onClick, onFocusedChange = { focused = it })
-            .padding(horizontal = 13.dp, vertical = 6.dp)
-    )
+            .padding(
+                start = if (hasLogo) 8.dp else 13.dp,
+                end = 13.dp,
+                top = if (hasLogo) 5.dp else 6.dp,
+                bottom = if (hasLogo) 5.dp else 6.dp
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (hasLogo) {
+            TvSmallLogo(
+                logoUrl = logoUrl,
+                size = 17.dp,
+                fallbackIcon = fallbackIcon,
+                fallbackLabel = fallbackLabel ?: label
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (focused || selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable
@@ -1516,7 +1539,7 @@ private fun TvReplaysScreen(
     }
 
     val leagueOptions = remember(groups) {
-        listOf("All Leagues") + groups.map { it.game.league.label }.distinct().take(6)
+        listOf<League?>(null) + groups.map { it.game.league }.distinct().take(6)
     }
     val visibleGroups = remember(groups, selectedLeague) {
         groups.filter { selectedLeague == "All Leagues" || it.game.league.label == selectedLeague }
@@ -1558,13 +1581,17 @@ private fun TvReplaysScreen(
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(leagueOptions, key = { _, lg -> "rl_$lg" }) { idx, lg ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            itemsIndexed(leagueOptions, key = { _, lg -> "rl_${lg?.id ?: "all"}" }) { idx, lg ->
+                val pillLabel = lg?.label ?: "All Leagues"
                 TvStitchFilterPill(
-                    label = lg,
-                    selected = selectedLeague == lg,
+                    label = pillLabel,
+                    selected = selectedLeague == pillLabel,
+                    logoUrl = lg?.cdnLogoUrl,
+                    fallbackIcon = lg?.let { leagueFallbackIcon(it) },
+                    fallbackLabel = lg?.label,
                     modifier = if (idx == 0) Modifier.focusRequester(initialFocusRequester) else Modifier
-                ) { selectedLeague = lg }
+                ) { selectedLeague = pillLabel }
             }
         }
 
@@ -1591,13 +1618,20 @@ private fun TvReplaysScreen(
                                 val top = group.candidates.firstOrNull()
                                 val awayC = vividTeamColor(parseHexColor(g.awayTeam.colorHex, Color(0xFF9C131C)), Color(0xFF9C131C))
                                 val homeC = vividTeamColor(parseHexColor(g.homeTeam.colorHex, Color(0xFF1B458F)), Color(0xFF1B458F))
+                                val awayFg = contrastTextOn(awayC)
+                                val homeFg = contrastTextOn(homeC)
                                 var focused by remember { mutableStateOf(false) }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .tvFocusScale(focused, 1.028f)
                                         .clip(RoundedCornerShape(TvTokens.RadiusXl))
                                         .background(TvTokens.SurfaceContainer)
-                                        .border(if (focused) 2.5.dp else 1.dp, if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.65f), RoundedCornerShape(TvTokens.RadiusXl))
+                                        .border(
+                                            width = if (focused) 3.dp else 1.dp,
+                                            color = if (focused) TvTokens.FocusRing else TvTokens.OutlineVariant.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(TvTokens.RadiusXl)
+                                        )
                                         .tvFocusableClick(
                                             onClick = {
                                                 if (top == null) return@tvFocusableClick
@@ -1607,23 +1641,155 @@ private fun TvReplaysScreen(
                                             onFocusedChange = { focused = it }
                                         )
                                 ) {
-                                    Box(modifier = Modifier.fillMaxWidth().height(152.dp)) {
-                                        TvDiagonalSplitBackground(awayC, homeC, diagonalRatio = 0.12f, modifier = Modifier.matchParentSize())
-                                        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(g.league.label.uppercase(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 7.dp, vertical = 2.dp))
-                                                Text("FT", fontFamily = TvTokens.MonoFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 7.dp, vertical = 2.dp))
-                                            }
-                                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(g.awayTeam.shortDisplayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
-                                                    Text(if (spoilerFree) "••" else g.awayTeam.score, style = TabularTextStyles.scoreSheet, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Box(modifier = Modifier.fillMaxWidth().height(166.dp)) {
+                                        TvDiagonalSplitBackground(
+                                            awayColor = awayC,
+                                            homeColor = homeC,
+                                            diagonalRatio = 0.08f,
+                                            modifier = Modifier.matchParentSize()
+                                        )
+                                        // Subtle edge vignette keeps white/light halves readable while grounding crests
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        0.0f to Color.Black.copy(alpha = 0.16f),
+                                                        0.48f to Color.Black.copy(alpha = 0.02f),
+                                                        1.0f to Color.Black.copy(alpha = 0.22f)
+                                                    )
+                                                )
+                                        )
+                                        Column(
+                                            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 11.dp),
+                                            verticalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            // Top: League logo + name pill (left) | FT badge (right)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                                        .background(Color(0x9E0A0C12))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(TvTokens.RadiusFull))
+                                                        .padding(start = 5.dp, end = 8.dp, top = 3.dp, bottom = 3.dp)
+                                                ) {
+                                                    TvSmallLogo(
+                                                        logoUrl = g.league.cdnLogoUrl,
+                                                        size = 15.dp,
+                                                        fallbackIcon = leagueFallbackIcon(g.league),
+                                                        fallbackLabel = g.league.label
+                                                    )
+                                                    Text(
+                                                        text = g.league.label.uppercase(),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        maxLines = 1
+                                                    )
                                                 }
-                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(g.homeTeam.shortDisplayName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f))
-                                                    Text(if (spoilerFree) "••" else g.homeTeam.score, style = TabularTextStyles.scoreSheet, fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                Text(
+                                                    text = "FT",
+                                                    fontFamily = TvTokens.MonoFamily,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(TvTokens.RadiusFull))
+                                                        .background(Color(0x9E0A0C12))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(TvTokens.RadiusFull))
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+
+                                            // Center: Away crest + name (left) | Scores / spoiler dots pill (middle) | Home crest + name (right)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                // Away side
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    TvTeamLogoBadge(
+                                                        logoUrl = g.awayTeam.logoUrl,
+                                                        size = 54.dp,
+                                                        fallbackLabel = g.awayTeam.abbreviation
+                                                    )
+                                                    Text(
+                                                        text = g.awayTeam.shortDisplayName.ifBlank { g.awayTeam.displayName },
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = awayFg,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                }
+
+                                                // Centered Score / Spoiler-free Pill straddling diagonal seam
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color(0xB80A0C12))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(10.dp))
+                                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (spoilerFree) "••" else g.awayTeam.score,
+                                                        style = TabularTextStyles.scoreSheet,
+                                                        fontSize = 17.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = Color.White
+                                                    )
+                                                    Text(
+                                                        text = "–",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White.copy(alpha = 0.48f)
+                                                    )
+                                                    Text(
+                                                        text = if (spoilerFree) "••" else g.homeTeam.score,
+                                                        style = TabularTextStyles.scoreSheet,
+                                                        fontSize = 17.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = Color.White
+                                                    )
+                                                }
+
+                                                // Home side
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    TvTeamLogoBadge(
+                                                        logoUrl = g.homeTeam.logoUrl,
+                                                        size = 54.dp,
+                                                        fallbackLabel = g.homeTeam.abbreviation
+                                                    )
+                                                    Text(
+                                                        text = g.homeTeam.shortDisplayName.ifBlank { g.homeTeam.displayName },
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.Black,
+                                                        color = homeFg,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
                                                 }
                                             }
+                                            Spacer(Modifier.height(1.dp))
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {

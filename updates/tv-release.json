@@ -1,8 +1,8 @@
 {
-  "versionCode": 48,
-  "versionName": "1.9.19",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.19.apk",
-  "sha256": "9462450c58d39ad905d2b0bc9c5d8887064be25f386ea00fbf729dc9ad5daa6e",
-  "releaseNotes": "v1.9.19 (TV Only): Fixes the overlapping white scrubber tooltip pill in the TV video player by moving it to a dedicated top lane with theme-safe contrast and subtle rim; upgrades scrubber focus styling with a white pill halo, taller track + buffered bar, and 18dp white thumb with red ring & glow; lets Back cancel a pending seek before closing the overlay; allows pressing Down from the scrubber (even while the player menu is open) to reveal and focus the Live games carousel, with Up returning to the scrubber. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
+  "versionCode": 49,
+  "versionName": "1.9.20",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.20.apk",
+  "sha256": "3056a30d1dff6ec7c1cfa49660e92b199642a3494a74582cf481c716946f9018",
+  "releaseNotes": "v1.9.20 (TV Only): Redesigns TV Replays cards to fix invisible white-on-white team text and match the Home diagonal layout — puts Away/Home teams on opposite sides with prominent 54dp Dark Glass TvTeamLogoBadge crests and team names underneath using automatic contrastTextOn() ink, centers scores/spoiler-free dots in a frosted dark pill straddling the seam, adds subtle top/bottom vignette and 3dp focus zoom, and displays league logos + names on both card badges and the top filter pills. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }
