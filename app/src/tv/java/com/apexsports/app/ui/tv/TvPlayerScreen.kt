@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -151,6 +152,8 @@ fun TvPlayerScreen(
     val player = remember { playbackManager.getOrCreatePlayer() }
     val rootFocus = remember { FocusRequester() }
     val primaryOsdFocus = remember { FocusRequester() }
+    val seekBarFocus = remember { FocusRequester() }
+    val filmstripFirstFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
@@ -158,6 +161,8 @@ fun TvPlayerScreen(
     var activeDrawer by remember { mutableStateOf(TvPlayerDrawer.NONE) }
     var showTicker by remember { mutableStateOf(false) }
     var showFilmstrip by remember { mutableStateOf(false) }
+    var filmstripOpenedOverOsd by remember { mutableStateOf(false) }
+    var wasFilmstripVisible by remember { mutableStateOf(false) }
     var lastChannel by remember { mutableStateOf<IptvChannel?>(null) }
     var currentChannelTrack by remember { mutableStateOf<IptvChannel?>(null) }
     var actionMenuGame by remember { mutableStateOf<Game?>(null) }
@@ -203,17 +208,21 @@ fun TvPlayerScreen(
     }
 
     // Focus ONLY on open/close transitions so scrolling through OSD options NEVER jumps back to Play/Pause!
-    LaunchedEffect(showOsd, activeDrawer) {
+    LaunchedEffect(showOsd, showFilmstrip, activeDrawer) {
         withFrameNanos { }
         withFrameNanos { }
         if (activeDrawer != TvPlayerDrawer.NONE && activeDrawer != wasDrawerOpen) {
             runCatching { drawerFocus.requestFocus() }
-        } else if (showOsd && activeDrawer == TvPlayerDrawer.NONE && (!wasOsdVisible || wasDrawerOpen != TvPlayerDrawer.NONE)) {
-            runCatching { primaryOsdFocus.requestFocus() }
-        } else if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
+        } else if (showFilmstrip && !wasFilmstripVisible && activeDrawer == TvPlayerDrawer.NONE) {
+            runCatching { filmstripFirstFocus.requestFocus() }
+        } else if (showOsd && !showFilmstrip && activeDrawer == TvPlayerDrawer.NONE && (!wasOsdVisible || wasDrawerOpen != TvPlayerDrawer.NONE || wasFilmstripVisible)) {
+            val target = if (wasFilmstripVisible) seekBarFocus else primaryOsdFocus
+            runCatching { target.requestFocus() }
+        } else if (!showOsd && !showFilmstrip && activeDrawer == TvPlayerDrawer.NONE) {
             runCatching { rootFocus.requestFocus() }
         }
         wasOsdVisible = showOsd
+        wasFilmstripVisible = showFilmstrip
         wasDrawerOpen = activeDrawer
     }
 
@@ -225,9 +234,9 @@ fun TvPlayerScreen(
         }
     }
 
-    // Auto-hide OSD only after 7s of NO D-pad input (never hides/jumps while scrolling options!)
-    LaunchedEffect(showOsd, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame, interactionTick, seekBarFocused) {
-        if (showOsd && activeDrawer == TvPlayerDrawer.NONE && actionMenuGame == null && !seekBarFocused && state.isPlaying && state.errorMessage == null) {
+    // Auto-hide OSD only after 7s of NO D-pad input (never hides/jumps while scrolling options, scrubbing, or browsing live games!)
+    LaunchedEffect(showOsd, showFilmstrip, activeDrawer, state.isPlaying, state.errorMessage, actionMenuGame, interactionTick, seekBarFocused) {
+        if (showOsd && !showFilmstrip && activeDrawer == TvPlayerDrawer.NONE && actionMenuGame == null && !seekBarFocused && state.isPlaying && state.errorMessage == null) {
             delay(7_000L)
             showOsd = false
         }
@@ -353,14 +362,24 @@ fun TvPlayerScreen(
         }
     }
 
+    val liveOnlyCarousel = remember(liveGames) {
+        liveGames.filter { it.isLive }.ifEmpty { liveGames.take(10) }
+    }
+
     BackHandler {
         when {
             actionMenuGame != null -> actionMenuGame = null
             activeDrawer != TvPlayerDrawer.NONE -> {
                 activeDrawer = TvPlayerDrawer.NONE
             }
+            pendingSeekMs >= 0L -> {
+                pendingSeekMs = -1L
+                pendingSeekLabel = ""
+                consecutiveSeekCount = 0L
+            }
             showFilmstrip -> {
                 showFilmstrip = false
+                if (!filmstripOpenedOverOsd) showOsd = false
             }
             showOsd -> {
                 showOsd = false
@@ -419,7 +438,7 @@ fun TvPlayerScreen(
                 }
 
                 // When the Seek Bar is highlighted, Left/Right scrubs fast & OK commits immediately!
-                if (seekBarFocused && showOsd && activeDrawer == TvPlayerDrawer.NONE) {
+                if (seekBarFocused && (showOsd || showFilmstrip) && activeDrawer == TvPlayerDrawer.NONE) {
                     when (code) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
                             performFastScrub(-1)
@@ -463,14 +482,28 @@ fun TvPlayerScreen(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
-                            if (liveGames.any { it.isLive }) {
-                                showFilmstrip = !showFilmstrip
-                            } else {
-                                activeDrawer = TvPlayerDrawer.CHANNELS
+                        when {
+                            activeDrawer != TvPlayerDrawer.NONE -> false
+                            !showOsd && !showFilmstrip -> {
+                                if (liveOnlyCarousel.isNotEmpty()) {
+                                    filmstripOpenedOverOsd = false
+                                    showFilmstrip = true
+                                } else {
+                                    activeDrawer = TvPlayerDrawer.CHANNELS
+                                }
+                                true
                             }
-                            true
-                        } else false
+                            showOsd && !showFilmstrip && seekBarFocused -> {
+                                if (liveOnlyCarousel.isNotEmpty()) {
+                                    filmstripOpenedOverOsd = true
+                                    showFilmstrip = true
+                                } else {
+                                    activeDrawer = TvPlayerDrawer.CHANNELS
+                                }
+                                true
+                            }
+                            else -> false
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (!showOsd && activeDrawer == TvPlayerDrawer.NONE) {
@@ -615,9 +648,6 @@ fun TvPlayerScreen(
         // Slide-up Live games carousel lives natively inside the ScoreBox bottom overlay below!
 
         // EXACT ScoreBoxTV Bottom Player Overlay + Slide-Up "Live games · N" Carousel (per user's videos & request!)
-        val liveOnlyCarousel = remember(liveGames) {
-            liveGames.filter { it.isLive }.ifEmpty { liveGames.take(10) }
-        }
         val activeGame = matchedGameForStats
         val nowClockText = remember(interactionTick) {
             Instant.now().atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("h:mm a"))
@@ -649,8 +679,8 @@ fun TvPlayerScreen(
                             1.0f to Color(0xF5080A0F)
                         )
                     )
-                    .padding(horizontal = 26.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 26.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Row 1: Crisp light Score Pill (left) + Hints & Clock (right)
                 Row(
@@ -699,9 +729,9 @@ fun TvPlayerScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            text = if (seekBarFocused) "◄► Move • OK Jump • Back cancel"
-                            else if (showFilmstrip) "◄► Browse live games • OK Switch"
-                            else "▲ Jump back or ahead  •  ↓ Live games",
+                            text = if (seekBarFocused) "◄► Seek • OK Jump • ↓ Live games • Back cancel"
+                            else if (showFilmstrip) "◄► Browse live games • OK Switch • ↑ Scrubber"
+                            else "▲ Jump back or ahead  •  ↓ Scrubber / Live games",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.80f)
@@ -742,6 +772,7 @@ fun TvPlayerScreen(
                                 .background(Color.White)
                                 .border(if (pauseFocused) 2.5.dp else 0.dp, if (pauseFocused) TvTokens.Primary else Color.Transparent, CircleShape)
                                 .focusRequester(primaryOsdFocus)
+                                .focusProperties { down = seekBarFocus }
                                 .onFocusChanged { pauseFocused = it.isFocused }
                                 .clickable(interactionSource = pauseInteraction, indication = null) { playbackManager.togglePlayPause() },
                             contentAlignment = Alignment.Center
@@ -769,62 +800,124 @@ fun TvPlayerScreen(
                             icon = Icons.Rounded.SwapHoriz,
                             compactLabel = "${state.queue.size}",
                             expandedLabel = "Other feeds ${state.queue.size}",
+                            modifier = Modifier.focusProperties { down = seekBarFocus },
                             onClick = { activeDrawer = TvPlayerDrawer.CHANNELS }
                         )
                         ScoreBoxExpandingIconPill(
                             icon = Icons.Rounded.GridView,
                             compactLabel = "",
                             expandedLabel = "Multiview",
+                            modifier = Modifier.focusProperties { down = seekBarFocus },
                             onClick = onOpenMultiview
                         )
                         ScoreBoxExpandingIconPill(
                             icon = Icons.Rounded.GraphicEq,
                             compactLabel = "CC",
                             expandedLabel = "Audio & CC",
+                            modifier = Modifier.focusProperties { down = seekBarFocus },
                             onClick = { activeDrawer = TvPlayerDrawer.AUDIO }
                         )
                     }
                 }
 
-                // Row 3: Full-width thin RED progress/seek bar with blue tooltip bubble when scrubbing!
+                // Row 3: Full-width seek/progress bar with dedicated tooltip space above (zero overlap!) and high-contrast focus halo
                 val seekBarInteraction = remember { MutableInteractionSource() }
+                val scrubHighlighted = seekBarFocused || pendingSeekMs >= 0L
+                val bufferedProgress = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(22.dp)
+                        .height(48.dp)
+                        .focusRequester(seekBarFocus)
+                        .focusProperties {
+                            if (showFilmstrip && liveOnlyCarousel.isNotEmpty()) {
+                                down = filmstripFirstFocus
+                            }
+                        }
                         .onFocusChanged { seekBarFocused = it.isFocused }
                         .clickable(interactionSource = seekBarInteraction, indication = null) {
                             if (pendingSeekMs >= 0L) commitSeekTarget(pendingSeekMs)
                             else if (state.isReplay) playbackManager.togglePlayPause()
-                        },
-                    contentAlignment = Alignment.CenterStart
+                        }
                 ) {
-                    val trackWidth = maxWidth
-                    val trackHeight = if (seekBarFocused) 5.dp else 3.5.dp
-                    val thumbSize = if (seekBarFocused) 13.dp else 9.dp
-                    val thumbOffsetX = ((trackWidth - thumbSize) * progress).coerceAtLeast(0.dp)
+                    val trackPadH = 10.dp
+                    val trackWidth = (maxWidth - trackPadH * 2).coerceAtLeast(1.dp)
+                    val trackHeight = if (scrubHighlighted) 7.dp else 3.5.dp
+                    val thumbHaloSize = 26.dp
+                    val thumbSize = if (scrubHighlighted) 18.dp else 9.dp
+                    val thumbCenterX = trackWidth * progress
+                    val thumbLeftX = (thumbCenterX - thumbSize / 2).coerceIn(0.dp, (trackWidth - thumbSize).coerceAtLeast(0.dp))
+                    val haloLeftX = (thumbCenterX - thumbHaloSize / 2).coerceIn(0.dp, (trackWidth - thumbHaloSize).coerceAtLeast(0.dp))
 
-                    Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.24f)))
-                    Box(Modifier.fillMaxWidth(progress).height(trackHeight).clip(RoundedCornerShape(3.dp)).background(Color(0xFFEF4444)))
-                    Box(Modifier.offset(x = thumbOffsetX).size(thumbSize).clip(CircleShape).background(Color.White))
-
-                    if (pendingSeekMs >= 0L || seekBarFocused) {
-                        val bubbleOffsetX = (thumbOffsetX - 42.dp).coerceIn(0.dp, (trackWidth - 150.dp).coerceAtLeast(0.dp))
-                        val tipText = if (pendingSeekMs >= 0L) "Catch-up ${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
-                        else if (state.isReplay) "Catch-up ${formatTimeMs(displayPosMs)}"
-                        else "Live Edge"
+                    // Dedicated top lane for the tooltip pill so it NEVER overlaps the buttons above
+                    if (scrubHighlighted) {
+                        val estBubbleW = 166.dp
+                        val bubbleOffsetX = (thumbCenterX - estBubbleW / 2 + trackPadH)
+                            .coerceIn(0.dp, (maxWidth - estBubbleW).coerceAtLeast(0.dp))
+                        val tipText = when {
+                            pendingSeekMs >= 0L && state.isReplay -> "Catch-up ${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
+                            pendingSeekMs >= 0L -> "${formatTimeMs(pendingSeekMs)} $pendingSeekLabel"
+                            state.isReplay -> "Catch-up ${formatTimeMs(displayPosMs)} • ◄►"
+                            else -> "● Live Edge • ◄►"
+                        }
                         Text(
                             text = tipText,
                             style = TabularTextStyles.clock,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             color = TvTokens.OnPrimaryContainer,
+                            maxLines = 1,
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .offset(x = bubbleOffsetX, y = (-26).dp)
+                                .offset(x = bubbleOffsetX, y = 0.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(TvTokens.PrimaryContainer)
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    // Bottom lane: high-contrast focused capsule + track + buffered bar + glowing ringed thumb
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(if (scrubHighlighted) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                            .border(
+                                width = if (scrubHighlighted) 1.5.dp else 0.dp,
+                                color = if (scrubHighlighted) Color.White.copy(alpha = 0.90f) else Color.Transparent,
+                                shape = RoundedCornerShape(13.dp)
+                            )
+                            .padding(horizontal = trackPadH),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.24f)))
+                        if (bufferedProgress > progress) {
+                            Box(Modifier.fillMaxWidth(bufferedProgress).height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.34f)))
+                        }
+                        Box(Modifier.fillMaxWidth(progress).height(trackHeight).clip(RoundedCornerShape(4.dp)).background(Color(0xFFEF4444)))
+                        if (scrubHighlighted) {
+                            Box(
+                                Modifier
+                                    .offset(x = haloLeftX)
+                                    .size(thumbHaloSize)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.28f))
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .offset(x = thumbLeftX)
+                                .size(thumbSize)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(
+                                    width = if (scrubHighlighted) 3.dp else 0.dp,
+                                    color = if (scrubHighlighted) Color(0xFFEF4444) else Color.Transparent,
+                                    shape = CircleShape
+                                )
                         )
                     }
                 }
@@ -890,9 +983,13 @@ fun TvPlayerScreen(
                             )
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(liveOnlyCarousel, key = { "sblg_${it.compositeKey}" }) { lg ->
+                            itemsIndexed(liveOnlyCarousel, key = { _, it -> "sblg_${it.compositeKey}" }) { idx, lg ->
                                 ScoreBoxPlayerLiveGameCard(
                                     game = lg,
+                                    modifier = (if (idx == 0) Modifier.focusRequester(filmstripFirstFocus) else Modifier)
+                                        .focusProperties {
+                                            up = seekBarFocus
+                                        },
                                     onClick = {
                                         showFilmstrip = false
                                         onPickLiveGame(lg)
@@ -1661,6 +1758,7 @@ private fun ScoreBoxExpandingIconPill(
     icon: ImageVector,
     compactLabel: String,
     expandedLabel: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1668,7 +1766,7 @@ private fun ScoreBoxExpandingIconPill(
     val bg = if (focused) Color.White else Color.White.copy(alpha = 0.14f)
     val fg = if (focused) Color(0xFF0B0D14) else Color.White
     Row(
-        modifier = Modifier
+        modifier = modifier
             .height(34.dp)
             .clip(RoundedCornerShape(TvTokens.RadiusFull))
             .background(bg)
@@ -1694,6 +1792,7 @@ private fun ScoreBoxExpandingIconPill(
 @Composable
 private fun ScoreBoxPlayerLiveGameCard(
     game: Game,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1705,7 +1804,7 @@ private fun ScoreBoxPlayerLiveGameCard(
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Column(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF1A1E2B))

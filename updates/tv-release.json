@@ -1,8 +1,8 @@
 {
-  "versionCode": 47,
-  "versionName": "1.9.18",
-  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.18.apk",
-  "sha256": "27a3f120cbaa59b95adb76cd677c6cccb09dc3f9d3e00d84dddeec70b84a42ba",
-  "releaseNotes": "v1.9.18 (TV Only): Makes Team Standings and Stats tabs D-pad scrollable like the Games tab with visible focus rings; fixes Watch now / Watch again rendering as a blank white square on Midnight theme by auditing all 9 themes for PrimaryContainer/OnPrimaryContainer, FocusRing/FocusRingText (blue ring + white text on Light theme), and Home filter-strip contrast across TV screens; adds TvTeamLogoBadge dark translucent disc + rim so team-colored logos (like the red Raptors crest on a red panel) stay sharp on every color split. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
+  "versionCode": 48,
+  "versionName": "1.9.19",
+  "apkUrl": "https://raw.githubusercontent.com/orbitwarlock/Bennys-Matches/main/updates/releases/BennysMatches-TV-v1.9.19.apk",
+  "sha256": "9462450c58d39ad905d2b0bc9c5d8887064be25f386ea00fbf729dc9ad5daa6e",
+  "releaseNotes": "v1.9.19 (TV Only): Fixes the overlapping white scrubber tooltip pill in the TV video player by moving it to a dedicated top lane with theme-safe contrast and subtle rim; upgrades scrubber focus styling with a white pill halo, taller track + buffered bar, and 18dp white thumb with red ring & glow; lets Back cancel a pending seek before closing the overlay; allows pressing Down from the scrubber (even while the player menu is open) to reveal and focus the Live games carousel, with Up returning to the scrubber. Verified with :app:testTvDebugUnitTest (53/53) and :app:assembleTvRelease.",
   "minAndroidSdk": 26
 }
